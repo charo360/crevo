@@ -70,6 +70,21 @@ export const Footer: FC = () => {
                             <span>YouTube (@Crevo-AI)</span>
                         </a>
                         <a href="mailto:sam@crevo.app" aria-label="Email Crevo AI">sam@crevo.app</a>
+                        <a
+                            href="https://affylist.com/products/crevo"
+                            title="Listed on AffyList"
+                            target="_blank"
+                            rel="noopener"
+                            style={{ display: 'inline-flex', alignItems: 'center' }}
+                        >
+                            <img
+                                src="https://affylist.com/badge/affylist-v1-light.svg"
+                                alt="Listed on AffyList"
+                                width={200}
+                                height={54}
+                                style={{ height: '38px', width: 'auto', display: 'block' }}
+                            />
+                        </a>
                     </div>
                 </div>
             </div>
