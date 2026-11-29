@@ -957,6 +957,24 @@ or if failed:
                 }
             }
 
+            // Dedicated Pass-2 Skincare Glow Polish (mirrors the focused AI Edit pass so Shining / Glass Skin hits 10/10 in 1 click)
+            if (dailyMode === 'retouch' && retouchTouches.includes('glowing_skin')) {
+                setGenerationStage('Applying radiant skincare glass-skin finish...');
+                try {
+                    const polished = await editImage(
+                        ai,
+                        finalImage,
+                        'Give the person a radiant shining skincare face glow with luminous hydrated dewy light reflections on the cheekbones, nose bridge, and forehead — keep 100% of their exact face, eyes, hair, outfit, and background identical.',
+                        null
+                    );
+                    if (polished?.url) {
+                        finalImage = polished;
+                    }
+                } catch (polishErr) {
+                    console.warn('Pass-2 skincare glow polish skipped:', polishErr);
+                }
+            }
+
             setGeneratedImage(finalImage);
             scrollToPreview();
 
