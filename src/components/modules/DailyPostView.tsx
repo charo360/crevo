@@ -217,8 +217,8 @@ const RETOUCH_EXTRA_TOUCHES: RetouchExtraTouchOption[] = [
     {
         id: 'glowing_skin',
         group: 'glow',
-        label: '🌟 Radiant Glowing Skin',
-        prompt: 'luminous, healthy radiant dewy skin glow with natural light sheen on the cheekbones, nose bridge, and forehead — hydrated, fresh editorial glow while strictly preserving 100% real human skin pores and exact natural skin tone (never greasy or fake plastic)',
+        label: '✨ Glass Skin / Skincare Glow',
+        prompt: 'luxury skincare "glass skin" hydrated glow: ultra-healthy, even, moisturized skin finish as if freshly prepped with hydrating serum — luminous soft-specular sheen catching warm directional light specifically on the high points of the face (upper cheekbones, nose bridge and tip, center forehead, and brow bone), subtle hydrated satin lip tint, crisp lively eye catchlights, and rich even skin tone while strictly preserving 100% real human micro-pores and exact natural facial features (never blurry, waxy, or plastic)',
     },
     {
         id: 'matte_skin',
