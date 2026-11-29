@@ -649,23 +649,13 @@ ${weaknessesList}
                 if (isRetouchMode) {
                     const mandatoryTouchesSection =
                         extraTouchesList.length > 0
-                            ? `\n            5.  **MANDATORY USER-SELECTED EXTRA TOUCHES (EVERY SINGLE ITEM BELOW MUST BE CLEARLY & VISIBLY APPLIED — DO NOT SKIP ANY):**\n${extraTouchesList.map((item, idx) => `                - Touch #${idx + 1}: ${item}`).join('\n')}`
+                            ? `\n\nAPPLY THESE EXACT VISUAL CHANGES CLEARLY AND VISIBLY (EVERY ONE IS MANDATORY):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
                             : '';
-                    finalPrompt = `
-            [START OF ABSOLUTE, NON-NEGOTIABLE PHOTO RETOUCH REQUIREMENTS]
-            1.  **OUTPUT ASPECT RATIO:** Compose cleanly for ${effectiveAspectRatio}. Never draw borders, frames, split screens, UI chrome, or watermarks.
-            2.  **PRO PHOTOGRAPHER RETOUCH OF THE EXACT UPLOADED PHOTO:** Act as an elite commercial photo retoucher editing the user's actual uploaded photograph in Lightroom/Capture One. Keep 100% of the person's EXACT face, expression, eyes, hair, skin tone, exact body shape, and EXACT pose from the uploaded photo. Do NOT turn them into a different person and do NOT change their facial features or body proportions.
-            3.  **REALISTIC LIGHTING & OPTICS:** Upgrade the exposure, dynamic range, crisp natural focus, rich true-to-life color grading, and natural optical lens depth-of-field so it looks like it was shot on a $5,000 full-frame camera (or the exact camera aesthetic selected in Mandatory Extra Touches below). If a new location/background is requested, seamlessly relight the person's edges, hair, and clothing to match the new environment's real light direction and color temperature so it looks 100% photographed on location — never like a pasted cutout.
-            4.  **TEXT & GRAPHIC DESIGN RULE:** ${textDesignRule}${mandatoryTouchesSection}
-            [END OF ABSOLUTE, NON-NEGOTIABLE PHOTO RETOUCH REQUIREMENTS]
+                    finalPrompt = `Edit and retouch this exact uploaded photograph for ${effectiveAspectRatio} while keeping 100% of this person's exact real face, expression, hair, pose, and body build unchanged.
 
-            ---
+${cleanBody}${mandatoryTouchesSection}
 
-            **Retouch Brief:**
-            - ${cleanBody}
-
-            **Final Check:** Does the person look 100% identical to themselves in the original photo, AND is every single requested Extra Touch visibly, naturally applied with stunning real-camera quality?
-        `;
+${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'Do NOT add any text, labels, borders, or watermarks.'}`;
                 } else {
                     finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
@@ -818,7 +808,11 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
 - Harmonize its scale (tasteful, balanced, never oversized), lighting, and subtle shadow/contrast with the surrounding artwork so it looks professionally designed into the scene from the start. Keep it crisp and never overlapping any person's face or main headline.`
                     : '';
 
-                const variationPrompt = `${finalPrompt}${referenceBlueprintDirective}${namedCharactersDirective}${outfitDirective}${logoIntegrationDirective}${designerLikenessDirective}${aspectOverrideDirective}\n\n${variationDirective}`;
+                const isRetouchDirect =
+                    platform === 'daily_post' && Boolean(currentText.body && currentText.body.startsWith('[RETOUCH_MY_PHOTO]'));
+                const variationPrompt = isRetouchDirect
+                    ? `${finalPrompt}${outfitDirective}${logoIntegrationDirective}`
+                    : `${finalPrompt}${referenceBlueprintDirective}${namedCharactersDirective}${outfitDirective}${logoIntegrationDirective}${designerLikenessDirective}${aspectOverrideDirective}\n\n${variationDirective}`;
 
                 const imageConfig = {
                     responseModalities: [Modality.IMAGE],

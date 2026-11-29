@@ -218,7 +218,7 @@ const RETOUCH_EXTRA_TOUCHES: RetouchExtraTouchOption[] = [
         id: 'glowing_skin',
         group: 'glow',
         label: '✨ Shining / Glass Skin',
-        prompt: 'bright, shining, luminous hydrated skincare face glow — visible dewy light reflection and radiant glowing sheen across the cheekbones, nose bridge, forehead, and chin like fresh luxury skincare serum catching warm sunlight, smooth even radiant complexion while keeping their exact real facial features',
+        prompt: 'give the person a bright shining, radiant glowing skincare face — clearly visible luminous hydrated dewy shine reflecting warm light on the cheekbones, nose bridge, forehead, and chin like luxury skincare glow, smooth even radiant complexion while keeping their exact real face',
     },
     {
         id: 'matte_skin',
