@@ -747,11 +747,16 @@ ${weaknessesList}
                     variationDirective = GENERATE_VARIATION_DIRECTIONS[i % GENERATE_VARIATION_DIRECTIONS.length];
                 }
 
+                const wantsGlowingSkin = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
                 const designerLikenessDirective =
                     images.length > 0
-                        ? `\n\n[100% REAL PHOTOGRAPH — FACE, BODY & ANTI-AI-PLASTIC DIRECTIVE (TOP PRIORITY, INTERNAL GUIDANCE ONLY)]
-- **100% Exact Face & Body Lock:** Every person from the attached reference photos MUST remain 100% identical to their real self — exact facial structure, eye shape, nose, mouth, jawline, ears, hairline/hairstyle, facial hair, glasses, age, exact skin tone, and exact body build (neck, shoulders, torso, arms, weight, and posture). NEVER slim, bulk up, de-age, beautify, or alter their facial or body proportions.
-- **Indistinguishable From a Real Camera Photo (ZERO "AI Look"):** Render the person as a genuine candid photograph shot on a real 50mm DSLR camera — preserve natural human skin pores, subtle natural imperfections, realistic hair strands, real fabric folds, and true optical depth of field. STRICTLY AVOID waxy/plastic airbrushed skin, over-smoothed beauty filters, artificial CGI/3D gloss, fake HDR halos, or glowing neon edges on skin.
+                        ? `\n\n[100% REAL PHOTOGRAPH — FACE, BODY & REALISM DIRECTIVE (TOP PRIORITY, INTERNAL GUIDANCE ONLY)]
+- **100% Exact Face & Body Lock:** Every person from the attached reference photos MUST remain 100% identical to their real self — exact facial structure, eye shape, nose, mouth, jawline, ears, hairline/hairstyle, facial hair, glasses, age, exact skin tone, and exact body build (neck, shoulders, torso, arms, weight, and posture). NEVER slim, bulk up, de-age, or alter their facial or body proportions.
+- **Indistinguishable From a Real Camera Photo:** Render the person as a genuine candid photograph shot on a real 50mm DSLR camera — preserve realistic hair strands, real fabric folds, and true optical depth of field.${
+                              wantsGlowingSkin
+                                  ? ' APPLY RADIANT SHINING SKINCARE GLOW AS REQUESTED: give the face a bright, hydrated, luminous glass-skin sheen with visible dewy light reflection on the cheekbones, nose bridge, forehead, and chin (like luxury skincare serum in warm sunlight) while keeping their exact real identity and natural human skin.'
+                                  : ' Preserve natural human skin pores and subtle natural texture. STRICTLY AVOID waxy/plastic airbrushed skin, over-smoothed beauty filters, artificial CGI/3D gloss, fake HDR halos, or glowing neon edges on skin.'
+                          }
 - **Natural Scene Integration:** Match the lighting direction, color temperature, and shadows on the person naturally to the real environment so it looks like they were physically photographed on location — never like an AI-generated illustration or pasted cutout.`
                         : '';
 
