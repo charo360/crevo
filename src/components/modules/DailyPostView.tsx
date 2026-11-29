@@ -529,25 +529,40 @@ Return STRICT JSON only (no markdown fences) with this exact shape:
             }),
         });
         const raw = extractTextFromAiResponse(res);
-        const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        const cleaned = raw
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/```\s*$/i, '')
+            .trim();
+        // Extract JSON object if surrounded by extra text and fix invalid escapes like \# or \'
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        const sanitizedJson = (jsonMatch ? jsonMatch[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1');
+
+        const normalizeTags = (arr: any[]): string[] =>
+            arr
+                .map((h: any) => String(h || '').replace(/^\\+/, '').trim())
+                .filter(Boolean)
+                .map((h: string) => (h.startsWith('#') ? h : `#${h}`));
+
         try {
-            const parsed = JSON.parse(cleaned);
-            const nextCaption = typeof parsed.caption === 'string' ? parsed.caption.trim() : raw;
+            const parsed = JSON.parse(sanitizedJson);
+            const nextCaption = typeof parsed.caption === 'string' ? parsed.caption.trim() : '';
             setCaption(nextCaption);
             if (nextCaption) {
                 recentCaptionsRef.current = [nextCaption, ...recentCaptionsRef.current].slice(0, 5);
             }
-            setHashtags(
-                Array.isArray(parsed.hashtags)
-                    ? parsed.hashtags
-                          .map((h: any) => String(h || '').trim())
-                          .filter(Boolean)
-                          .map((h: string) => (h.startsWith('#') ? h : `#${h}`))
-                    : []
-            );
+            setHashtags(Array.isArray(parsed.hashtags) ? normalizeTags(parsed.hashtags) : []);
         } catch {
-            setCaption(raw);
-            setHashtags([]);
+            // Regex fallback so raw JSON braces never appear in the caption box
+            const capMatch = sanitizedJson.match(/"caption"\s*:\s*"([\s\S]*?)"\s*(?:,|\})/);
+            const fallbackCaption = capMatch
+                ? capMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim()
+                : cleaned.replace(/^\{|\}$/g, '').trim();
+            const tagMatches = sanitizedJson.match(/#[A-Za-z0-9_]+/g) || [];
+            setCaption(fallbackCaption);
+            if (fallbackCaption) {
+                recentCaptionsRef.current = [fallbackCaption, ...recentCaptionsRef.current].slice(0, 5);
+            }
+            setHashtags(normalizeTags(Array.from(new Set(tagMatches))));
         }
     };
 
@@ -595,8 +610,10 @@ Return STRICT JSON only (no markdown fences):
                 }),
             });
             const raw = extractTextFromAiResponse(res);
-            const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-            const parsed = JSON.parse(cleaned);
+            const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+            const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+            const sanitizedJson = (jsonMatch ? jsonMatch[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1');
+            const parsed = JSON.parse(sanitizedJson);
             if (parsed.topic) {
                 const nextTopic = String(parsed.topic).trim();
                 setTopic(nextTopic);
@@ -691,8 +708,10 @@ or if failed:
                 }),
             });
             const raw = extractTextFromAiResponse(res);
-            const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-            const parsed = JSON.parse(cleaned);
+            const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+            const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+            const sanitizedJson = (jsonMatch ? jsonMatch[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1');
+            const parsed = JSON.parse(sanitizedJson);
             return {
                 passed: parsed?.passed !== false,
                 fixInstructions: typeof parsed?.fixInstructions === 'string' ? parsed.fixInstructions.trim() : '',
