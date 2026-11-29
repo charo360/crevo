@@ -4052,7 +4052,14 @@ if (fs.existsSync(distDir)) {
     app.get(/^\/assets\/.*/, (_req, res) => {
         return res.status(404).type('text/plain').send('Asset not found');
     });
-    app.use(express.static(distDir, { index: false }));
+    app.use(express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+            if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+                res.setHeader('Cache-Control', 'no-cache');
+            }
+        },
+    }));
     app.get(/^(?!\/api\/).*/, (req, res) => {
         if (!cachedIndexHtml && fs.existsSync(indexHtmlPath)) {
             cachedIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
