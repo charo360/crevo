@@ -165,20 +165,103 @@ const CAPTION_TONE_STYLES = [
 
 const RETOUCH_LOCATION_PRESETS = [
     'City Night Street',
+    'Aesthetic Café Patio',
     'Luxury Hotel Lobby',
     'Sunny Beachfront',
+    'Modern Rooftop Terrace',
     'Clean Photo Studio',
     'Upscale Evening Lounge',
-    'Modern Rooftop Terrace',
+    'European Cobblestone Street',
 ];
 
-const RETOUCH_EXTRA_TOUCHES = [
-    { id: 'soft_makeup', label: '💄 Soft Natural Makeup', prompt: 'subtle, realistic soft natural makeup (even tone, natural lip tint, defined lashes — zero heavy filter look)' },
-    { id: 'glam_makeup', label: '✨ Glam Makeup', prompt: 'tasteful editorial glam makeup (clean defined eyes, natural highlight, polished lip — realistic texture, never airbrushed plastic)' },
-    { id: 'neat_hair', label: '💇 Polished Hair', prompt: 'neatly styled, clean flyaway-free hair keeping their exact natural hairstyle and hairline' },
-    { id: 'sunglasses', label: '🕶️ Sunglasses', prompt: 'stylish modern sunglasses naturally fitted to their face with realistic reflections' },
-    { id: 'jewelry', label: '💎 Subtle Jewelry', prompt: 'tasteful subtle jewelry (minimal earrings, delicate necklace, or sleek watch) matching their style' },
-    { id: 'clean_bg', label: '🧹 Declutter Background', prompt: 'cleanly remove messy background objects/clutter while keeping the scene authentic' },
+interface RetouchExtraTouchOption {
+    id: string;
+    group: 'vibe' | 'glow';
+    label: string;
+    prompt: string;
+}
+
+const RETOUCH_EXTRA_TOUCHES: RetouchExtraTouchOption[] = [
+    // Camera & Aesthetic Vibes (Gen-Z / IG / TikTok favorites)
+    {
+        id: 'digicam_flash',
+        group: 'vibe',
+        label: '📸 Digicam / G7X Flash',
+        prompt: 'authentic Canon G7X / early-2000s direct on-camera flash photography look: crisp bright flash pop on the subject, natural soft shadow falloff behind them, rich contrast, candid night-out digicam aesthetic (never fake filter overlays)',
+    },
+    {
+        id: 'film_35mm',
+        group: 'vibe',
+        label: '🎞️ 35mm Film Look',
+        prompt: 'authentic Kodak Portra 400 35mm analog film color grade: warm true-to-life skin tones, creamy highlight roll-off, rich editorial shadows, and subtle organic analog film grain',
+    },
+    {
+        id: 'creamy_bokeh',
+        group: 'vibe',
+        label: '🔍 Creamy Bokeh Blur',
+        prompt: 'shot on an 85mm f/1.4 portrait lens: razor-sharp focus on the subject’s eyes and face with a naturally soft, creamy optical bokeh blur in the background',
+    },
+    {
+        id: 'sun_kissed',
+        group: 'vibe',
+        label: '☀️ Sun-Kissed Glow',
+        prompt: 'warm directional natural sunlight gently catching the edge of their hair, cheekbones, and shoulders with crisp, lively natural catchlights in their eyes',
+    },
+    // Invisible Glow-Up & Cleanup (zero plastic AI look)
+    {
+        id: 'clear_skin',
+        group: 'glow',
+        label: '🫧 Clear Skin (Real Pores)',
+        prompt: 'invisible editorial skin retouch: gently remove temporary blemishes, oily shine, and tired under-eye shadows while strictly preserving 100% real human skin pores, natural texture, freckles, and facial structure (zero airbrushed or waxy plastic skin)',
+    },
+    {
+        id: 'bright_smile',
+        group: 'glow',
+        label: '😁 Natural Bright Smile',
+        prompt: 'subtle, realistic teeth brightening and clean smile polish — strictly natural ivory-white shade, never fake neon-white veneers',
+    },
+    {
+        id: 'soft_makeup',
+        group: 'glow',
+        label: '💄 Clean-Girl Makeup',
+        prompt: 'subtle clean-girl soft natural makeup: even skin tone, subtle healthy dewy glow, natural lip tint, softly defined lashes — zero heavy filter look',
+    },
+    {
+        id: 'glam_makeup',
+        group: 'glow',
+        label: '✨ Editorial Glam',
+        prompt: 'tasteful editorial glam makeup: clean defined eyes, subtle cheekbone highlight, polished lip — realistic skin texture, never airbrushed plastic',
+    },
+    {
+        id: 'neat_hair',
+        group: 'glow',
+        label: '💇 Fresh Styled Hair',
+        prompt: 'neatly styled, healthy natural shine, flyaway-free hair keeping their exact natural hairstyle, hair texture, and hairline',
+    },
+    {
+        id: 'sunglasses',
+        group: 'glow',
+        label: '🕶️ Trendy Sunglasses',
+        prompt: 'stylish modern sunglasses naturally fitted to their face with realistic light reflections',
+    },
+    {
+        id: 'jewelry',
+        group: 'glow',
+        label: '💎 Minimal Jewelry',
+        prompt: 'tasteful modern minimal jewelry (sleek hoops/studs, delicate chain, or clean watch) matching their outfit and vibe',
+    },
+    {
+        id: 'remove_strangers',
+        group: 'glow',
+        label: '👥 Remove Strangers',
+        prompt: 'cleanly remove all photobombers, crowds, and background strangers while seamlessly reconstructing the authentic background behind them',
+    },
+    {
+        id: 'clean_bg',
+        group: 'glow',
+        label: '🧹 Declutter Background',
+        prompt: 'cleanly remove messy background clutter, wires, trash, or distracting objects while keeping the real scene authentic',
+    },
 ];
 
 const REFERENCE_COPY_OPTIONS = [
@@ -682,8 +765,8 @@ or if failed:
                         : '';
                 bodyPrompt =
                     retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact face, expression, hair, body build, and pose from their uploaded photo, and seamlessly place them in a realistic, natural "${loc}" setting with matching lighting, shadows, and crisp 50mm DSLR photo quality.${extraTouchesText}`
-                        : `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact face, expression, hair, body build, pose, AND their real background from the uploaded photo, but professionally retouch the photo like an elite photographer: balance lighting and exposure, clean up distracting clutter, enrich true-to-life film colors, sharpen focus on the subject, and add subtle natural lens depth-of-field.${extraTouchesText}`;
+                        ? `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, and pose from their uploaded photo, and seamlessly place them in a realistic, authentic "${loc}" setting with physically accurate environmental lighting, soft natural shadows, lively eye catchlights, rich dynamic range, true human skin texture with real pores (zero plastic AI smoothing), and crisp 50mm full-frame camera quality.${extraTouchesText}`
+                        : `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, pose, AND their real background from the uploaded photo, but elevate the shot like an elite celebrity & editorial photographer: fix flat phone exposure and harsh indoor color casts, sculpt flattering natural key lighting with crisp eye catchlights, enrich true-to-life cinematic color depth and micro-contrast, preserve authentic skin pores (never waxy or airbrushed), sharpen focus on the subject, and add subtle natural optical lens depth-of-field.${extraTouchesText}`;
                 captionContext =
                     retouchStyle === 'change_bg'
                         ? `Personal social photo at ${loc}`
@@ -1273,13 +1356,43 @@ or if failed:
                                     )}
                                 </div>
 
-                                {/* Optional Extra Touches: Makeup, Accessories, Custom Edits */}
+                                {/* Optional Extra Touches: Camera Vibes, Invisible Glow-Up & Cleanup */}
                                 <div>
                                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
-                                        4. Extra Touches <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — makeup, accessories, or anything to add/fix)</span>
+                                        4. Extra Touches <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — mix camera vibes &amp; invisible glow-ups)</span>
                                     </label>
+                                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' }}>
+                                        Camera &amp; Aesthetic Vibe
+                                    </div>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
-                                        {RETOUCH_EXTRA_TOUCHES.map((touch) => {
+                                        {RETOUCH_EXTRA_TOUCHES.filter((t) => t.group === 'vibe').map((touch) => {
+                                            const active = retouchTouches.includes(touch.id);
+                                            return (
+                                                <button
+                                                    key={touch.id}
+                                                    type="button"
+                                                    onClick={() => toggleRetouchTouch(touch.id)}
+                                                    style={{
+                                                        padding: '5px 10px',
+                                                        borderRadius: '999px',
+                                                        border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                        background: active ? '#571c86' : '#ffffff',
+                                                        color: active ? '#ffffff' : '#374151',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    {touch.label} {active ? '✓' : ''}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' }}>
+                                        Glow-Up &amp; Cleanup
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
+                                        {RETOUCH_EXTRA_TOUCHES.filter((t) => t.group === 'glow').map((touch) => {
                                             const active = retouchTouches.includes(touch.id);
                                             return (
                                                 <button
@@ -1306,7 +1419,7 @@ or if failed:
                                         type="text"
                                         value={retouchCustomNote}
                                         onChange={(e) => setRetouchCustomNote(e.target.value)}
-                                        placeholder="Or type anything custom (e.g., soft red lipstick, gold watch, remove bag behind me)..."
+                                        placeholder="Or type anything custom (e.g., vintage flash, gold watch, remove bag behind me)..."
                                         maxLength={160}
                                         style={{
                                             width: '100%',
