@@ -276,6 +276,16 @@ const RETOUCH_EXTRA_TOUCHES: RetouchExtraTouchOption[] = [
     },
 ];
 
+const CREATE_SHOT_TOUCH_IDS = [
+    'digicam_flash',
+    'film_35mm',
+    'creamy_bokeh',
+    'sun_kissed',
+    'glowing_skin',
+    'sunglasses',
+    'jewelry',
+];
+
 const REFERENCE_COPY_OPTIONS = [
     { id: 'pose', label: '🧍 Pose & Angle' },
     { id: 'background', label: '🌍 Background & Lighting' },
@@ -374,6 +384,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [retouchStyle, setRetouchStyle] = useState<'keep_bg' | 'change_bg'>('keep_bg');
     const [retouchLocation, setRetouchLocation] = useState<string>('');
     const [retouchTouches, setRetouchTouches] = useState<string[]>([]);
+    const [createTouches, setCreateTouches] = useState<string[]>([]);
     const [retouchCustomNote, setRetouchCustomNote] = useState<string>('');
     const [showOriginalBefore, setShowOriginalBefore] = useState<boolean>(false);
     const autoSelectedRef = useRef<boolean>(false);
@@ -464,6 +475,12 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
             const filtered = excludeId ? prev.filter((id) => id !== excludeId) : prev;
             return [...filtered, touchId];
         });
+    };
+
+    const toggleCreateTouch = (touchId: string) => {
+        setCreateTouches((prev) =>
+            prev.includes(touchId) ? prev.filter((id) => id !== touchId) : [...prev, touchId]
+        );
     };
 
     const toggleRefCopyElement = (id: string) => {
@@ -843,11 +860,17 @@ or if failed:
                     referencePost && !refCopyElements.includes('outfit') && (preferences.outfitMode || 'keep') === 'keep'
                         ? ' Keep the Primary Subject in their OWN clothing from their character reference photos.'
                         : '';
+                const selectedCreateTouchObjs = RETOUCH_EXTRA_TOUCHES.filter((t) => createTouches.includes(t.id));
+                requestedTouchLabels = selectedCreateTouchObjs.map((t) => t.label);
+                const createTouchDirective =
+                    selectedCreateTouchObjs.length > 0
+                        ? ` CAMERA VIBE & STYLE TOUCHES (MANDATORY — VISIBLY APPLY EVERY ONE): ${selectedCreateTouchObjs.map((t) => t.prompt).join('; ')}.${createTouches.includes('glowing_skin') ? ' [SKIN_FINISH:GLOW]' : ''}`
+                        : '';
                 bodyPrompt = `DAILY SOCIAL POST FOR ${selectedTarget.label}. ${nicheText.trim() ? `Creator Niche / Identity: ${nicheText.trim()}. ` : ''}Post Vibe: ${selectedPostType.label}. Visual direction: ${selectedPostType.visualGuidance} ${
                     extractedShotSheet
                         ? `EXACT PHOTOGRAPHY SHOT SHEET TO FOLLOW: ${extractedShotSheet}${outfitGuard} `
                         : ''
-                }Topic & scene: ${cleanTopic || cleanHeadline || 'Create a brand-new real-camera photograph of the Primary Subject following the shot sheet above'}. ${
+                }Topic & scene: ${cleanTopic || cleanHeadline || 'Create a brand-new real-camera photograph of the Primary Subject following the shot sheet above'}.${createTouchDirective} ${
                     cleanHeadline
                         ? `Render ONLY this clean, readable headline on the graphic: "${cleanHeadline}".`
                         : 'Do NOT render any text overlay on the image — make it a clean, authentic, photo-only social post.'
@@ -919,13 +942,17 @@ or if failed:
                       ? 'Fresh AI-designed outfit different from reference photo'
                       : 'Keep outfit from user’s own photo';
 
+            const wantsGlowingSkinPass =
+                (dailyMode === 'retouch' && retouchTouches.includes('glowing_skin')) ||
+                (dailyMode === 'create' && createTouches.includes('glowing_skin'));
+
             const audit = await auditGeneratedDailyPost(finalImage, imagesForGen, {
                 mode: dailyMode,
                 requestedHeadline: cleanHeadline,
                 requestedOutfit: requestedOutfitSummary,
                 sceneSummary: captionContext,
                 requestedTouches: requestedTouchLabels,
-                wantsGlowingSkin: dailyMode === 'retouch' && retouchTouches.includes('glowing_skin'),
+                wantsGlowingSkin: wantsGlowingSkinPass,
             });
 
             if (!audit.passed && audit.fixInstructions) {
@@ -958,7 +985,7 @@ or if failed:
             }
 
             // Dedicated Pass-2 Skincare Glow Polish (mirrors the focused AI Edit pass so Shining / Glass Skin hits 10/10 in 1 click)
-            if (dailyMode === 'retouch' && retouchTouches.includes('glowing_skin')) {
+            if (wantsGlowingSkinPass) {
                 setGenerationStage('Applying radiant skincare glass-skin finish...');
                 try {
                     const polished = await editImage(
@@ -1665,6 +1692,37 @@ or if failed:
                                     fontFamily: 'inherit',
                                 }}
                             />
+                        </div>
+
+                        {/* Optional Camera Vibe & Glow Strip for Create New Shot */}
+                        <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
+                                Camera Vibe &amp; Glow <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — mix film, flash &amp; glass skin)</span>
+                            </label>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                                {RETOUCH_EXTRA_TOUCHES.filter((t) => CREATE_SHOT_TOUCH_IDS.includes(t.id)).map((touch) => {
+                                    const active = createTouches.includes(touch.id);
+                                    return (
+                                        <button
+                                            key={touch.id}
+                                            type="button"
+                                            onClick={() => toggleCreateTouch(touch.id)}
+                                            style={{
+                                                padding: '5px 10px',
+                                                borderRadius: '999px',
+                                                border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                background: active ? '#571c86' : '#ffffff',
+                                                color: active ? '#ffffff' : '#374151',
+                                                fontSize: '11.5px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            {touch.label} {active ? '✓' : ''}
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
 
                         {/* 5. Optional On-Image Headline */}
