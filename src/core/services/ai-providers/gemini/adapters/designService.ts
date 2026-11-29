@@ -623,10 +623,19 @@ ${weaknessesList}
                 const isRetouchMode = Boolean(currentText.body && currentText.body.startsWith('[RETOUCH_MY_PHOTO]'));
                 const textStyleMatch = currentText.body?.match(/\[TEXT_DESIGN_STYLE:\s*([^\]]+)\]/);
                 const customTextStyleDirection = textStyleMatch?.[1]?.trim() || '';
+                const extraTouchesMatch = currentText.body?.match(/\[EXTRA_TOUCHES:\s*([\s\S]*?)\]/);
+                const extraTouchesList = extraTouchesMatch?.[1]
+                    ? extraTouchesMatch[1]
+                          .split('||')
+                          .map((s) => s.replace(/\[SKIN_FINISH:GLOW\]/g, '').trim())
+                          .filter(Boolean)
+                    : [];
                 const cleanBody = (currentText.body || '')
                     .replace('[RETOUCH_MY_PHOTO]', '')
                     .replace(/\[TEXT_DESIGN_STYLE:\s*[^\]]+\]/, '')
                     .replace(/\[REF_COPY_RULES:\s*[^\]]+\]/, '')
+                    .replace(/\[EXTRA_TOUCHES:\s*[\s\S]*?\]/, '')
+                    .replace(/\[SKIN_FINISH:GLOW\]/g, '')
                     .trim();
 
                 const textDesignRule = hasHeadline
@@ -638,12 +647,16 @@ ${weaknessesList}
                     : 'STRICTLY ZERO TEXT on the image — pure, clean, authentic photography with NO captions, NO letters, NO graphics, and NO watermarks anywhere.';
 
                 if (isRetouchMode) {
+                    const mandatoryTouchesSection =
+                        extraTouchesList.length > 0
+                            ? `\n            5.  **MANDATORY USER-SELECTED EXTRA TOUCHES (EVERY SINGLE ITEM BELOW MUST BE CLEARLY & VISIBLY APPLIED — DO NOT SKIP ANY):**\n${extraTouchesList.map((item, idx) => `                - Touch #${idx + 1}: ${item}`).join('\n')}`
+                            : '';
                     finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE PHOTO RETOUCH REQUIREMENTS]
             1.  **OUTPUT ASPECT RATIO:** Compose cleanly for ${effectiveAspectRatio}. Never draw borders, frames, split screens, UI chrome, or watermarks.
-            2.  **PRO PHOTOGRAPHER RETOUCH OF THE EXACT UPLOADED PHOTO:** Act as an elite commercial photo retoucher editing the user's actual uploaded photograph in Lightroom/Capture One. Keep 100% of the person's EXACT face, expression, eyes, hair, skin tone, real pores, exact body shape, and EXACT pose from the uploaded photo. Do NOT turn them into a different person, do NOT airbrush/smooth their skin into plastic, and do NOT change their facial features or body proportions.
-            3.  **REALISTIC LIGHTING & OPTICS:** Upgrade the exposure, dynamic range, crisp natural focus, rich true-to-life film color grading, and subtle natural 50mm lens depth-of-field so it looks like it was shot on a $5,000 full-frame camera. If a new location/background is requested, seamlessly relight the person's edges, hair, and clothing to match the new environment's real light direction and color temperature so it looks 100% photographed on location — never like a pasted cutout.
-            4.  **TEXT & GRAPHIC DESIGN RULE:** ${textDesignRule}
+            2.  **PRO PHOTOGRAPHER RETOUCH OF THE EXACT UPLOADED PHOTO:** Act as an elite commercial photo retoucher editing the user's actual uploaded photograph in Lightroom/Capture One. Keep 100% of the person's EXACT face, expression, eyes, hair, skin tone, exact body shape, and EXACT pose from the uploaded photo. Do NOT turn them into a different person and do NOT change their facial features or body proportions.
+            3.  **REALISTIC LIGHTING & OPTICS:** Upgrade the exposure, dynamic range, crisp natural focus, rich true-to-life color grading, and natural optical lens depth-of-field so it looks like it was shot on a $5,000 full-frame camera (or the exact camera aesthetic selected in Mandatory Extra Touches below). If a new location/background is requested, seamlessly relight the person's edges, hair, and clothing to match the new environment's real light direction and color temperature so it looks 100% photographed on location — never like a pasted cutout.
+            4.  **TEXT & GRAPHIC DESIGN RULE:** ${textDesignRule}${mandatoryTouchesSection}
             [END OF ABSOLUTE, NON-NEGOTIABLE PHOTO RETOUCH REQUIREMENTS]
 
             ---
@@ -651,7 +664,7 @@ ${weaknessesList}
             **Retouch Brief:**
             - ${cleanBody}
 
-            **Final Check:** Does the person look 100% identical to themselves in the original photo, just photographed with pro lighting, clean background, and zero "AI plastic" artifacts?
+            **Final Check:** Does the person look 100% identical to themselves in the original photo, AND is every single requested Extra Touch visibly, naturally applied with stunning real-camera quality?
         `;
                 } else {
                     finalPrompt = `

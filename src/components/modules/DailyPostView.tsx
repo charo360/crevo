@@ -218,7 +218,7 @@ const RETOUCH_EXTRA_TOUCHES: RetouchExtraTouchOption[] = [
         id: 'glowing_skin',
         group: 'glow',
         label: '✨ Shining / Glass Skin',
-        prompt: '[SKIN_FINISH:GLOW] bright, shining, luminous hydrated skincare face glow — visible dewy light reflection and radiant glowing sheen across the cheekbones, nose bridge, forehead, and chin like fresh luxury skincare serum catching warm sunlight, smooth even radiant complexion while keeping their exact real facial features',
+        prompt: 'bright, shining, luminous hydrated skincare face glow — visible dewy light reflection and radiant glowing sheen across the cheekbones, nose bridge, forehead, and chin like fresh luxury skincare serum catching warm sunlight, smooth even radiant complexion while keeping their exact real facial features',
     },
     {
         id: 'matte_skin',
@@ -681,6 +681,8 @@ CRITICAL: NEVER describe the reference person's face, gender, age, skin tone, ha
             requestedHeadline: string;
             requestedOutfit: string;
             sceneSummary: string;
+            requestedTouches?: string[];
+            wantsGlowingSkin?: boolean;
         }
     ): Promise<{ passed: boolean; fixInstructions: string }> => {
         try {
@@ -693,20 +695,30 @@ CRITICAL: NEVER describe the reference person's face, gender, age, skin tone, ha
             parts.push({ text: 'IMAGE B — GENERATED OUTPUT TO AUDIT BEFORE DELIVERY:' });
             parts.push({ inlineData: { data: candidate.base64, mimeType: candidate.mimeType } });
 
+            const touchesList = (opts.requestedTouches || []).filter(Boolean);
+            const touchesPromptLine =
+                touchesList.length > 0
+                    ? `\n- Requested Extra Touches (EVERY ONE MUST BE VISIBLY APPLIED): ${touchesList.join(' | ')}`
+                    : '';
+            const touchesGateLine =
+                touchesList.length > 0
+                    ? `\n5. Requested Extra Touches Compliance (verify EVERY requested touch — ${touchesList.join(', ')} — is clearly and naturally applied in IMAGE B; fail if any requested touch was ignored or missing)`
+                    : '';
+
             const auditPrompt = `You are a strict Quality Assurance Photo Editor auditing IMAGE B before it is shown to a real user.
 Compare IMAGE B against ${primaryRef ? 'IMAGE A (the real person) and ' : ''}these exact user requirements:
 - Mode: ${opts.mode === 'retouch' ? 'Retouch My Photo (MUST preserve exact face, body, pose & expression from IMAGE A)' : 'Create New Shot'}
 - Requested Scene/Brief: ${opts.sceneSummary}
 - Requested Outfit: ${opts.requestedOutfit}
-- Requested Text on Image: ${opts.requestedHeadline ? `"${opts.requestedHeadline}" (must be spelled 100% accurately and NOT cover the face)` : 'STRICTLY ZERO TEXT (must have no stray words, watermarks, or gibberish)'}
+- Requested Text on Image: ${opts.requestedHeadline ? `"${opts.requestedHeadline}" (must be spelled 100% accurately and NOT cover the face)` : 'STRICTLY ZERO TEXT (must have no stray words, watermarks, or gibberish)'}${touchesPromptLine}
 
-Check these 4 critical integrity gates:
+Check these critical integrity gates:
 1. Face & Body Match${primaryRef ? ' (does IMAGE B unmistakably look like the exact same real person from IMAGE A — face, eyes, skin tone, hair, gender, body build?)' : ' (natural human anatomy?)'}
-2. Real-Camera Integrity (looks like a real photograph — no waxy AI skin, warped hands/fingers, extra limbs, or distorted eyes)
+2. Real-Camera Integrity (looks like a real photograph — no warped hands/fingers, extra limbs, or distorted eyes${opts.wantsGlowingSkin ? '; note: luminous, hydrated shining/glass-skin glow on the face IS intentionally requested here and should PASS' : '; no waxy plastic AI skin'})
 3. Outfit & Scene Compliance (follows the requested outfit and scene/location)
-4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)
+4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${touchesGateLine}
 
-Only fail (passed: false) if there is a clear, noticeable defect in one of the 4 gates above.
+Only fail (passed: false) if there is a clear, noticeable defect or a missed requested touch in the gates above.
 Return STRICT JSON only (no markdown fences):
 {"passed":true,"fixInstructions":""}
 or if failed:
@@ -782,24 +794,27 @@ or if failed:
             let imagesForGen: ImageAsset[] = [];
             let bodyPrompt = '';
             let captionContext = '';
+            let requestedTouchLabels: string[] = [];
 
             if (dailyMode === 'retouch' && retouchPhoto) {
                 imagesForGen = [retouchPhoto];
                 const loc = retouchLocation.trim();
-                const selectedTouchPrompts = RETOUCH_EXTRA_TOUCHES
-                    .filter((t) => retouchTouches.includes(t.id))
-                    .map((t) => t.prompt);
+                const selectedTouchObjs = RETOUCH_EXTRA_TOUCHES.filter((t) => retouchTouches.includes(t.id));
+                const selectedTouchPrompts = selectedTouchObjs.map((t) => t.prompt);
+                requestedTouchLabels = selectedTouchObjs.map((t) => t.label);
                 if (retouchCustomNote.trim()) {
                     selectedTouchPrompts.push(retouchCustomNote.trim());
+                    requestedTouchLabels.push(retouchCustomNote.trim());
                 }
-                const extraTouchesText =
+                const skinFinishMarker = retouchTouches.includes('glowing_skin') ? ' [SKIN_FINISH:GLOW]' : '';
+                const extraTouchesBlock =
                     selectedTouchPrompts.length > 0
-                        ? ` Extra requested touches (apply realistically while keeping 100% of their exact real facial structure, identity, and body unchanged): ${selectedTouchPrompts.join('; ')}.`
+                        ? ` [EXTRA_TOUCHES: ${selectedTouchPrompts.join(' || ')}]${skinFinishMarker}`
                         : '';
                 bodyPrompt =
                     retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, and pose from their uploaded photo, and seamlessly place them in a realistic, authentic "${loc}" setting with physically accurate environmental lighting, soft natural shadows, lively eye catchlights, rich dynamic range, true human skin texture with real pores (zero plastic AI smoothing), and crisp 50mm full-frame camera quality.${extraTouchesText}`
-                        : `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, pose, AND their real background from the uploaded photo, but elevate the shot like an elite celebrity & editorial photographer: fix flat phone exposure and harsh indoor color casts, sculpt flattering natural key lighting with crisp eye catchlights, enrich true-to-life cinematic color depth and micro-contrast, preserve authentic skin pores (never waxy or airbrushed), sharpen focus on the subject, and add subtle natural optical lens depth-of-field.${extraTouchesText}`;
+                        ? `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, and pose from their uploaded photo, and seamlessly place them in a realistic, authentic "${loc}" setting with physically accurate environmental lighting, soft natural shadows, lively eye catchlights, rich dynamic range, true human skin texture, and crisp 50mm full-frame camera quality.${extraTouchesBlock}`
+                        : `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, pose, AND their real background from the uploaded photo, but elevate the shot like an elite celebrity & editorial photographer: fix flat phone exposure and harsh indoor color casts, sculpt flattering natural key lighting with crisp eye catchlights, enrich true-to-life cinematic color depth and micro-contrast, sharpen focus on the subject, and add subtle natural optical lens depth-of-field.${extraTouchesBlock}`;
                 captionContext =
                     retouchStyle === 'change_bg'
                         ? `Personal social photo at ${loc}`
@@ -909,6 +924,8 @@ or if failed:
                 requestedHeadline: cleanHeadline,
                 requestedOutfit: requestedOutfitSummary,
                 sceneSummary: captionContext,
+                requestedTouches: requestedTouchLabels,
+                wantsGlowingSkin: dailyMode === 'retouch' && retouchTouches.includes('glowing_skin'),
             });
 
             if (!audit.passed && audit.fixInstructions) {
