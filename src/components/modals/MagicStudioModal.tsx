@@ -88,21 +88,21 @@ export const MagicStudioModal: FC<MagicStudioModalProps> = ({ image, onConfirm, 
         }
     };
 
-    const getMousePos = (e: React.MouseEvent) => {
+    const getPointerPos = (clientX: number, clientY: number) => {
         const canvas = canvasRef.current;
         if (!canvas) return { x: 0, y: 0 };
         const rect = canvas.getBoundingClientRect();
         return {
-            x: (e.clientX - rect.left) * (canvas.width / rect.width),
-            y: (e.clientY - rect.top) * (canvas.height / rect.height)
+            x: (clientX - rect.left) * (canvas.width / rect.width),
+            y: (clientY - rect.top) * (canvas.height / rect.height)
         };
     };
 
-    const startDrawing = (e: React.MouseEvent) => {
+    const startDrawingAt = (clientX: number, clientY: number) => {
         const ctx = getCanvasContext();
         if (!ctx) return;
         isDrawing.current = true;
-        const pos = getMousePos(e);
+        const pos = getPointerPos(clientX, clientY);
 
         ctx.beginPath();
         ctx.lineWidth = brushSize;
@@ -120,14 +120,29 @@ export const MagicStudioModal: FC<MagicStudioModalProps> = ({ image, onConfirm, 
         ctx.stroke();
     };
 
-    const draw = (e: React.MouseEvent) => {
+    const drawAt = (clientX: number, clientY: number) => {
         if (!isDrawing.current) return;
         const ctx = getCanvasContext();
         if (!ctx) return;
-        const pos = getMousePos(e);
+        const pos = getPointerPos(clientX, clientY);
        
         ctx.lineTo(pos.x, pos.y);
         ctx.stroke();
+    };
+
+    const startDrawing = (e: React.MouseEvent) => startDrawingAt(e.clientX, e.clientY);
+    const draw = (e: React.MouseEvent) => drawAt(e.clientX, e.clientY);
+
+    const startTouchDrawing = (e: React.TouchEvent) => {
+        if (e.touches.length === 0) return;
+        const t = e.touches[0];
+        startDrawingAt(t.clientX, t.clientY);
+    };
+
+    const touchDraw = (e: React.TouchEvent) => {
+        if (e.touches.length === 0) return;
+        const t = e.touches[0];
+        drawAt(t.clientX, t.clientY);
     };
 
     const stopDrawing = () => {
@@ -229,6 +244,10 @@ export const MagicStudioModal: FC<MagicStudioModalProps> = ({ image, onConfirm, 
                                 onMouseMove={draw}
                                 onMouseUp={stopDrawing}
                                 onMouseLeave={stopDrawing}
+                                onTouchStart={startTouchDrawing}
+                                onTouchMove={touchDraw}
+                                onTouchEnd={stopDrawing}
+                                onTouchCancel={stopDrawing}
                             />
                         </div>
                     </div>
