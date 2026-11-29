@@ -33,6 +33,46 @@ function formatMailDate(iso?: string): string {
     return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+function prepareEmailHtml(rawHtml: string): string {
+    // Force every link/button in HTML emails to open in a new tab so sites with X-Frame-Options/CSP never fail inside the iframe
+    let html = rawHtml.replace(
+        /\btarget\s*=\s*(?:"(?:_self|_top|_parent)"|'(?:_self|_top|_parent)'|(?:_self|_top|_parent))/gi,
+        'target="_blank"'
+    );
+    const baseTag = '<base target="_blank" />';
+    if (/<head[\s>]/i.test(html)) {
+        html = html.replace(/<head([\s>])/i, `<head$1${baseTag}`);
+    } else {
+        html = `${baseTag}${html}`;
+    }
+    return html;
+}
+
+function renderLinkifiedText(text: string): React.ReactNode[] {
+    const urlRegex = /(https?:\/\/[^\s<>"')]+)/gi;
+    const parts = text.split(urlRegex);
+    return parts.map((part, idx) => {
+        if (/^https?:\/\//i.test(part)) {
+            const cleaned = part.replace(/[.,;!?]+$/, '');
+            const trailing = part.slice(cleaned.length);
+            return (
+                <React.Fragment key={idx}>
+                    <a
+                        href={cleaned}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: '#571c86', textDecoration: 'underline', wordBreak: 'break-all' }}
+                    >
+                        {cleaned}
+                    </a>
+                    {trailing}
+                </React.Fragment>
+            );
+        }
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+}
+
 export const AdminInboxPanel: FC = () => {
     const [folder, setFolder] = useState<'inbox' | 'sent'>('inbox');
     const [mailbox, setMailbox] = useState('sam@crevo.app');
@@ -390,12 +430,12 @@ export const AdminInboxPanel: FC = () => {
                                 <iframe
                                     title="Email body"
                                     sandbox="allow-popups allow-popups-to-escape-sandbox"
-                                    srcDoc={selectedMsg.htmlBody}
-                                    style={{ width: '100%', minHeight: '360px', border: '1px solid #f3f4f6', borderRadius: '10px', background: '#ffffff' }}
+                                    srcDoc={prepareEmailHtml(selectedMsg.htmlBody)}
+                                    style={{ width: '100%', minHeight: '420px', border: '1px solid #f3f4f6', borderRadius: '10px', background: '#ffffff' }}
                                 />
                             ) : (
                                 <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'Inter, sans-serif', fontSize: '14px', lineHeight: 1.6, margin: 0, color: '#1f2937' }}>
-                                    {selectedMsg.textBody || '(Empty message)'}
+                                    {selectedMsg.textBody ? renderLinkifiedText(selectedMsg.textBody) : '(Empty message)'}
                                 </pre>
                             )}
                         </div>
