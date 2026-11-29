@@ -212,7 +212,19 @@ const RETOUCH_EXTRA_TOUCHES: RetouchExtraTouchOption[] = [
         id: 'clear_skin',
         group: 'glow',
         label: '🫧 Clear Skin (Real Pores)',
-        prompt: 'invisible editorial skin retouch: gently remove temporary blemishes, oily shine, and tired under-eye shadows while strictly preserving 100% real human skin pores, natural texture, freckles, and facial structure (zero airbrushed or waxy plastic skin)',
+        prompt: 'invisible editorial skin retouch: gently remove temporary blemishes and tired under-eye shadows while strictly preserving 100% real human skin pores, natural texture, freckles, and facial structure (zero airbrushed or waxy plastic skin)',
+    },
+    {
+        id: 'glowing_skin',
+        group: 'glow',
+        label: '🌟 Radiant Glowing Skin',
+        prompt: 'luminous, healthy radiant dewy skin glow with natural light sheen on the cheekbones, nose bridge, and forehead — hydrated, fresh editorial glow while strictly preserving 100% real human skin pores and exact natural skin tone (never greasy or fake plastic)',
+    },
+    {
+        id: 'matte_skin',
+        group: 'glow',
+        label: '🧴 Matte Skin (No Shine)',
+        prompt: 'soften and remove oily glare and bright specular hotspots on the forehead, nose, chin, and cheeks into a clean, balanced natural soft-matte finish while strictly preserving 100% real human skin pores and natural skin tone (never flat, chalky, or plastic)',
     },
     {
         id: 'bright_smile',
@@ -441,13 +453,15 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
             if (prev.includes(touchId)) {
                 return prev.filter((id) => id !== touchId);
             }
-            // Keep soft_makeup and glam_makeup mutually exclusive
-            const filtered =
-                touchId === 'soft_makeup'
-                    ? prev.filter((id) => id !== 'glam_makeup')
-                    : touchId === 'glam_makeup'
-                      ? prev.filter((id) => id !== 'soft_makeup')
-                      : prev;
+            // Keep opposing pairs mutually exclusive (soft/glam makeup, glowing/matte skin)
+            const exclusivePairs: Record<string, string> = {
+                soft_makeup: 'glam_makeup',
+                glam_makeup: 'soft_makeup',
+                glowing_skin: 'matte_skin',
+                matte_skin: 'glowing_skin',
+            };
+            const excludeId = exclusivePairs[touchId];
+            const filtered = excludeId ? prev.filter((id) => id !== excludeId) : prev;
             return [...filtered, touchId];
         });
     };
