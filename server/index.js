@@ -3317,11 +3317,11 @@ app.delete('/api/admin/mail/messages/:id', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/mail/send', requireAdmin, async (req, res) => {
     try {
-        const { to, subject, body, inReplyTo } = req.body || {};
+        const { to, subject, body, inReplyTo, references } = req.body || {};
         if (!to || !subject || !body) {
             return res.status(400).json({ error: 'Recipient, subject, and message body are required.' });
         }
-        const result = await sendMailMessage({ to, subject, body, inReplyTo });
+        const result = await sendMailMessage({ to, subject, body, inReplyTo, references });
         return res.json(result);
     } catch (err) {
         console.error('Admin mail send error:', err?.message || err);

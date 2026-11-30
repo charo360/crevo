@@ -24,6 +24,7 @@ interface MailDetail {
     textBody: string;
     htmlBody: string;
     messageId: string;
+    references?: string[];
 }
 
 function formatMailDate(iso?: string): string {
@@ -89,6 +90,7 @@ export const AdminInboxPanel: FC = () => {
     const [composeSubject, setComposeSubject] = useState('');
     const [composeBody, setComposeBody] = useState('');
     const [composeReplyTo, setComposeReplyTo] = useState('');
+    const [composeReferences, setComposeReferences] = useState<string[]>([]);
     const [replyQuote, setReplyQuote] = useState<{ from: string; date: string; text: string } | null>(null);
     const [includeQuote, setIncludeQuote] = useState(false);
     const [sending, setSending] = useState(false);
@@ -148,6 +150,7 @@ export const AdminInboxPanel: FC = () => {
         setComposeSubject(msg.subject.toLowerCase().startsWith('re:') ? msg.subject : `Re: ${msg.subject}`);
         setComposeBody('');
         setComposeReplyTo(msg.messageId || '');
+        setComposeReferences(Array.isArray(msg.references) ? msg.references : []);
         setReplyQuote({
             from: msg.from || msg.fromEmail || '',
             date: formatMailDate(msg.receivedAt),
@@ -173,6 +176,7 @@ export const AdminInboxPanel: FC = () => {
                     subject: composeSubject,
                     body: finalBody,
                     inReplyTo: composeReplyTo || undefined,
+                    references: composeReferences.length > 0 ? composeReferences : undefined,
                 }),
             });
             toast.success(`Email sent from ${mailbox}!`);
@@ -181,6 +185,7 @@ export const AdminInboxPanel: FC = () => {
             setComposeSubject('');
             setComposeBody('');
             setComposeReplyTo('');
+            setComposeReferences([]);
             setReplyQuote(null);
             setIncludeQuote(false);
             if (folder === 'sent') loadMessages('sent');
@@ -277,6 +282,7 @@ export const AdminInboxPanel: FC = () => {
                             setComposeSubject('');
                             setComposeBody('');
                             setComposeReplyTo('');
+                            setComposeReferences([]);
                             setReplyQuote(null);
                             setIncludeQuote(false);
                             setComposeOpen(true);

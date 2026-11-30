@@ -153,6 +153,8 @@ export async function getMailMessage(emailId) {
                     'htmlBody',
                     'bodyValues',
                     'messageId',
+                    'references',
+                    'inReplyTo',
                 ],
                 fetchTextBodyValues: true,
                 fetchHTMLBodyValues: true,
@@ -191,6 +193,7 @@ export async function getMailMessage(emailId) {
         textBody: textContent,
         htmlBody: htmlContent,
         messageId: item.messageId?.[0] || '',
+        references: Array.isArray(item.references) ? item.references : [],
     };
 }
 
@@ -209,7 +212,11 @@ export async function deleteMailMessage(emailId) {
     return { ok: true };
 }
 
-export async function sendMailMessage({ to, subject, body, inReplyTo }) {
+function stripAngleBrackets(id) {
+    return String(id || '').trim().replace(/^<+/, '').replace(/>+$/, '').trim();
+}
+
+export async function sendMailMessage({ to, subject, body, inReplyTo, references }) {
     const session = await getSession();
     const toList = String(to || '')
         .split(',')
@@ -217,6 +224,15 @@ export async function sendMailMessage({ to, subject, body, inReplyTo }) {
         .filter((s) => s.includes('@'));
     if (toList.length === 0) {
         throw new Error('Please enter a valid recipient email address.');
+    }
+
+    // Build RFC-compliant In-Reply-To and References chain for proper email threading
+    const cleanInReplyTo = stripAngleBrackets(inReplyTo);
+    const cleanRefs = Array.isArray(references)
+        ? references.map(stripAngleBrackets).filter(Boolean)
+        : [];
+    if (cleanInReplyTo && !cleanRefs.includes(cleanInReplyTo)) {
+        cleanRefs.push(cleanInReplyTo);
     }
 
     // Try JMAP submission first (saves cleanly in Mailbux Sent folder)
@@ -247,7 +263,8 @@ export async function sendMailMessage({ to, subject, body, inReplyTo }) {
                 from: [{ name: 'Sam — Crevo AI', email: identity.email }],
                 to: toList.map((email) => ({ email })),
                 subject: String(subject || '(No subject)'),
-                ...(inReplyTo ? { inReplyTo: [inReplyTo] } : {}),
+                ...(cleanInReplyTo ? { inReplyTo: [cleanInReplyTo] } : {}),
+                ...(cleanRefs.length > 0 ? { references: cleanRefs } : {}),
                 bodyValues: {
                     body: { value: String(body || ''), isEncodingProblem: false, isTruncated: false },
                 },
@@ -299,6 +316,14 @@ export async function sendMailMessage({ to, subject, body, inReplyTo }) {
     if (!resendKey) {
         throw new Error('Could not send email via Mailbux JMAP and RESEND_API_KEY is not set.');
     }
+    const resendHeaders = {};
+    if (cleanInReplyTo) {
+        resendHeaders['In-Reply-To'] = `<${cleanInReplyTo}>`;
+    }
+    if (cleanRefs.length > 0) {
+        resendHeaders['References'] = cleanRefs.map((id) => `<${id}>`).join(' ');
+    }
+
     const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -311,6 +336,7 @@ export async function sendMailMessage({ to, subject, body, inReplyTo }) {
             to: toList,
             subject: String(subject || '(No subject)'),
             text: String(body || ''),
+            ...(Object.keys(resendHeaders).length > 0 ? { headers: resendHeaders } : {}),
         }),
     });
     if (!res.ok) {
