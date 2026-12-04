@@ -2,6 +2,7 @@ import React, { FC } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { redirectToCheckout } from '../../services/payments/stripeService';
+import { isNativeApp } from '../../lib/capacitor';
 import { toast } from 'react-toastify';
 
 export const Pricing: FC = () => {
@@ -120,7 +121,7 @@ export const Pricing: FC = () => {
                     Buy credits once, use them anytime. No subscriptions, no monthly fees. All plans include our full suite of AI design tools.
                 </p>
                 <div className="pricing-grid">
-                    {plans.map((plan, index) => (
+                    {(isNativeApp() ? plans.filter((p) => p.isFree) : plans).map((plan, index) => (
                         <div key={index} className={`pricing-card ${plan.popular ? 'popular' : ''} ${plan.isFree ? 'free-pack' : ''}`}>
                             {plan.popular && <div className="popular-badge">Most Popular</div>}
                             {plan.isFree && <div className="free-badge">Free</div>}

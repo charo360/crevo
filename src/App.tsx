@@ -21,6 +21,7 @@ import { Canvas } from './components/layout/Canvas';
 import { Sidebar } from './components/modules/Sidebar';
 import { MagicStudioModal } from './components/modals/MagicStudioModal';
 import { PreviewModal } from './components/modals/PreviewModal';
+import { FullLaunchPackModal } from './components/modals/FullLaunchPackModal';
 import { AssistantPanel } from './components/modals/AssistantPanel';
 import { Editor } from './components/modals/Editor';
 import { RepurposeModule } from './features/content-repurpose/components/RepurposeModule';
@@ -32,6 +33,7 @@ import { apiRequest } from './lib/api';
 import { triggerOutOfCreditsModal } from './components/modals/OutOfCreditsModal';
 import { hasEnoughCredits, deductCredits, CREDIT_COSTS } from './services/payments/creditService';
 import { saveImageToLibrary } from './services/libraryService';
+import { exportOrShareImage } from './lib/capacitor';
 
 declare global {
     interface AIStudio {
@@ -344,8 +346,9 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     const [editorState, setEditorState] = useState<EditorState | null>(null);
     const [previewingImage, setPreviewingImage] = useState<ImageAsset | null>(null);
 
-    // Crevo Help Guide State
+    // Crevo Help Guide & Launch Pack State
     const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+    const [isLaunchPackOpen, setIsLaunchPackOpen] = useState(false);
 
     // Mobile Sidebar State
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -871,13 +874,15 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         }
     };
 
-    const handleDownloadImage = (imageToDownload: ImageAsset) => {
-        const link = document.createElement('a');
-        link.href = imageToDownload.url;
-        link.download = `ai-design-${Date.now()}.png`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+    const handleDownloadImage = async (imageToDownload: ImageAsset) => {
+        try {
+            await exportOrShareImage({
+                imageUrl: imageToDownload.url,
+                filename: `crevo-design-${Date.now()}.png`,
+            });
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not export image.');
+        }
     };
 
     return (
@@ -887,6 +892,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 onPlatformChange={handlePlatformChange}
                 onSidebarToggle={() => setIsSidebarOpen(prev => !prev)}
                 isSidebarOpen={isSidebarOpen}
+                onOpenLaunchPack={() => setIsLaunchPackOpen(true)}
             />
             {platform === 'repurpose' ? (
                 /* Content Repurpose Module - generates short viral videos */
@@ -1034,6 +1040,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                         onPreview={(image) => setPreviewingImage(image)}
                         onAdapt={handleAdaptDesign}
                         onClearCanvas={() => setResults([])}
+                        onOpenLaunchPack={() => setIsLaunchPackOpen(true)}
                     />
                 </main>
                 </>
@@ -1052,11 +1059,25 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                     onCancel={() => setEditingImage(null)}
                 />
             )}
+            {isLaunchPackOpen && (
+                <FullLaunchPackModal
+                    ai={ai.current}
+                    savedCharacters={savedCharacters}
+                    logo={logo}
+                    colors={colors}
+                    preferences={preferences}
+                    defaultInput={originalYoutubeTitle || text.headline}
+                    brandChannelName={brandChannelName}
+                    brandNicheBio={brandNicheBio}
+                    onClose={() => setIsLaunchPackOpen(false)}
+                />
+            )}
             {previewingImage && (
                 <PreviewModal
                     image={previewingImage}
                     defaultTitle={text.headline || originalYoutubeTitle}
                     defaultChannelName={brandChannelName}
+                    onFixCtr={(img, fixPrompt) => handleConfirmEdit(img, fixPrompt, null)}
                     onCancel={() => setPreviewingImage(null)}
                 />
             )}

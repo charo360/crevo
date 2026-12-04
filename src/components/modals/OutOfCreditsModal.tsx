@@ -2,6 +2,7 @@ import React, { FC, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useAuth } from '../../contexts/AuthContext';
 import { redirectToCheckout } from '../../services/payments/stripeService';
+import { isNativeApp } from '../../lib/capacitor';
 
 const EVENT_NAME = 'crevo:out-of-credits';
 
@@ -173,7 +174,29 @@ export const OutOfCreditsModal: FC = () => {
                         gap: '14px',
                     }}
                 >
-                    {PLANS.map((plan) => {
+                    {isNativeApp() ? (
+                        <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '16px 8px' }}>
+                            <p style={{ fontSize: '15px', color: '#374151', lineHeight: 1.6, margin: '0 0 18px' }}>
+                                You currently have <strong>{currentBalance} credits</strong>. Your Crevo AI account balance syncs automatically across devices.
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => setOpen(false)}
+                                style={{
+                                    padding: '10px 24px',
+                                    borderRadius: '10px',
+                                    border: 'none',
+                                    background: 'linear-gradient(135deg, #571c86, #7e22ce)',
+                                    color: '#ffffff',
+                                    fontWeight: 700,
+                                    fontSize: '14px',
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                Got it
+                            </button>
+                        </div>
+                    ) : PLANS.map((plan) => {
                         const busy = loadingPriceId === plan.priceId;
                         return (
                             <div

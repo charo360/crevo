@@ -1,8 +1,9 @@
 import { getDeviceFingerprint } from './deviceFingerprint';
+import { getApiBaseUrl } from './capacitor';
 
 export const AUTH_TOKEN_KEY = 'revo3.auth.token';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = getApiBaseUrl();
 
 export function getAuthToken(): string | null {
     if (typeof window === 'undefined') return null;

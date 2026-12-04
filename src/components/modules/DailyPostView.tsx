@@ -19,6 +19,22 @@ import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
+import { consumeSharedText, exportOrShareImage, isNativeApp } from '../../lib/capacitor';
+import { CarouselBuilder } from './CarouselBuilder';
+
+interface DailyIdeaCard {
+    angle: string;
+    emoji: string;
+    title: string;
+    topic: string;
+    headline: string;
+    postTypeId: string;
+}
+
+const getTodayDateKey = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
 
 interface SocialTarget {
     id: string;
@@ -368,7 +384,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         });
     };
 
-    const [dailyMode, setDailyMode] = useState<'create' | 'retouch'>('create');
+    const [dailyMode, setDailyMode] = useState<'create' | 'retouch' | 'carousel'>('create');
     const [targetId, setTargetId] = useState<string>('instagram_portrait');
     const [postTypeId, setPostTypeId] = useState<string>('lifestyle');
     const [nicheText, setNicheText] = useState<string>(brandNicheBio);
@@ -401,6 +417,20 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     }, [brandNicheBio]);
 
     const [isSuggesting, setIsSuggesting] = useState<boolean>(false);
+    const [dailyIdeas, setDailyIdeas] = useState<DailyIdeaCard[]>(() => {
+        try {
+            const cached = localStorage.getItem(`crevo.dailyIdeas.${getTodayDateKey()}`);
+            if (cached) {
+                const parsed = JSON.parse(cached);
+                if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+            }
+        } catch {
+            // Ignore storage errors
+        }
+        return [];
+    });
+    const [isLoadingDailyIdeas, setIsLoadingDailyIdeas] = useState<boolean>(false);
+    const [isSharingImage, setIsSharingImage] = useState<boolean>(false);
     const [isGenerating, setIsGenerating] = useState<boolean>(false);
     const [generationStage, setGenerationStage] = useState<string>('');
     const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -425,6 +455,25 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
             setAttachedImages((prev) => (prev.length === 0 ? savedCharacters[0].photos : prev));
         }
     }, [savedCharacters]);
+
+    // Consume text/links shared into Crevo AI from Android Share Sheet
+    useEffect(() => {
+        const applyShared = (textVal: string | null) => {
+            if (!textVal) return;
+            setDailyMode('create');
+            setTopic(textVal);
+            toast.info('Loaded shared link/idea into Daily Post!');
+        };
+        applyShared(consumeSharedText());
+        const handler = (e: Event) => {
+            const custom = e as CustomEvent<string>;
+            if (typeof custom.detail === 'string' && custom.detail.trim()) {
+                applyShared(custom.detail.trim());
+            }
+        };
+        window.addEventListener('crevo:shared-text', handler);
+        return () => window.removeEventListener('crevo:shared-text', handler);
+    }, []);
 
     const toggleCharacter = (char: SavedCharacter) => {
         const exists = attachedImages.some((img) => img.characterId === char.id);
@@ -658,6 +707,77 @@ Return STRICT JSON only (no markdown fences):
         } finally {
             setIsSuggesting(false);
         }
+    };
+
+    const handleFetchDailyIdeas = async () => {
+        if (isLoadingDailyIdeas) return;
+        setIsLoadingDailyIdeas(true);
+        try {
+            const prompt = `You are a viral social media strategist creating Today's 3 Daily Post Ideas for a creator on ${selectedTarget.label}.
+
+Creator context:
+- Channel / Brand: ${brandChannelName?.trim() || '(personal creator)'}
+- Niche / Bio: ${nicheText.trim() || '(personal lifestyle, creator growth & everyday moments)'}
+
+Generate exactly 3 distinct, scroll-stopping post ideas for today:
+1. angle: "Trending Angle", emoji: "🔥", postTypeId: "tip"
+2. angle: "Hot Take / Story", emoji: "💬", postTypeId: "quote"
+3. angle: "Lifestyle / BTS", emoji: "📸", postTypeId: "lifestyle"
+
+RULES:
+- Tailor 100% to the creator's niche. Never default to coffee shops unless coffee is in their niche.
+- Never mention "Crevo" or "AI" unless it's in their niche.
+- For "lifestyle", set "headline" to "". For "tip" and "quote", write a punchy 3-6 word hook for "headline".
+
+Return STRICT JSON array only (no markdown fences):
+[{"angle":"Trending Angle","emoji":"🔥","title":"Short 4-6 word card title","topic":"1-2 sentence vivid real-life scene & post concept","headline":"3-6 word hook","postTypeId":"tip"}]`;
+
+            const res = await apiRequest<any>('/api/ai/generate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    model: 'google/gemini-2.5-flash',
+                    contents: { parts: [{ text: prompt }] },
+                }),
+            });
+            const raw = extractTextFromAiResponse(res);
+            const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+            const arrMatch = cleaned.match(/\[[\s\S]*\]/);
+            const sanitizedJson = (arrMatch ? arrMatch[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1');
+            const parsed = JSON.parse(sanitizedJson);
+            if (!Array.isArray(parsed) || parsed.length === 0) {
+                throw new Error('Could not parse daily ideas');
+            }
+            const normalized: DailyIdeaCard[] = parsed.slice(0, 3).map((item: any, idx: number) => ({
+                angle: String(item?.angle || (idx === 0 ? 'Trending Angle' : idx === 1 ? 'Hot Take / Story' : 'Lifestyle / BTS')),
+                emoji: String(item?.emoji || (idx === 0 ? '🔥' : idx === 1 ? '💬' : '📸')),
+                title: String(item?.title || 'Today’s Post Idea').trim(),
+                topic: String(item?.topic || '').trim(),
+                headline: typeof item?.headline === 'string' ? item.headline.trim() : '',
+                postTypeId: POST_TYPES.some((p) => p.id === item?.postTypeId) ? item.postTypeId : 'lifestyle',
+            })).filter((i) => i.topic.length > 0);
+
+            if (normalized.length > 0) {
+                setDailyIdeas(normalized);
+                try {
+                    localStorage.setItem(`crevo.dailyIdeas.${getTodayDateKey()}`, JSON.stringify(normalized));
+                } catch {
+                    // Ignore storage errors
+                }
+                toast.success("Today's 3 post ideas are ready!");
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not load daily ideas right now.');
+        } finally {
+            setIsLoadingDailyIdeas(false);
+        }
+    };
+
+    const handleApplyDailyIdea = (idea: DailyIdeaCard) => {
+        setPostTypeId(idea.postTypeId);
+        setTopic(idea.topic);
+        setHeadlineOnImage(idea.headline);
+        lastSuggestedTopicRef.current = idea.topic;
+        toast.success(`Loaded "${idea.title}" — tap Generate when ready!`);
     };
 
     const extractReferenceShotSheet = async (refImg: ImageAsset, copyFlags: string[]): Promise<string> => {
@@ -1139,14 +1259,34 @@ or if failed:
         }
     };
 
-    const handleDownloadImage = () => {
+    const handleDownloadImage = async () => {
         if (!generatedImageUrl) return;
-        const link = document.createElement('a');
-        link.href = generatedImageUrl;
-        link.download = `crevo-daily-post-${selectedTarget.id}-${Date.now()}.png`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        try {
+            await exportOrShareImage({
+                imageUrl: generatedImageUrl,
+                filename: `crevo-daily-post-${selectedTarget.id}-${Date.now()}.png`,
+            });
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not export image.');
+        }
+    };
+
+    const handleSharePost = async () => {
+        if (!generatedImageUrl || isSharingImage) return;
+        setIsSharingImage(true);
+        try {
+            const fullCaption = [caption.trim(), hashtags.join(' ')].filter(Boolean).join('\n\n');
+            await exportOrShareImage({
+                imageUrl: generatedImageUrl,
+                filename: `crevo-daily-post-${selectedTarget.id}-${Date.now()}.png`,
+                shareText: fullCaption || undefined,
+                preferNativeShare: true,
+            });
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not open share sheet.');
+        } finally {
+            setIsSharingImage(false);
+        }
     };
 
     const nonCharacterUploads = attachedImages.filter((img) => !img.characterId);
@@ -1191,7 +1331,61 @@ or if failed:
                     </Link>
                 </div>
 
-                {/* Main 2-column grid */}
+                {/* Top Mode Switcher: Create Shot | Retouch Photo | Multi-Slide Carousel */}
+                <div
+                    style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, 1fr)',
+                        gap: '6px',
+                        padding: '4px',
+                        borderRadius: '14px',
+                        background: '#ffffff',
+                        border: '1px solid #e4dcf2',
+                        marginBottom: '16px',
+                        boxShadow: '0 2px 10px rgba(87, 28, 134, 0.04)',
+                    }}
+                >
+                    {[
+                        { id: 'create', label: '✨ Create Shot' },
+                        { id: 'retouch', label: '🪄 Retouch Photo' },
+                        { id: 'carousel', label: '🎠 Carousel (3–5)' },
+                    ].map((tab) => {
+                        const active = dailyMode === tab.id;
+                        return (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setDailyMode(tab.id as any)}
+                                style={{
+                                    padding: '10px 10px',
+                                    borderRadius: '10px',
+                                    border: 'none',
+                                    background: active ? 'linear-gradient(135deg, #571c86 0%, #7e22ce 100%)' : 'transparent',
+                                    color: active ? '#ffffff' : '#4c1d95',
+                                    fontSize: '12.5px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                    transition: 'all 0.15s ease',
+                                }}
+                            >
+                                {tab.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {dailyMode === 'carousel' ? (
+                    <CarouselBuilder
+                        ai={ai}
+                        savedCharacters={savedCharacters}
+                        logo={logo}
+                        colors={colors}
+                        preferences={preferences}
+                        brandChannelName={brandChannelName}
+                        brandNicheBio={brandNicheBio}
+                    />
+                ) : (
+                /* Main 2-column grid */
                 <div
                     style={{
                         display: 'grid',
@@ -1213,54 +1407,6 @@ or if failed:
                             gap: '16px',
                         }}
                     >
-                        {/* Mode Switcher: Create New Shot vs Retouch My Photo */}
-                        <div
-                            style={{
-                                display: 'grid',
-                                gridTemplateColumns: '1fr 1fr',
-                                gap: '6px',
-                                padding: '4px',
-                                borderRadius: '12px',
-                                background: '#f3effa',
-                                border: '1px solid #e4dcf2',
-                            }}
-                        >
-                            <button
-                                type="button"
-                                onClick={() => setDailyMode('create')}
-                                style={{
-                                    padding: '9px 10px',
-                                    borderRadius: '9px',
-                                    border: 'none',
-                                    background: dailyMode === 'create' ? '#571c86' : 'transparent',
-                                    color: dailyMode === 'create' ? '#ffffff' : '#4c1d95',
-                                    fontSize: '12.5px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer',
-                                    transition: 'all 0.15s ease',
-                                }}
-                            >
-                                ✨ Create New Shot
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setDailyMode('retouch')}
-                                style={{
-                                    padding: '9px 10px',
-                                    borderRadius: '9px',
-                                    border: 'none',
-                                    background: dailyMode === 'retouch' ? '#571c86' : 'transparent',
-                                    color: dailyMode === 'retouch' ? '#ffffff' : '#4c1d95',
-                                    fontSize: '12.5px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer',
-                                    transition: 'all 0.15s ease',
-                                }}
-                            >
-                                🪄 Retouch My Photo
-                            </button>
-                        </div>
-
                         {/* 1. Platform & Size */}
                         <div>
                             <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '8px' }}>
@@ -1650,6 +1796,77 @@ or if failed:
                                     color: '#111827',
                                 }}
                             />
+                        </div>
+
+                        {/* Today's 3-Idea Drop */}
+                        <div
+                            style={{
+                                background: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)',
+                                border: '1px solid #e2d4f8',
+                                borderRadius: '12px',
+                                padding: '12px',
+                            }}
+                        >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: dailyIdeas.length > 0 ? '10px' : '0' }}>
+                                <div>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#4c1d95' }}>
+                                        ⚡ Today&apos;s 3 Post Ideas
+                                    </div>
+                                    <div style={{ fontSize: '11px', color: '#6b7280' }}>
+                                        Tailored to your niche — tap any card to load in 1 click
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleFetchDailyIdeas}
+                                    disabled={isLoadingDailyIdeas || isGenerating}
+                                    style={{
+                                        padding: '6px 11px',
+                                        borderRadius: '999px',
+                                        border: 'none',
+                                        background: '#571c86',
+                                        color: '#ffffff',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        cursor: isLoadingDailyIdeas ? 'wait' : 'pointer',
+                                        whiteSpace: 'nowrap',
+                                    }}
+                                >
+                                    {isLoadingDailyIdeas ? 'Generating...' : dailyIdeas.length > 0 ? '↻ Refresh 3' : '✨ Drop 3 Ideas'}
+                                </button>
+                            </div>
+                            {dailyIdeas.length > 0 && (
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
+                                    {dailyIdeas.map((idea, idx) => (
+                                        <button
+                                            key={idx}
+                                            type="button"
+                                            onClick={() => handleApplyDailyIdea(idea)}
+                                            style={{
+                                                textAlign: 'left',
+                                                background: '#ffffff',
+                                                border: '1px solid #e5daf8',
+                                                borderRadius: '10px',
+                                                padding: '9px 10px',
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '4px',
+                                            }}
+                                        >
+                                            <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#7e22ce', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                                                {idea.emoji} {idea.angle}
+                                            </span>
+                                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#111827', lineHeight: 1.3 }}>
+                                                {idea.title}
+                                            </span>
+                                            <span style={{ fontSize: '11px', color: '#6b7280', lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                                {idea.topic}
+                                            </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
 
                         {/* 4. Topic + Suggest Idea */}
@@ -2148,6 +2365,23 @@ or if failed:
                                     )}
                                     <button
                                         type="button"
+                                        onClick={handleSharePost}
+                                        disabled={isSharingImage}
+                                        style={{
+                                            padding: '7px 14px',
+                                            borderRadius: '9px',
+                                            border: '1px solid #d8ccf0',
+                                            background: '#faf7ff',
+                                            color: '#571c86',
+                                            fontSize: '12.5px',
+                                            fontWeight: 700,
+                                            cursor: isSharingImage ? 'wait' : 'pointer',
+                                        }}
+                                    >
+                                        {isSharingImage ? 'Opening...' : '📤 Share'}
+                                    </button>
+                                    <button
+                                        type="button"
                                         onClick={handleDownloadImage}
                                         style={{
                                             padding: '7px 14px',
@@ -2160,7 +2394,7 @@ or if failed:
                                             cursor: 'pointer',
                                         }}
                                     >
-                                        ⬇️ Download
+                                        {isNativeApp() ? '💾 Save / Export' : '⬇️ Download'}
                                     </button>
                                 </div>
                             )}
@@ -2351,6 +2585,7 @@ or if failed:
                         )}
                     </div>
                 </div>
+                )}
             </div>
             {showMagicEditModal && generatedImage && (
                 <MagicStudioModal

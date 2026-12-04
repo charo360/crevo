@@ -15,6 +15,7 @@ import {
     CreditUsage 
 } from '../../services/payments/creditService';
 import { redirectToCheckout, openBillingPortal } from '../../services/payments/stripeService';
+import { isNativeApp } from '../../lib/capacitor';
 import { toast } from 'react-toastify';
 
 // Icon Components (Simple SVG icons)
@@ -320,6 +321,7 @@ export const CreditManagement: FC = () => {
                     <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">Credit Management</h1>
                     <p className="text-sm sm:text-base text-gray-600">Track your credits, usage, and purchase history</p>
                 </div>
+                {!isNativeApp() && (
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
                     <button
                         type="button"
@@ -338,6 +340,7 @@ export const CreditManagement: FC = () => {
                         Buy More Credits
                     </Link>
                 </div>
+                )}
             </div>
 
             {/* Credit Overview Cards */}
@@ -630,6 +633,16 @@ export const CreditManagement: FC = () => {
                     {activeTab === 'plans' && (
                         <div>
                             <h3 className="text-lg font-semibold text-gray-900 mb-6">Available Credit Packs</h3>
+                            {isNativeApp() ? (
+                                <div className="bg-purple-50 border border-purple-200 rounded-xl p-6 text-center">
+                                    <p className="text-gray-800 font-medium mb-1">
+                                        Your Crevo AI credits sync automatically with your account.
+                                    </p>
+                                    <p className="text-sm text-gray-600">
+                                        In-app credit purchases are not enabled in this Android build.
+                                    </p>
+                                </div>
+                            ) : (
                             <div className="grid gap-6 md:grid-cols-3">
                                 {[
                                     { id: 'price_1UfkBAELJu3kIHjxxWOcwsh0', name: 'Pay As You Go', credits: 35, price: 9, billing: 'One-time purchase • No subscription', cta: 'Buy 35 Credits', popular: false },
@@ -682,6 +695,7 @@ export const CreditManagement: FC = () => {
                                     </div>
                                 ))}
                             </div>
+                            )}
                         </div>
                     )}
                 </div>

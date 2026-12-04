@@ -9,9 +9,10 @@ interface HeaderProps {
     onPlatformChange: (platform: Platform) => void;
     onSidebarToggle?: () => void;
     isSidebarOpen?: boolean;
+    onOpenLaunchPack?: () => void;
 }
 
-export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarToggle, isSidebarOpen }) => {
+export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarToggle, isSidebarOpen, onOpenLaunchPack }) => {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [moreMenuOpen, setMoreMenuOpen] = useState(false);
     const [moreMenuPos, setMoreMenuPos] = useState({ top: 0, left: 0 });
@@ -271,6 +272,32 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                     </nav>
                 </div>
 
+                {/* 1-Button Full Launch Pack Trigger */}
+                {onOpenLaunchPack && (
+                    <button
+                        type="button"
+                        onClick={onOpenLaunchPack}
+                        title="Generate 2 Thumbnails + 3 Viral Titles + Shorts Cover + Promo Post in 1 click"
+                        style={{
+                            marginLeft: 'auto',
+                            marginRight: user ? '8px' : '0',
+                            padding: '7px 13px',
+                            borderRadius: '999px',
+                            border: 'none',
+                            background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
+                            color: '#ffffff',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            boxShadow: '0 4px 12px rgba(87, 28, 134, 0.25)',
+                            flexShrink: 0,
+                        }}
+                    >
+                        🚀 Full Pack
+                    </button>
+                )}
+
                 {/* User Menu */}
                 {user && (
                     <div 
@@ -278,7 +305,7 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                         ref={userMenuRef} 
                         style={{ 
                             position: 'relative', 
-                            marginLeft: 'auto', 
+                            marginLeft: onOpenLaunchPack ? '0' : 'auto', 
                             zIndex: 9999, 
                             flexShrink: 0 
                         }}

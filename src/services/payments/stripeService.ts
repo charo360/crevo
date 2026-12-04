@@ -5,6 +5,7 @@
 
 import { loadStripe, Stripe } from '@stripe/stripe-js';
 import { apiRequest, getAuthToken } from '../../lib/api';
+import { isNativeApp } from '../../lib/capacitor';
 
 let stripePromise: Promise<Stripe | null> | null = null;
 
@@ -25,6 +26,9 @@ export function getStripe(): Promise<Stripe | null> {
 }
 
 export async function redirectToCheckout(priceId: string): Promise<void> {
+    if (isNativeApp()) {
+        throw new Error('In-app purchases are not available in this Android build. Existing account credits sync automatically.');
+    }
     try {
         if (!getAuthToken()) {
             throw new Error('Please sign in to purchase credits');
@@ -49,6 +53,9 @@ export async function redirectToCheckout(priceId: string): Promise<void> {
 }
 
 export async function openBillingPortal(): Promise<void> {
+    if (isNativeApp()) {
+        throw new Error('Subscription management is not available in this Android build.');
+    }
     if (!getAuthToken()) {
         throw new Error('Please sign in to manage your subscription');
     }

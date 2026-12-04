@@ -1,6 +1,7 @@
 import { apiRequest, getAuthToken } from '../lib/api';
+import { getApiBaseUrl } from '../lib/capacitor';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = getApiBaseUrl();
 
 export interface LibraryItem {
     id: string;

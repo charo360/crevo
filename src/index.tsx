@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { AppRouter } from './AppRouter';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
+import { initNativeApp, isNativeApp } from './lib/capacitor';
 import { errorTracker } from './core/infrastructure/error-tracking';
 import { performanceMonitor } from './core/infrastructure/performance-monitoring';
 import { ToastContainer, toast } from 'react-toastify';
@@ -73,8 +74,11 @@ if (typeof window !== 'undefined') {
     // Track page load performance
     performanceMonitor.mark('app-start');
 
-    // Register lightweight PWA Service Worker (enables Android/Chrome/Edge "Install App")
-    if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+    // Initialize Capacitor native integrations (status bar, splash screen, hardware back button)
+    initNativeApp();
+
+    // Register lightweight PWA Service Worker on web only (not inside native Capacitor shell)
+    if (!isNativeApp() && 'serviceWorker' in navigator && window.location.protocol === 'https:') {
         window.addEventListener('load', () => {
             navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
                 // Non-fatal if browser blocks service workers
@@ -87,7 +91,7 @@ const root = createRoot(document.getElementById('root')!);
 root.render(
     <ErrorBoundary>
         <AppRouter />
-        <PWAInstallPrompt />
+        {!isNativeApp() && <PWAInstallPrompt />}
         <ToastContainer
             aria-label="Notifications"
             position="top-right"

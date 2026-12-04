@@ -14,6 +14,7 @@ interface CanvasProps {
     onPreview: (image: ImageAsset) => void;
     onAdapt: (image: ImageAsset, option: ResizeOption) => void;
     onClearCanvas?: () => void;
+    onOpenLaunchPack?: () => void;
 }
 
 export const Canvas: FC<CanvasProps> = ({ 
@@ -26,7 +27,8 @@ export const Canvas: FC<CanvasProps> = ({
     onDownload, 
     onPreview, 
     onAdapt, 
-    onClearCanvas
+    onClearCanvas,
+    onOpenLaunchPack
 }) => (
     <main className="canvas-area">
         {isGenerating ? (
@@ -77,6 +79,26 @@ export const Canvas: FC<CanvasProps> = ({
                 {ICONS.GENERATE}
                 <h2>AI Design Studio</h2>
                 <p>Your generated designs will appear here. Configure your options in the sidebar and click "Generate".</p>
+                {onOpenLaunchPack && (
+                    <button
+                        type="button"
+                        onClick={onOpenLaunchPack}
+                        style={{
+                            marginTop: '14px',
+                            padding: '10px 18px',
+                            borderRadius: '10px',
+                            border: 'none',
+                            background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
+                            color: '#ffffff',
+                            fontSize: '13.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            boxShadow: '0 6px 18px rgba(87, 28, 134, 0.25)',
+                        }}
+                    >
+                        🚀 Get Full Launch Pack (1 Video → Everything)
+                    </button>
+                )}
             </div>
         )}
     </main>

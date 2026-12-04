@@ -24,3 +24,11 @@ dist-ssr
 *.sw?
 .env
 .env.local
+
+# Android signing secrets (never commit keystores or passwords)
+android/keystore.properties
+android/app/*.jks
+android/app/*.keystore
+*.jks
+*.keystore
+
