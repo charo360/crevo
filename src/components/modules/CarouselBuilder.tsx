@@ -40,6 +40,38 @@ const CAROUSEL_FORMATS: { id: string; label: string; aspectRatio: '4:5' | '9:16'
     { id: 'linkedin_1x1', label: 'LinkedIn 1:1', aspectRatio: '1:1' },
 ];
 
+const CAROUSEL_STORY_ANGLES: string[] = [
+    'Personal confession with an unexpected plot twist (start in the middle of a real moment)',
+    'Spicy unpopular opinion / myth-buster that challenges mainstream advice',
+    'A painful mistake or failure and the exact turning point that fixed it',
+    'Before vs. After transformation story showing one specific mindset shift',
+    'Fascinating human psychology / subtle social behavior people instantly recognize',
+    'Behind-the-scenes reality check (what people think vs. what actually happens)',
+    'The quiet, invisible habit silently holding most people back',
+    'A single vivid conversation or moment that changed everything',
+    'Brutally honest Expectation vs. Reality breakdown people will share with friends',
+    'Things I stopped doing that unexpectedly improved my life/results',
+    'A tiny, hyper-specific daily detail with huge compounding payoff',
+    'Raw advice I wish someone had told me 5 years ago',
+    'Why most people quit right before the breakthrough (and what changes)',
+    'A real 30-day experiment and the surprising outcome nobody expects',
+    'Subtle green flags vs. red flags told through a relatable mini-story',
+    'A counter-intuitive shortcut or rule that sounds wrong until you try it',
+];
+
+const BROAD_CREATIVE_DOMAINS: string[] = [
+    'confidence, presence & social charisma',
+    'modern relationships, dating & attraction psychology',
+    'money mindset, career leaps & smart wealth habits',
+    'creative entrepreneurship, content & building an audience',
+    'mental clarity, overthinking & protecting your peace',
+    'fitness, energy & physical glow-up habits',
+    'friendships, boundaries & reading people',
+    'travel, solo adventures & stepping out of your comfort zone',
+    'style, first impressions & quiet luxury aesthetics',
+    'focus, deep work & beating burnout without hustle culture',
+];
+
 const buildCarouselStoryPrompt = (params: {
     formatLabel: string;
     slideCount: number;
@@ -111,6 +143,9 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
     const [hashtags, setHashtags] = useState<string[]>([]);
     const [isExporting, setIsExporting] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const angleCursorRef = useRef<number>(Math.floor(Math.random() * CAROUSEL_STORY_ANGLES.length));
+    const domainCursorRef = useRef<number>(Math.floor(Math.random() * BROAD_CREATIVE_DOMAINS.length));
+    const recentTopicsRef = useRef<string[]>([]);
 
     const selectedFormat = CAROUSEL_FORMATS.find((f) => f.id === formatId) || CAROUSEL_FORMATS[0];
 
@@ -147,6 +182,19 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
         if (isSuggesting || isGenerating) return;
         setIsSuggesting(true);
         try {
+            // Rotate through distinct storytelling archetypes & domains on every tap so suggestions never repeat
+            angleCursorRef.current = (angleCursorRef.current + 1 + Math.floor(Math.random() * 3)) % CAROUSEL_STORY_ANGLES.length;
+            domainCursorRef.current = (domainCursorRef.current + 1 + Math.floor(Math.random() * 2)) % BROAD_CREATIVE_DOMAINS.length;
+            const chosenAngle = CAROUSEL_STORY_ANGLES[angleCursorRef.current];
+            const customNiche = (brandNicheBio || brandChannelName || '').trim();
+            const topicDomain = customNiche
+                ? `${customNiche} (explore a fresh, unexpected sub-angle within this niche)`
+                : BROAD_CREATIVE_DOMAINS[domainCursorRef.current];
+            const avoidBlock =
+                recentTopicsRef.current.length > 0
+                    ? `\nDO NOT repeat, rephrase, or stay on the same theme as any of these previous suggestions:\n- ${recentTopicsRef.current.slice(-8).join('\n- ')}`
+                    : '';
+
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
@@ -154,9 +202,15 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
                     contents: {
                         parts: [
                             {
-                                text: `Suggest 1 viral, high-save ${slideCount}-slide carousel topic for ${selectedFormat.label}.
-Creator niche: ${brandNicheBio || brandChannelName || 'content creator & personal growth'}.
-Return ONLY the plain 1-sentence topic (no quotes, no numbering, no markdown).`,
+                                text: `Brainstorm 1 ultra-creative, fresh, scroll-stopping ${slideCount}-slide STORY carousel topic for ${selectedFormat.label}.
+Domain / Niche: ${topicDomain}
+Storytelling Angle to use this time: ${chosenAngle}${avoidBlock}
+
+Rules:
+- Make it feel like a real human creator's viral post — specific, vivid, emotionally hooking, and curiosity-driven.
+- It must naturally unfold as a ${slideCount}-slide story (not a boring generic listicle).
+- BANNED clichés: "morning routine", "5 habits of successful people", "consistency is key", "unlock your potential", "level up your life", "productivity hacks".
+- Return ONLY the plain 1-sentence topic/story premise (no quotes, no numbering, no markdown, no intro).`,
                             },
                         ],
                     },
@@ -168,8 +222,9 @@ Return ONLY the plain 1-sentence topic (no quotes, no numbering, no markdown).`,
                 '';
             const cleaned = raw.trim().replace(/^["']|["']$/g, '');
             if (cleaned) {
+                recentTopicsRef.current = [...recentTopicsRef.current.slice(-9), cleaned];
                 setTopic(cleaned);
-                toast.success('Carousel topic ready!');
+                toast.success('Fresh story topic ready!');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Could not suggest a topic.');
