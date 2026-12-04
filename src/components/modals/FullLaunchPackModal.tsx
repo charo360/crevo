@@ -109,7 +109,7 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
                 try {
                     const { base64, mimeType } = await imageUrlToBase64(thumbUrl);
                     thumbnail = {
-                        id: `yt-pack-${Date.now()}`,
+                        id: `yt_pack_${Date.now()}`,
                         url: thumbUrl,
                         base64,
                         mimeType,
@@ -266,19 +266,25 @@ Return STRICT JSON only (no markdown fences):
             setPack({ ...workingPack });
             let visualsGenerated = 0;
 
-            // Step 2: Generate 2 YouTube 16:9 Thumbnails
+            // Step 2: Generate 2 YouTube 16:9 Thumbnails (using actual YouTube thumbnail via youtube_improve when available)
+            const ytImagesForThumb: ImageAsset[] = [
+                ...primaryFacePhotos,
+                ...(sourceThumb ? [{ ...sourceThumb, id: sourceThumb.id.startsWith('yt_') ? sourceThumb.id : `yt_pack_${Date.now()}` }] : []),
+            ];
+            const thumbPlatform = sourceThumb ? 'youtube_improve' : 'youtube';
+
             for (let i = 0; i < thumbConcepts.length; i++) {
                 const concept = thumbConcepts[i];
                 setStageText(`Designing YouTube Thumbnail ${i + 1} of 2...`);
                 try {
                     const res = await generateDesign(
                         ai,
-                        primaryFacePhotos,
+                        ytImagesForThumb,
                         logo,
                         colors,
                         { ...preferences, variations: 1 },
-                        'youtube',
-                        sourceThumb,
+                        thumbPlatform,
+                        transcriptSnippet,
                         `${resolvedTopic}. Visual concept: ${concept.scene || resolvedTopic}`,
                         {
                             headline: String(concept.headline || '').trim(),
@@ -296,7 +302,7 @@ Return STRICT JSON only (no markdown fences):
                             author: '',
                         },
                         'improve',
-                        transcriptSnippet,
+                        null,
                         '16:9'
                     );
                     const img = res?.[0]?.image;
@@ -319,18 +325,22 @@ Return STRICT JSON only (no markdown fences):
                 }
             }
 
-            // Step 3: Generate 1 Vertical 9:16 Shorts/Reels Cover
+            // Step 3: Generate 1 Vertical 9:16 Shorts/Reels Cover (include video thumbnail as primary visual asset!)
             setStageText('Designing 9:16 Shorts / Reels Cover...');
             try {
+                const shortsSourceImages: ImageAsset[] = [
+                    ...primaryFacePhotos,
+                    ...(sourceThumb ? [{ ...sourceThumb, id: `pack_video_asset_${Date.now()}` }] : []),
+                ];
                 const shortRes = await generateDesign(
                     ai,
-                    primaryFacePhotos,
+                    shortsSourceImages,
                     logo,
                     colors,
                     { ...preferences, variations: 1 },
                     'tiktok',
-                    sourceThumb,
-                    `${resolvedTopic}. Vertical 9:16 cover concept: ${parsed.shortsCoverScene || resolvedTopic}`,
+                    transcriptSnippet,
+                    `${resolvedTopic}. Recompose the attached video visual cleanly into a vertical 9:16 Shorts/Reels cover: ${parsed.shortsCoverScene || resolvedTopic}`,
                     {
                         headline: String(parsed.shortsCoverHeadline || workingPack.thumbnails[0]?.headline || '').trim(),
                         headlineFont: 'Montserrat',
@@ -347,7 +357,7 @@ Return STRICT JSON only (no markdown fences):
                         author: '',
                     },
                     'improve',
-                    transcriptSnippet,
+                    null,
                     '9:16'
                 );
                 const shortImg = shortRes?.[0]?.image;
