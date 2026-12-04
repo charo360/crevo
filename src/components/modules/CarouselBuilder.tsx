@@ -40,6 +40,49 @@ const CAROUSEL_FORMATS: { id: string; label: string; aspectRatio: '4:5' | '9:16'
     { id: 'linkedin_1x1', label: 'LinkedIn 1:1', aspectRatio: '1:1' },
 ];
 
+const buildCarouselStoryPrompt = (params: {
+    formatLabel: string;
+    slideCount: number;
+    topic: string;
+    creatorContext: string;
+}) => {
+    const { formatLabel, slideCount, topic, creatorContext } = params;
+    const arcGuide =
+        slideCount === 3
+            ? `3-SLIDE STORY ARC (every slide must advance the story — ZERO filler slides):
+- Slide 1 ("Hook & Setup"): Scroll-stopping opening line that drops the reader straight into a real moment, tension, or bold promise. Subtext sets up the curiosity gap so they MUST swipe.
+- Slide 2 ("The Shift"): The turning point / core realization or specific real-world move that changes everything. Must directly continue Slide 1's narrative — NEVER repeat Slide 1's words or cram a whole list into one sentence.
+- Slide 3 ("The Payoff"): The strongest climax, twist, or unforgettable takeaway that completes the story. Tuck a natural 4-6 word CTA at the very end of the subtext (e.g. "Save this before your next one."). NEVER make Slide 3 a lazy generic "Want more? Save and follow." slide!`
+            : `5-SLIDE STORY ARC (every slide must advance the story — ZERO filler slides):
+- Slide 1 ("Hook & Opening"): Scroll-stopping opening that drops the reader into the tension or bold promise. Subtext creates an irresistible swipe pull.
+- Slide 2 ("The Problem / Tension"): The relatable mistake, struggle, or backstory that makes the reader nod "that's me."
+- Slide 3 ("The Turning Point"): The unexpected shift, rule, or real-world moment that flips the situation.
+- Slide 4 ("The Deep Payoff"): The concrete example, proof, or exact move that hits hardest and delivers real value.
+- Slide 5 ("The Climax & Takeaway"): The unforgettable closing lesson or twist that ties back to Slide 1. Tuck a natural 4-6 word CTA at the very end of the subtext (e.g. "Save this so you actually use it."). NEVER waste Slide 5 on an empty "Want more? Save and follow." slide!`;
+
+    return `You are an elite viral social media storyteller for ${formatLabel}.
+Turn this creator's idea into a gripping, cohesive ${slideCount}-slide STORY carousel where each slide flows seamlessly into the next like pages of a story: "${topic}".
+Creator context: ${creatorContext}.
+
+${arcGuide}
+
+STRICT STORYTELLING RULES:
+1. CONTINUOUS NARRATIVE: Slide 2 must feel like the next sentence/chapter after Slide 1, Slide 3 after Slide 2, etc. Reading all headlines in order must read like one connected, punchy story.
+2. ZERO REPETITION: Never repeat the same phrase or premise across two slides.
+3. MATCH THE BEAT COUNT: Do NOT promise "3 tricks" or "5 steps" in Slide 1 unless each trick/step actually gets its own dedicated slide. If there are ${slideCount} slides, craft a story arc that fits ${slideCount} beats cleanly.
+4. PUNCHY & HUMAN: Headlines max 7-9 words, conversational, emotional, specific. Subtext 1-2 short punchy lines (max 18 words) that deepen the moment. ZERO AI clichés ("unleash", "elevate", "game-changer", "unlock", "master the art", "want more? save and follow").
+5. VISUAL STORY PROGRESSION: Give each slide a distinct, cinematic real-world photo scene ("visualScene") featuring the same creator in the same cohesive visual world, progressing visually from opening moment → middle action → closing payoff.
+
+Return STRICT JSON only (no markdown fences):
+{
+  "slides": [
+    {"slideNumber": 1, "role": "Hook & Opening", "headline": "Punchy story headline", "subtext": "Short vivid continuation line", "visualScene": "Specific real-world photo direction featuring the creator"}
+  ],
+  "caption": "Engaging first-person story caption that expands on the carousel and invites comments/saves",
+  "hashtags": ["#storytelling", "#creator", "#tips"]
+}`;
+};
+
 export const CarouselBuilder: FC<CarouselBuilderProps> = ({
     ai,
     savedCharacters,
@@ -150,24 +193,12 @@ Return ONLY the plain 1-sentence topic (no quotes, no numbering, no markdown).`,
                     contents: {
                         parts: [
                             {
-                                text: `You are a viral social media carousel writer for ${selectedFormat.label}.
-Turn this creator's idea into a cohesive ${slideCount}-slide carousel draft they can review and edit before generating images: "${topic.trim()}".
-Creator context: ${brandNicheBio || brandChannelName || 'personal creator'}.
-
-Rules:
-- Slide 1: Scroll-stopping hook cover (max 6 words headline).
-- Middle slides: Punchy, actionable value points (max 7 words headline + short 1-line subtext).
-- Final slide: Strong Save & Follow call-to-action.
-- Sound 100% human — no AI buzzwords ("unleash", "elevate", "game-changer").
-
-Return STRICT JSON only (no markdown fences):
-{
-  "slides": [
-    {"slideNumber": 1, "role": "Hook Cover", "headline": "Short Bold Hook", "subtext": "Optional short subtitle", "visualScene": "Vivid real-world photo direction featuring the creator"}
-  ],
-  "caption": "Engaging first-person caption encouraging saves and swipes",
-  "hashtags": ["#creator", "#tips", "#growth"]
-}`,
+                                text: buildCarouselStoryPrompt({
+                                    formatLabel: selectedFormat.label,
+                                    slideCount,
+                                    topic: topic.trim(),
+                                    creatorContext: brandNicheBio || brandChannelName || 'personal creator',
+                                }),
                             },
                         ],
                     },
@@ -295,24 +326,12 @@ Return STRICT JSON only (no markdown fences):
                         contents: {
                             parts: [
                                 {
-                                    text: `You are a viral social media carousel director for ${selectedFormat.label}.
-Create a cohesive ${slideCount}-slide carousel about: "${topic.trim()}".
-Creator context: ${brandNicheBio || brandChannelName || 'personal creator'}.
-
-Rules:
-- Slide 1: Scroll-stopping hook cover (max 6 words headline).
-- Middle slides: Punchy, actionable value points (max 7 words headline + short 1-line subtext).
-- Final slide: Strong Save & Follow call-to-action.
-- Keep a consistent visual aesthetic across all slides featuring the creator naturally in each slide.
-
-Return STRICT JSON only (no markdown fences):
-{
-  "slides": [
-    {"slideNumber": 1, "role": "Hook Cover", "headline": "Short Bold Hook", "subtext": "Optional short subtitle", "visualScene": "Vivid real-world photo direction featuring the creator"}
-  ],
-  "caption": "Engaging first-person caption encouraging saves and swipes",
-  "hashtags": ["#creator", "#tips", "#growth"]
-}`,
+                                    text: buildCarouselStoryPrompt({
+                                        formatLabel: selectedFormat.label,
+                                        slideCount,
+                                        topic: topic.trim(),
+                                        creatorContext: brandNicheBio || brandChannelName || 'personal creator',
+                                    }),
                                 },
                             ],
                         },
@@ -793,27 +812,48 @@ Return STRICT JSON only (no markdown fences):
                                 gap: '8px',
                             }}
                         >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '12px', fontWeight: 800, color: '#571c86' }}>
-                                    ✍️ Your Exact Slide Wording (edit freely — used verbatim)
+                                    ✍️ Your Story Slides (edit freely — used verbatim)
                                 </span>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setUseExactDraftWords(false);
-                                        setDraftSlides([]);
-                                    }}
-                                    style={{
-                                        background: 'transparent',
-                                        border: 'none',
-                                        color: '#6b7280',
-                                        fontSize: '11.5px',
-                                        fontWeight: 700,
-                                        cursor: 'pointer',
-                                    }}
-                                >
-                                    Clear
-                                </button>
+                                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                    {topic.trim() && (
+                                        <button
+                                            type="button"
+                                            onClick={handleDraftFromIdea}
+                                            disabled={isDrafting || isGenerating}
+                                            style={{
+                                                background: '#ffffff',
+                                                border: '1px solid #d8ccf0',
+                                                borderRadius: '999px',
+                                                padding: '2px 9px',
+                                                color: '#571c86',
+                                                fontSize: '11px',
+                                                fontWeight: 700,
+                                                cursor: isDrafting ? 'wait' : 'pointer',
+                                            }}
+                                        >
+                                            {isDrafting ? 'Drafting...' : '🔄 Re-draft Story'}
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setUseExactDraftWords(false);
+                                            setDraftSlides([]);
+                                        }}
+                                        style={{
+                                            background: 'transparent',
+                                            border: 'none',
+                                            color: '#6b7280',
+                                            fontSize: '11.5px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        Clear
+                                    </button>
+                                </div>
                             </div>
                             {draftSlides.map((s, idx) => (
                                 <div
