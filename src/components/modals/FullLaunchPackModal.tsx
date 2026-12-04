@@ -1,14 +1,16 @@
-import React, { FC, useState } from 'react';
+import React, { FC, useEffect, useRef, useState } from 'react';
 import type { GoogleGenAI } from '@google/genai';
 import { toast } from 'react-toastify';
 import { ColorsState, ImageAsset, LogoState, PreferencesState, SavedCharacter } from '../../types';
 import { generateDesign } from '../../core/services/ai-providers/gemini';
-import { apiRequest } from '../../lib/api';
+import { apiRequest, getAuthToken } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from './OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
-import { exportOrShareImage, isNativeApp } from '../../lib/capacitor';
+import { exportOrShareImage, getApiBaseUrl, isNativeApp } from '../../lib/capacitor';
+
+const resolveApiUrl = (p: string) => `${getApiBaseUrl()}${p}`;
 import { imageUrlToBase64 } from '../../shared/utils/image-utils';
 import { fetchTranscript } from '../../shared/utils/youtube-utils';
 
@@ -30,17 +32,116 @@ interface ClipHookIdea {
     payoff: string;
 }
 
+interface CarouselSlideResult {
+    slideNumber: number;
+    headline: string;
+    caption: string;
+    image?: ImageAsset;
+}
+
+interface RenderedViralClip {
+    id: string;
+    title?: string;
+    clip_url: string;
+    start_time: number;
+    end_time: number;
+    duration?: number;
+}
+
+interface RepurposeJobState {
+    jobId: string;
+    status: string;
+    progress: number;
+    statusText: string;
+    clips: RenderedViralClip[];
+    error?: string;
+}
+
 interface LaunchPackResult {
     videoTopic: string;
     viralTitles: string[];
-    thumbnails: { label: string; headline: string; image?: ImageAsset }[];
+    thumbnails: { kind: 'improved' | 'concept'; label: string; headline: string; image?: ImageAsset }[];
     shortsCover?: ImageAsset;
+    carouselSlides: CarouselSlideResult[];
     clipHooks: ClipHookIdea[];
-    promoCaption: string;
+    socialPosts: {
+        instagram: string;
+        twitter: string;
+        linkedin: string;
+        youtubePinned: string;
+    };
     hashtags: string[];
 }
 
-const PACK_CREDIT_COST = 3 * CREDIT_COSTS.DESIGN_PER_VARIATION; // 2 YT thumbnails + 1 Shorts cover
+interface PackChecklist {
+    improvedThumb: boolean;
+    newConceptThumb: boolean;
+    shortsCover: boolean;
+    promoCarousel: boolean;
+    viralClips: boolean;
+}
+
+/** Extract up to 4 crisp JPEG frames from a local video file directly in the browser (fast, zero server wait). */
+async function extractLocalVideoSnapshots(file: File): Promise<{ duration: number; snapshots: ImageAsset[] }> {
+    return new Promise((resolve) => {
+        const objectUrl = URL.createObjectURL(file);
+        const video = document.createElement('video');
+        video.preload = 'metadata';
+        video.muted = true;
+        video.playsInline = true;
+        video.src = objectUrl;
+
+        const finish = (duration: number, snapshots: ImageAsset[]) => {
+            URL.revokeObjectURL(objectUrl);
+            resolve({ duration, snapshots });
+        };
+
+        video.onerror = () => finish(0, []);
+
+        video.onloadedmetadata = async () => {
+            const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+            if (!duration) {
+                finish(0, []);
+                return;
+            }
+            const fractions = [0.14, 0.38, 0.62, 0.84];
+            const snapshots: ImageAsset[] = [];
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+
+            for (let i = 0; i < fractions.length; i++) {
+                const targetTime = Math.min(Math.max(duration * fractions[i], 0.5), Math.max(duration - 0.5, 0.5));
+                try {
+                    await new Promise<void>((res, rej) => {
+                        const timer = window.setTimeout(() => rej(new Error('seek timeout')), 4500);
+                        video.onseeked = () => {
+                            window.clearTimeout(timer);
+                            res();
+                        };
+                        video.currentTime = targetTime;
+                    });
+                    if (ctx && video.videoWidth > 0 && video.videoHeight > 0) {
+                        const maxW = 960;
+                        const scale = Math.min(1, maxW / video.videoWidth);
+                        canvas.width = Math.round(video.videoWidth * scale);
+                        canvas.height = Math.round(video.videoHeight * scale);
+                        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+                        snapshots.push({
+                            id: `vid_snap_${i}_${Date.now()}`,
+                            url: dataUrl,
+                            base64: dataUrl.split(',')[1],
+                            mimeType: 'image/jpeg',
+                        });
+                    }
+                } catch {
+                    // skip frame if seek fails
+                }
+            }
+            finish(duration, snapshots);
+        };
+    });
+}
 
 export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     ai,
@@ -54,23 +155,109 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     onClose,
 }) => {
     const { user, refreshCredits } = useAuth();
+    const videoFileInputRef = useRef<HTMLInputElement>(null);
+
     const [videoInput, setVideoInput] = useState(defaultInput);
+    const [uploadedVideoFile, setUploadedVideoFile] = useState<File | null>(null);
+    const [uploadedVideoDuration, setUploadedVideoDuration] = useState<number>(0);
+    const [videoSnapshots, setVideoSnapshots] = useState<ImageAsset[]>([]);
     const [useFaceLock, setUseFaceLock] = useState(savedCharacters.length > 0);
-    const [useVideoThumbnail, setUseVideoThumbnail] = useState(true);
+    const [useVideoVisuals, setUseVideoVisuals] = useState(true);
+
+    const [checklist, setChecklist] = useState<PackChecklist>({
+        improvedThumb: true,
+        newConceptThumb: true,
+        shortsCover: true,
+        promoCarousel: false,
+        viralClips: false,
+    });
+
     const [isExtractingVideo, setIsExtractingVideo] = useState(false);
-    const [extractedVideo, setExtractedVideo] = useState<{
+    const [extractedYouTube, setExtractedYouTube] = useState<{
         url: string;
         title: string;
         thumbnail: ImageAsset | null;
         transcript: string | null;
     } | null>(null);
+
     const [isGenerating, setIsGenerating] = useState(false);
     const [stageText, setStageText] = useState('');
-    const [activeTab, setActiveTab] = useState<'thumbnails' | 'shorts' | 'promo'>('thumbnails');
+    const [activeTab, setActiveTab] = useState<'thumbnails' | 'shorts' | 'carousel' | 'promo'>('thumbnails');
     const [pack, setPack] = useState<LaunchPackResult | null>(null);
+    const [repurposeJob, setRepurposeJob] = useState<RepurposeJobState | null>(null);
 
     const primaryFacePhotos = useFaceLock && savedCharacters.length > 0 ? savedCharacters[0].photos : [];
     const looksLikeYouTubeUrl = /(?:youtube\.com|youtu\.be)/i.test(videoInput.trim());
+    const hasVideoSource = Boolean(uploadedVideoFile || looksLikeYouTubeUrl);
+
+    // Dynamic credit calculation based on selected checklist items
+    const imageCredits =
+        (checklist.improvedThumb ? CREDIT_COSTS.DESIGN_PER_VARIATION : 0) +
+        (checklist.newConceptThumb ? CREDIT_COSTS.DESIGN_PER_VARIATION : 0) +
+        (checklist.shortsCover ? CREDIT_COSTS.DESIGN_PER_VARIATION : 0) +
+        (checklist.promoCarousel ? 3 * CREDIT_COSTS.DESIGN_PER_VARIATION : 0);
+    const viralClipsCredits = checklist.viralClips && hasVideoSource ? 3 : 0;
+    const totalEstimatedCredits = imageCredits + viralClipsCredits;
+
+    const toggleCheck = (key: keyof PackChecklist) => {
+        setChecklist((prev) => ({ ...prev, [key]: !prev[key] }));
+    };
+
+    // Poll background viral video repurpose job when active
+    useEffect(() => {
+        if (!repurposeJob?.jobId) return;
+        if (repurposeJob.status === 'completed' || repurposeJob.status === 'failed') return;
+
+        const timer = window.setInterval(async () => {
+            try {
+                const res = await apiRequest<{ job: any }>(`/api/repurpose/jobs/${encodeURIComponent(repurposeJob.jobId)}`);
+                const j = res?.job;
+                if (!j) return;
+                setRepurposeJob({
+                    jobId: j.id,
+                    status: j.status,
+                    progress: Number(j.progress || 0),
+                    statusText: j.status_text || j.status,
+                    clips: Array.isArray(j.clips) ? j.clips : [],
+                    error: j.error_message,
+                });
+                if (j.status === 'completed') {
+                    toast.success('🎬 Viral short clips are ready to download!');
+                    refreshCredits().catch(() => {});
+                } else if (j.status === 'failed') {
+                    toast.error(j.error_message || 'Viral clip rendering failed.');
+                }
+            } catch {
+                // retry on next interval
+            }
+        }, 5000);
+
+        return () => window.clearInterval(timer);
+    }, [repurposeJob?.jobId, repurposeJob?.status, refreshCredits]);
+
+    const handleVideoFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setUploadedVideoFile(file);
+        setExtractedYouTube(null);
+        if (!videoInput.trim() || looksLikeYouTubeUrl) {
+            setVideoInput(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+        }
+        setChecklist((prev) => ({ ...prev, viralClips: true }));
+        setIsExtractingVideo(true);
+        try {
+            const { duration, snapshots } = await extractLocalVideoSnapshots(file);
+            setUploadedVideoDuration(duration);
+            setVideoSnapshots(snapshots);
+            if (snapshots.length > 0) {
+                toast.success(`Extracted ${snapshots.length} real snapshots from your video!`);
+            }
+        } catch {
+            toast.warning('Video loaded, but snapshots could not be extracted in this browser.');
+        } finally {
+            setIsExtractingVideo(false);
+        }
+    };
 
     const extractYouTubeAssets = async (
         rawInput: string
@@ -79,12 +266,11 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
         if (!/(?:youtube\.com|youtu\.be)/i.test(trimmed)) {
             return { title: trimmed, thumbnail: null, transcript: null };
         }
-        // Reuse cached extraction if user already fetched this exact URL
-        if (extractedVideo && extractedVideo.url === trimmed) {
+        if (extractedYouTube && extractedYouTube.url === trimmed) {
             return {
-                title: extractedVideo.title,
-                thumbnail: extractedVideo.thumbnail,
-                transcript: extractedVideo.transcript,
+                title: extractedYouTube.title,
+                thumbnail: extractedYouTube.thumbnail,
+                transcript: extractedYouTube.transcript,
             };
         }
 
@@ -120,7 +306,7 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
             }
         }
 
-        setExtractedVideo({ url: trimmed, title, thumbnail, transcript });
+        setExtractedYouTube({ url: trimmed, title, thumbnail, transcript });
         return { title, thumbnail, transcript };
     };
 
@@ -143,77 +329,202 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
         }
     };
 
+    /** Upload local video or import YouTube video and queue 3 captioned 1080p viral clips. */
+    const startViralClipsJob = async (
+        topicTitle: string,
+        clipHooks: ClipHookIdea[]
+    ): Promise<{ frames: ImageAsset[] }> => {
+        let uploadId = '';
+        let duration = uploadedVideoDuration || 120;
+        const serverFrames: ImageAsset[] = [];
+
+        if (uploadedVideoFile) {
+            setStageText('Uploading video for 1080p viral clips...');
+            const token = getAuthToken();
+            const uploadRes = await fetch(resolveApiUrl('/api/video/upload'), {
+                method: 'POST',
+                headers: {
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    'Content-Type': uploadedVideoFile.type || 'video/mp4',
+                },
+                body: uploadedVideoFile,
+            });
+            if (!uploadRes.ok) {
+                const errData = await uploadRes.json().catch(() => ({}));
+                throw new Error(errData?.error || 'Video upload failed for viral clips.');
+            }
+            const upJson = await uploadRes.json();
+            uploadId = upJson.uploadId;
+        } else if (looksLikeYouTubeUrl) {
+            setStageText('Importing YouTube video & extracting extra frames for viral clips...');
+            const imp = await apiRequest<any>('/api/video/import-url', {
+                method: 'POST',
+                body: JSON.stringify({ url: videoInput.trim() }),
+            });
+            uploadId = imp.uploadId;
+            duration = Number(imp.duration || 120);
+            if (Array.isArray(imp.frames)) {
+                imp.frames.slice(0, 4).forEach((f: any, idx: number) => {
+                    const dataUrl = f?.dataUrl || '';
+                    if (dataUrl.startsWith('data:image/')) {
+                        serverFrames.push({
+                            id: `yt_frame_${idx}_${Date.now()}`,
+                            url: dataUrl,
+                            base64: dataUrl.split(',')[1],
+                            mimeType: 'image/jpeg',
+                        });
+                    }
+                });
+                if (serverFrames.length > 0) {
+                    setVideoSnapshots(serverFrames);
+                }
+            }
+        }
+
+        if (!uploadId) return { frames: serverFrames };
+
+        // Build 3 well-spaced viral clip windows across the video
+        const safeDur = Math.max(duration, 45);
+        const clipLen = Math.min(35, Math.max(15, Math.floor(safeDur / 4)));
+        const starts = [
+            Math.min(5, Math.floor(safeDur * 0.08)),
+            Math.floor(safeDur * 0.36),
+            Math.floor(safeDur * 0.66),
+        ];
+        const clipSpecs = starts.map((s, idx) => {
+            const startTime = Math.max(0, Math.min(s, Math.max(0, safeDur - clipLen)));
+            const endTime = Math.min(safeDur, startTime + clipLen);
+            return {
+                title: clipHooks[idx]?.title || `Viral Clip ${idx + 1}`,
+                startTime,
+                endTime,
+                viralityScore: 92 - idx * 3,
+                hookText: clipHooks[idx]?.hook || '',
+            };
+        });
+
+        setStageText('Queuing 3 captioned 1080p viral clips in background...');
+        const jobRes = await apiRequest<any>('/api/repurpose/jobs', {
+            method: 'POST',
+            body: JSON.stringify({
+                uploadId,
+                originalTitle: topicTitle,
+                clipSpecs,
+                includeCaptions: true,
+                captionStyle: 'hormozi',
+                captionPosition: 'bottom',
+                cropMode: 'center',
+                includeTransitions: true,
+                notifyByEmail: true,
+            }),
+        });
+
+        if (jobRes?.job?.id) {
+            setRepurposeJob({
+                jobId: jobRes.job.id,
+                status: jobRes.job.status || 'processing',
+                progress: Number(jobRes.job.progress || 10),
+                statusText: jobRes.job.status_text || 'Rendering 1080p viral clips...',
+                clips: [],
+            });
+        }
+        return { frames: serverFrames };
+    };
+
     const handleGeneratePack = async () => {
         if (isGenerating) return;
-        if (!videoInput.trim()) {
-            toast.warning('Paste a YouTube link or enter your video title/topic.');
+        if (!videoInput.trim() && !uploadedVideoFile) {
+            toast.warning('Paste a YouTube link, upload a video, or enter your video topic.');
+            return;
+        }
+        if (totalEstimatedCredits === 0 && !checklist.improvedThumb && !checklist.newConceptThumb && !checklist.shortsCover && !checklist.promoCarousel && !checklist.viralClips) {
+            toast.warning('Select at least one item in your Full Pack checklist.');
             return;
         }
 
-        if (user) {
-            const ok = await hasEnoughCredits(user.id, PACK_CREDIT_COST);
+        if (user && totalEstimatedCredits > 0) {
+            const ok = await hasEnoughCredits(user.id, totalEstimatedCredits);
             if (!ok) {
                 triggerOutOfCreditsModal({
-                    requiredCredits: PACK_CREDIT_COST,
-                    actionLabel: 'Generating Full Launch Pack',
+                    requiredCredits: totalEstimatedCredits,
+                    actionLabel: 'Building Full Launch Pack',
                 });
-                toast.error(`Insufficient credits. Full Launch Pack requires ${PACK_CREDIT_COST} credits.`);
+                toast.error(`Insufficient credits. Selected Full Pack requires ${totalEstimatedCredits} credits.`);
                 return;
             }
         }
 
         setIsGenerating(true);
         setPack(null);
+        setRepurposeJob(null);
         setStageText(
             looksLikeYouTubeUrl
                 ? 'Extracting YouTube thumbnail, title & transcript...'
-                : 'Analyzing video & scripting your full launch strategy...'
+                : uploadedVideoFile
+                  ? 'Analyzing your uploaded video snapshots...'
+                  : 'Scripting your complete multi-platform launch pack...'
         );
 
         try {
-            const ytAssets = await extractYouTubeAssets(videoInput);
+            const ytAssets = looksLikeYouTubeUrl
+                ? await extractYouTubeAssets(videoInput)
+                : { title: videoInput.trim() || uploadedVideoFile?.name || 'My Video', thumbnail: null, transcript: null };
+
             const resolvedTopic = ytAssets.title || videoInput.trim();
-            const sourceThumb = useVideoThumbnail ? ytAssets.thumbnail : null;
             const transcriptSnippet = ytAssets.transcript ? ytAssets.transcript.slice(0, 4000) : null;
+            let workingSnapshots: ImageAsset[] = [...videoSnapshots];
 
-            setStageText('Scripting viral titles, clip hooks & thumbnail concepts...');
+            // Gather visual preview frames for blueprint AI
+            const primarySourceVisual: ImageAsset | null = useVideoVisuals
+                ? ytAssets.thumbnail || workingSnapshots[0] || null
+                : null;
 
-            // Step 1: Generate complete launch blueprint (titles, thumbnail concepts, clip hooks, promo post)
+            setStageText('Scripting viral titles, clip hooks, carousel & platform posts...');
+
+            // Step 1: Generate complete launch blueprint
             const planParts: any[] = [];
-            if (sourceThumb?.base64 && sourceThumb?.mimeType) {
+            if (primarySourceVisual?.base64 && primarySourceVisual?.mimeType) {
                 planParts.push({
-                    inlineData: { data: sourceThumb.base64, mimeType: sourceThumb.mimeType },
+                    inlineData: { data: primarySourceVisual.base64, mimeType: primarySourceVisual.mimeType },
                 });
             }
             planParts.push({
-                text: `You are a top YouTube growth & multi-platform launch producer.
-Create a complete Launch Pack for this video: "${resolvedTopic}".
+                text: `You are an elite YouTube & multi-platform launch producer.
+Create a complete Full Launch Pack for this video: "${resolvedTopic}".
 Creator context: ${brandChannelName || ''} ${brandNicheBio || ''}.${
                     transcriptSnippet
-                        ? `\n\nActual Video Transcript Excerpt (use real moments, hooks, and specifics from this transcript):\n${transcriptSnippet}`
+                        ? `\n\nActual Video Transcript Excerpt (pull real specifics, quotes, and hooks from this):\n${transcriptSnippet}`
                         : ''
                 }${
-                    sourceThumb
-                        ? '\n\nThe attached image is the video’s CURRENT YouTube thumbnail — study its subject, setting, and visual style, and design stronger, higher-CTR upgraded concepts built around the real video.'
+                    primarySourceVisual
+                        ? '\n\nThe attached image is a real frame/thumbnail from this video — ground your visual concepts directly in this real subject and setting.'
                         : ''
                 }
 
 Return STRICT JSON only (no markdown fences):
 {
   "viralTitles": ["High-CTR YouTube Title 1", "High-CTR YouTube Title 2", "High-CTR YouTube Title 3"],
-  "thumbnailConcepts": [
-    {"label": "High-Curiosity Angle", "headline": "2-4 WORD HOOK", "scene": "Vivid high-CTR thumbnail composition upgrading the real video visuals with expressive emotion and bold visual contrast"},
-    {"label": "Bold Result Angle", "headline": "2-4 WORD HOOK", "scene": "Second distinct viral thumbnail composition grounded in this exact video"}
-  ],
+  "improvedThumb": {"label": "Improved Original", "headline": "2-4 WORD HOOK", "scene": "Upgraded, higher-contrast, higher-CTR version of the original video thumbnail keeping the exact subject"},
+  "newConceptThumb": {"label": "Brand-New Viral Concept", "headline": "2-4 WORD HOOK", "scene": "Fresh, bold alternative viral thumbnail concept for A/B testing"},
   "shortsCoverHeadline": "2-4 WORD VERTICAL HOOK",
   "shortsCoverScene": "High-energy 9:16 vertical Shorts/Reels cover composition matching this exact video",
+  "carouselSlides": [
+    {"headline": "SLIDE 1 HOOK", "caption": "Short punchy takeaway 1", "scene": "Visual direction for slide 1"},
+    {"headline": "SLIDE 2 VALUE", "caption": "Short punchy takeaway 2", "scene": "Visual direction for slide 2"},
+    {"headline": "SLIDE 3 CTA", "caption": "Short punchy takeaway 3 + watch full video CTA", "scene": "Visual direction for slide 3"}
+  ],
   "clipHooks": [
     {"title": "Clip 1 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"},
     {"title": "Clip 2 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"},
     {"title": "Clip 3 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"}
   ],
-  "promoCaption": "Punchy multi-platform launch announcement post for Instagram, X, and LinkedIn driving clicks to the new video",
-  "hashtags": ["#youtube", "#creator", "#contentcreator"]
+  "socialPosts": {
+    "instagram": "Engaging Instagram caption with line breaks and save/comment CTA",
+    "twitter": "Punchy X/Twitter thread starter under 260 chars",
+    "linkedin": "Professional, value-first LinkedIn launch post with short scannable lines",
+    "youtubePinned": "Warm YouTube pinned comment that sparks replies and links to your CTA"
+  },
+  "hashtags": ["#youtube", "#creator", "#contentcreator", "#videomarketing"]
 }`,
             });
 
@@ -233,28 +544,74 @@ Return STRICT JSON only (no markdown fences):
             const match = cleaned.match(/\{[\s\S]*\}/);
             const parsed = JSON.parse((match ? match[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1'));
 
-            const thumbConcepts = (Array.isArray(parsed.thumbnailConcepts) ? parsed.thumbnailConcepts : []).slice(0, 2);
-            while (thumbConcepts.length < 2) {
-                thumbConcepts.push({
-                    label: thumbConcepts.length === 0 ? 'High-CTR Angle' : 'Alternate Angle',
-                    headline: resolvedTopic.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
-                    scene: resolvedTopic,
+            const clipHooks: ClipHookIdea[] = (Array.isArray(parsed.clipHooks) ? parsed.clipHooks : [])
+                .slice(0, 3)
+                .map((c: any, idx: number) => ({
+                    title: String(c?.title || `Viral Clip ${idx + 1}`),
+                    hook: String(c?.hook || ''),
+                    payoff: String(c?.payoff || ''),
+                }));
+
+            // Kick off background 1080p viral clips job early (also pulls extra frames for YouTube!)
+            if (checklist.viralClips && hasVideoSource) {
+                try {
+                    const { frames: importedFrames } = await startViralClipsJob(resolvedTopic, clipHooks);
+                    if (importedFrames.length > 0 && workingSnapshots.length === 0) {
+                        workingSnapshots = importedFrames;
+                    }
+                } catch (clipErr: any) {
+                    toast.error(clipErr?.message || 'Could not start viral clips job (continuing with visuals).');
+                }
+            }
+
+            const improvedConcept = parsed.improvedThumb || {
+                label: 'Improved Original',
+                headline: resolvedTopic.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
+                scene: resolvedTopic,
+            };
+            const newConcept = parsed.newConceptThumb || {
+                label: 'Brand-New Viral Concept',
+                headline: resolvedTopic.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
+                scene: resolvedTopic,
+            };
+
+            const plannedThumbnails: LaunchPackResult['thumbnails'] = [];
+            if (checklist.improvedThumb) {
+                plannedThumbnails.push({
+                    kind: 'improved',
+                    label: String(improvedConcept.label || 'Improved Original'),
+                    headline: String(improvedConcept.headline || ''),
                 });
             }
+            if (checklist.newConceptThumb) {
+                plannedThumbnails.push({
+                    kind: 'concept',
+                    label: String(newConcept.label || 'Brand-New Concept'),
+                    headline: String(newConcept.headline || ''),
+                });
+            }
+
+            const rawSlides = Array.isArray(parsed.carouselSlides) ? parsed.carouselSlides.slice(0, 3) : [];
+            const plannedSlides: CarouselSlideResult[] = checklist.promoCarousel
+                ? [0, 1, 2].map((idx) => ({
+                      slideNumber: idx + 1,
+                      headline: String(rawSlides[idx]?.headline || `TAKEAWAY #${idx + 1}`),
+                      caption: String(rawSlides[idx]?.caption || ''),
+                  }))
+                : [];
 
             const workingPack: LaunchPackResult = {
                 videoTopic: resolvedTopic,
                 viralTitles: Array.isArray(parsed.viralTitles) ? parsed.viralTitles.slice(0, 3).map(String) : [resolvedTopic],
-                thumbnails: thumbConcepts.map((c: any) => ({
-                    label: String(c?.label || 'Thumbnail'),
-                    headline: String(c?.headline || ''),
-                })),
-                clipHooks: (Array.isArray(parsed.clipHooks) ? parsed.clipHooks : []).slice(0, 3).map((c: any, idx: number) => ({
-                    title: String(c?.title || `Viral Clip ${idx + 1}`),
-                    hook: String(c?.hook || ''),
-                    payoff: String(c?.payoff || ''),
-                })),
-                promoCaption: String(parsed.promoCaption || `New video is live: ${resolvedTopic}`).trim(),
+                thumbnails: plannedThumbnails,
+                carouselSlides: plannedSlides,
+                clipHooks,
+                socialPosts: {
+                    instagram: String(parsed?.socialPosts?.instagram || `New video is live: ${resolvedTopic}`).trim(),
+                    twitter: String(parsed?.socialPosts?.twitter || `Just dropped: ${resolvedTopic}`).trim(),
+                    linkedin: String(parsed?.socialPosts?.linkedin || `New breakdown: ${resolvedTopic}`).trim(),
+                    youtubePinned: String(parsed?.socialPosts?.youtubePinned || `What was your favorite takeaway? Drop it below!`).trim(),
+                },
                 hashtags: Array.isArray(parsed.hashtags)
                     ? parsed.hashtags.map((h: any) => {
                           const s = String(h).trim();
@@ -264,30 +621,54 @@ Return STRICT JSON only (no markdown fences):
             };
 
             setPack({ ...workingPack });
+            if (plannedThumbnails.length > 0) setActiveTab('thumbnails');
+            else if (checklist.shortsCover || checklist.viralClips) setActiveTab('shorts');
+            else if (checklist.promoCarousel) setActiveTab('carousel');
+            else setActiveTab('promo');
+
             let visualsGenerated = 0;
 
-            // Step 2: Generate 2 YouTube 16:9 Thumbnails (using actual YouTube thumbnail via youtube_improve when available)
-            const ytImagesForThumb: ImageAsset[] = [
-                ...primaryFacePhotos,
-                ...(sourceThumb ? [{ ...sourceThumb, id: sourceThumb.id.startsWith('yt_') ? sourceThumb.id : `yt_pack_${Date.now()}` }] : []),
-            ];
-            const thumbPlatform = sourceThumb ? 'youtube_improve' : 'youtube';
+            // Helper to pick distinct real video snapshots across assets so each piece looks fresh
+            const snap0 = useVideoVisuals ? ytAssets.thumbnail || workingSnapshots[0] || null : null;
+            const snap1 = useVideoVisuals ? workingSnapshots[1] || workingSnapshots[0] || ytAssets.thumbnail || null : null;
+            const snap2 = useVideoVisuals ? workingSnapshots[2] || workingSnapshots[0] || ytAssets.thumbnail || null : null;
 
-            for (let i = 0; i < thumbConcepts.length; i++) {
-                const concept = thumbConcepts[i];
-                setStageText(`Designing YouTube Thumbnail ${i + 1} of 2...`);
+            // Step 2: Generate selected 16:9 Thumbnails
+            for (let i = 0; i < workingPack.thumbnails.length; i++) {
+                const item = workingPack.thumbnails[i];
+                const isImproved = item.kind === 'improved';
+                setStageText(
+                    isImproved
+                        ? 'Upgrading your Improved 16:9 Thumbnail...'
+                        : 'Creating your Brand-New Viral Concept Thumbnail...'
+                );
                 try {
+                    const sourceImg = isImproved ? snap0 : snap1;
+                    const imgs: ImageAsset[] = isImproved
+                        ? [
+                              ...primaryFacePhotos,
+                              ...(sourceImg
+                                  ? [{ ...sourceImg, id: sourceImg.id.startsWith('yt_') ? sourceImg.id : `yt_pack_${Date.now()}` }]
+                                  : []),
+                          ]
+                        : [
+                              ...primaryFacePhotos,
+                              ...(sourceImg ? [{ ...sourceImg, id: `pack_concept_snap_${Date.now()}` }] : []),
+                          ];
+
                     const res = await generateDesign(
                         ai,
-                        ytImagesForThumb,
+                        imgs,
                         logo,
                         colors,
                         { ...preferences, variations: 1 },
-                        thumbPlatform,
+                        isImproved && sourceImg ? 'youtube_improve' : 'youtube',
                         transcriptSnippet,
-                        `${resolvedTopic}. Visual concept: ${concept.scene || resolvedTopic}`,
+                        `${resolvedTopic}. Visual concept: ${
+                            isImproved ? improvedConcept.scene || resolvedTopic : newConcept.scene || resolvedTopic
+                        }`,
                         {
-                            headline: String(concept.headline || '').trim(),
+                            headline: item.headline.trim(),
                             headlineFont: 'Montserrat',
                             headlineSize: 56,
                             headlineWeight: 'bold',
@@ -301,7 +682,7 @@ Return STRICT JSON only (no markdown fences):
                             subheadlineColor: '#FFFFFF',
                             author: '',
                         },
-                        'improve',
+                        isImproved ? 'improve' : 'reimagine',
                         null,
                         '16:9'
                     );
@@ -314,7 +695,7 @@ Return STRICT JSON only (no markdown fences):
                             saveImageToLibrary({
                                 dataUrl: img.url,
                                 type: 'thumbnail',
-                                title: `Launch Pack Thumbnail ${i + 1}: ${resolvedTopic.slice(0, 40)}`,
+                                title: `Full Pack ${item.label}: ${resolvedTopic.slice(0, 38)}`,
                                 platform: 'youtube',
                                 aspectRatio: '16:9',
                             });
@@ -325,58 +706,126 @@ Return STRICT JSON only (no markdown fences):
                 }
             }
 
-            // Step 3: Generate 1 Vertical 9:16 Shorts/Reels Cover (include video thumbnail as primary visual asset!)
-            setStageText('Designing 9:16 Shorts / Reels Cover...');
-            try {
-                const shortsSourceImages: ImageAsset[] = [
-                    ...primaryFacePhotos,
-                    ...(sourceThumb ? [{ ...sourceThumb, id: `pack_video_asset_${Date.now()}` }] : []),
-                ];
-                const shortRes = await generateDesign(
-                    ai,
-                    shortsSourceImages,
-                    logo,
-                    colors,
-                    { ...preferences, variations: 1 },
-                    'tiktok',
-                    transcriptSnippet,
-                    `${resolvedTopic}. Recompose the attached video visual cleanly into a vertical 9:16 Shorts/Reels cover: ${parsed.shortsCoverScene || resolvedTopic}`,
-                    {
-                        headline: String(parsed.shortsCoverHeadline || workingPack.thumbnails[0]?.headline || '').trim(),
-                        headlineFont: 'Montserrat',
-                        headlineSize: 52,
-                        headlineWeight: 'bold',
-                        headlineItalic: false,
-                        headlineColor: '#FFFFFF',
-                        subheadline: '',
-                        subheadlineFont: 'Inter',
-                        subheadlineSize: 24,
-                        subheadlineWeight: 'normal',
-                        subheadlineItalic: false,
-                        subheadlineColor: '#FFFFFF',
-                        author: '',
-                    },
-                    'improve',
-                    null,
-                    '9:16'
-                );
-                const shortImg = shortRes?.[0]?.image;
-                if (shortImg) {
-                    workingPack.shortsCover = shortImg;
-                    visualsGenerated++;
-                    setPack({ ...workingPack });
-                    if (user && shortImg.url?.startsWith('data:image/')) {
-                        saveImageToLibrary({
-                            dataUrl: shortImg.url,
-                            type: 'thumbnail',
-                            title: `Launch Pack Shorts Cover: ${resolvedTopic.slice(0, 40)}`,
-                            platform: 'tiktok',
-                            aspectRatio: '9:16',
-                        });
+            // Step 3: Optional 9:16 Shorts / Reels Cover
+            if (checklist.shortsCover) {
+                setStageText('Designing 9:16 Shorts / Reels Cover...');
+                try {
+                    const shortsImgs: ImageAsset[] = [
+                        ...primaryFacePhotos,
+                        ...(snap2 ? [{ ...snap2, id: `pack_shorts_snap_${Date.now()}` }] : []),
+                    ];
+                    const shortRes = await generateDesign(
+                        ai,
+                        shortsImgs,
+                        logo,
+                        colors,
+                        { ...preferences, variations: 1 },
+                        'tiktok',
+                        transcriptSnippet,
+                        `${resolvedTopic}. Recompose the real video subject cleanly into a vertical 9:16 Shorts/Reels cover: ${
+                            parsed.shortsCoverScene || resolvedTopic
+                        }`,
+                        {
+                            headline: String(parsed.shortsCoverHeadline || workingPack.thumbnails[0]?.headline || '').trim(),
+                            headlineFont: 'Montserrat',
+                            headlineSize: 52,
+                            headlineWeight: 'bold',
+                            headlineItalic: false,
+                            headlineColor: '#FFFFFF',
+                            subheadline: '',
+                            subheadlineFont: 'Inter',
+                            subheadlineSize: 24,
+                            subheadlineWeight: 'normal',
+                            subheadlineItalic: false,
+                            subheadlineColor: '#FFFFFF',
+                            author: '',
+                        },
+                        'improve',
+                        null,
+                        '9:16'
+                    );
+                    const shortImg = shortRes?.[0]?.image;
+                    if (shortImg) {
+                        workingPack.shortsCover = shortImg;
+                        visualsGenerated++;
+                        setPack({ ...workingPack });
+                        if (user && shortImg.url?.startsWith('data:image/')) {
+                            saveImageToLibrary({
+                                dataUrl: shortImg.url,
+                                type: 'thumbnail',
+                                title: `Full Pack Shorts Cover: ${resolvedTopic.slice(0, 38)}`,
+                                platform: 'tiktok',
+                                aspectRatio: '9:16',
+                            });
+                        }
+                    }
+                } catch (e) {
+                    console.error('Launch pack shorts cover error:', e);
+                }
+            }
+
+            // Step 4: Optional 3-Slide Promo Carousel (4:5)
+            if (checklist.promoCarousel && workingPack.carouselSlides.length > 0) {
+                for (let sIdx = 0; sIdx < workingPack.carouselSlides.length; sIdx++) {
+                    const slide = workingPack.carouselSlides[sIdx];
+                    setStageText(`Designing Promo Carousel Slide ${sIdx + 1} of ${workingPack.carouselSlides.length}...`);
+                    try {
+                        const slideSnap = useVideoVisuals
+                            ? workingSnapshots[sIdx % Math.max(workingSnapshots.length, 1)] || ytAssets.thumbnail || null
+                            : null;
+                        const slideImgs: ImageAsset[] = [
+                            ...primaryFacePhotos,
+                            ...(slideSnap ? [{ ...slideSnap, id: `pack_slide_${sIdx}_${Date.now()}` }] : []),
+                        ];
+                        const slideRes = await generateDesign(
+                            ai,
+                            slideImgs,
+                            logo,
+                            colors,
+                            { ...preferences, variations: 1 },
+                            'daily_post',
+                            transcriptSnippet,
+                            `Instagram/LinkedIn 4:5 Carousel Slide ${sIdx + 1} of 3 for "${resolvedTopic}". Visual scene: ${
+                                rawSlides[sIdx]?.scene || slide.caption || resolvedTopic
+                            }. Clean bold editorial typography, high mobile readability.`,
+                            {
+                                headline: slide.headline,
+                                headlineFont: 'Montserrat',
+                                headlineSize: 54,
+                                headlineWeight: 'bold',
+                                headlineItalic: false,
+                                headlineColor: '#FFFFFF',
+                                subheadline: slide.caption,
+                                subheadlineFont: 'Inter',
+                                subheadlineSize: 24,
+                                subheadlineWeight: 'normal',
+                                subheadlineItalic: false,
+                                subheadlineColor: '#F3F4F6',
+                                author: '',
+                            },
+                            'improve',
+                            null,
+                            '4:5'
+                        );
+                        const slideImg = slideRes?.[0]?.image;
+                        if (slideImg) {
+                            workingPack.carouselSlides[sIdx] = { ...workingPack.carouselSlides[sIdx], image: slideImg };
+                            visualsGenerated++;
+                            setPack({ ...workingPack, carouselSlides: [...workingPack.carouselSlides] });
+                            if (user && slideImg.url?.startsWith('data:image/')) {
+                                saveImageToLibrary({
+                                    dataUrl: slideImg.url,
+                                    type: 'thumbnail',
+                                    title: `Full Pack Carousel #${sIdx + 1}: ${resolvedTopic.slice(0, 34)}`,
+                                    platform: 'daily_post',
+                                    aspectRatio: '4:5',
+                                });
+                            }
+                        }
+                    } catch (e) {
+                        console.error('Launch pack carousel slide error:', e);
                     }
                 }
-            } catch (e) {
-                console.error('Launch pack shorts cover error:', e);
             }
 
             if (visualsGenerated > 0 && user) {
@@ -389,7 +838,7 @@ Return STRICT JSON only (no markdown fences):
                 await refreshCredits();
             }
 
-            toast.success('Full Launch Pack is ready!');
+            toast.success('🚀 Your Full Launch Pack is ready!');
         } catch (err: any) {
             toast.error(err?.message || 'Could not generate Full Launch Pack.');
         } finally {
@@ -415,13 +864,32 @@ Return STRICT JSON only (no markdown fences):
         }
     };
 
+    const pillStyle = (active: boolean): React.CSSProperties => ({
+        padding: '6px 11px',
+        borderRadius: '999px',
+        border: active ? '1.5px solid #571c86' : '1px solid #d8ccf0',
+        background: active ? '#571c86' : '#ffffff',
+        color: active ? '#ffffff' : '#374151',
+        fontSize: '12px',
+        fontWeight: 700,
+        cursor: 'pointer',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '5px',
+    });
+
+    const previewVisuals: ImageAsset[] = [
+        ...(extractedYouTube?.thumbnail ? [extractedYouTube.thumbnail] : []),
+        ...videoSnapshots,
+    ].slice(0, 4);
+
     return (
         <div className="modal-overlay" onClick={onClose} style={{ zIndex: 1350 }}>
             <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
-                    width: 'min(880px, 96vw)',
-                    maxHeight: '92vh',
+                    width: 'min(920px, 96vw)',
+                    maxHeight: '93vh',
                     display: 'flex',
                     flexDirection: 'column',
                     overflow: 'hidden',
@@ -437,7 +905,7 @@ Return STRICT JSON only (no markdown fences):
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '16px 20px',
+                        padding: '15px 20px',
                         background: 'linear-gradient(135deg, #4c1d95 0%, #7e22ce 100%)',
                         color: '#ffffff',
                     }}
@@ -447,7 +915,7 @@ Return STRICT JSON only (no markdown fences):
                             🚀 1-Video Full Launch Pack
                         </h3>
                         <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#e9d5ff' }}>
-                            2 Thumbnails + 3 Viral Titles + 9:16 Shorts Cover + 3 Clip Hooks + Promo Post
+                            One video → Thumbnails, Shorts Cover, Viral Clips, Carousel &amp; Social Posts in one go
                         </p>
                     </div>
                     <button
@@ -469,41 +937,75 @@ Return STRICT JSON only (no markdown fences):
                     </button>
                 </div>
 
-                {/* Simple 1-Input Bar */}
-                <div style={{ padding: '16px 20px', borderBottom: '1px solid #ede6fa', background: '#faf8fd', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                {/* Clean Input + Checklist Bar */}
+                <div
+                    style={{
+                        padding: '14px 20px',
+                        borderBottom: '1px solid #ede6fa',
+                        background: '#faf8fd',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                    }}
+                >
+                    <input
+                        ref={videoFileInputRef}
+                        type="file"
+                        accept="video/*"
+                        style={{ display: 'none' }}
+                        onChange={handleVideoFileSelected}
+                    />
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                         <input
                             type="text"
                             value={videoInput}
                             onChange={(e) => {
                                 setVideoInput(e.target.value);
-                                if (extractedVideo && e.target.value.trim() !== extractedVideo.url) {
-                                    setExtractedVideo(null);
+                                if (extractedYouTube && e.target.value.trim() !== extractedYouTube.url) {
+                                    setExtractedYouTube(null);
                                 }
                             }}
-                            placeholder="Paste a YouTube URL or type your video title / topic..."
+                            placeholder="Paste YouTube URL, type video title, or upload MP4..."
                             style={{
-                                flex: '1 1 260px',
-                                padding: '11px 14px',
+                                flex: '1 1 240px',
+                                padding: '10px 13px',
                                 borderRadius: '10px',
                                 border: '1.5px solid #d8ccf0',
-                                fontSize: '14px',
+                                fontSize: '13.5px',
                                 color: '#111827',
                                 background: '#ffffff',
                             }}
                         />
-                        {looksLikeYouTubeUrl && (
+                        <button
+                            type="button"
+                            onClick={() => videoFileInputRef.current?.click()}
+                            disabled={isExtractingVideo || isGenerating}
+                            style={{
+                                padding: '10px 13px',
+                                borderRadius: '10px',
+                                border: '1.5px solid #d8ccf0',
+                                background: uploadedVideoFile ? '#f3e8ff' : '#ffffff',
+                                color: '#571c86',
+                                fontSize: '12.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                            }}
+                        >
+                            {uploadedVideoFile ? '📹 Video Loaded ✓' : '📹 Upload Video'}
+                        </button>
+                        {looksLikeYouTubeUrl && !uploadedVideoFile && (
                             <button
                                 type="button"
                                 onClick={handleFetchYouTubePreview}
                                 disabled={isExtractingVideo || isGenerating}
                                 style={{
-                                    padding: '11px 14px',
+                                    padding: '10px 13px',
                                     borderRadius: '10px',
                                     border: '1.5px solid #d8ccf0',
                                     background: '#ffffff',
                                     color: '#571c86',
-                                    fontSize: '13px',
+                                    fontSize: '12.5px',
                                     fontWeight: 700,
                                     cursor: isExtractingVideo ? 'wait' : 'pointer',
                                     whiteSpace: 'nowrap',
@@ -517,167 +1019,198 @@ Return STRICT JSON only (no markdown fences):
                             onClick={handleGeneratePack}
                             disabled={isGenerating}
                             style={{
-                                padding: '11px 18px',
+                                padding: '10px 16px',
                                 borderRadius: '10px',
                                 border: 'none',
                                 background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
                                 color: '#ffffff',
-                                fontSize: '13.5px',
+                                fontSize: '13px',
                                 fontWeight: 800,
                                 cursor: isGenerating ? 'wait' : 'pointer',
                                 whiteSpace: 'nowrap',
                             }}
                         >
-                            {isGenerating ? 'Building Pack...' : `🚀 Get Full Pack (${PACK_CREDIT_COST} credits)`}
+                            {isGenerating ? 'Building Pack...' : `🚀 Build Full Pack (${totalEstimatedCredits} cr)`}
                         </button>
                     </div>
-                    {extractedVideo && (
+
+                    {/* Extracted Visual Snapshots Preview Strip (compact, non-heavy) */}
+                    {(previewVisuals.length > 0 || extractedYouTube?.transcript) && (
                         <div
                             style={{
                                 display: 'flex',
                                 alignItems: 'center',
-                                gap: '12px',
-                                padding: '10px 12px',
+                                gap: '10px',
+                                flexWrap: 'wrap',
+                                padding: '8px 10px',
                                 borderRadius: '10px',
                                 background: '#ffffff',
-                                border: '1px solid #d8ccf0',
+                                border: '1px solid #e4dcf2',
                             }}
                         >
-                            {extractedVideo.thumbnail?.url && (
-                                <img
-                                    src={extractedVideo.thumbnail.url}
-                                    alt="Extracted YouTube thumbnail"
-                                    style={{
-                                        width: '96px',
-                                        height: '54px',
-                                        objectFit: 'cover',
-                                        borderRadius: '6px',
-                                        flexShrink: 0,
-                                    }}
-                                />
-                            )}
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {extractedVideo.title}
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                {previewVisuals.map((snap, i) => (
+                                    <img
+                                        key={snap.id}
+                                        src={snap.url}
+                                        alt={`Video frame ${i + 1}`}
+                                        style={{
+                                            width: '68px',
+                                            height: '38px',
+                                            objectFit: 'cover',
+                                            borderRadius: '6px',
+                                            border: '1px solid #d8ccf0',
+                                        }}
+                                    />
+                                ))}
+                            </div>
+                            <div style={{ flex: 1, minWidth: '180px', fontSize: '11.5px' }}>
+                                <div style={{ fontWeight: 700, color: '#111827' }}>
+                                    {uploadedVideoFile
+                                        ? `${uploadedVideoFile.name} (${previewVisuals.length} frames ready)`
+                                        : extractedYouTube?.title}
                                 </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginTop: '4px', fontSize: '11.5px' }}>
-                                    {extractedVideo.thumbnail && (
-                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#4c1d95', fontWeight: 700, cursor: 'pointer' }}>
-                                            <input
-                                                type="checkbox"
-                                                checked={useVideoThumbnail}
-                                                onChange={(e) => setUseVideoThumbnail(e.target.checked)}
-                                            />
-                                            Use video thumbnail as visual base
-                                        </label>
-                                    )}
-                                    {extractedVideo.transcript && (
+                                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '3px' }}>
+                                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#4c1d95', fontWeight: 700, cursor: 'pointer' }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={useVideoVisuals}
+                                            onChange={(e) => setUseVideoVisuals(e.target.checked)}
+                                        />
+                                        Use video visuals
+                                    </label>
+                                    {extractedYouTube?.transcript && (
                                         <span style={{ color: '#059669', fontWeight: 700 }}>✓ Transcript loaded</span>
                                     )}
                                 </div>
                             </div>
                         </div>
                     )}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '12px', color: '#6b7280' }}>
-                        {savedCharacters.length > 0 ? (
-                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#4c1d95', fontWeight: 700 }}>
+
+                    {/* Simple Pick-Your-Pack Checklist */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                        <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#6b7280', marginRight: '2px' }}>
+                            Include:
+                        </span>
+                        <button type="button" style={pillStyle(checklist.improvedThumb)} onClick={() => toggleCheck('improvedThumb')}>
+                            {checklist.improvedThumb ? '✓' : '+'} Improved Thumb (1 cr)
+                        </button>
+                        <button type="button" style={pillStyle(checklist.newConceptThumb)} onClick={() => toggleCheck('newConceptThumb')}>
+                            {checklist.newConceptThumb ? '✓' : '+'} New Concept Thumb (1 cr)
+                        </button>
+                        <button type="button" style={pillStyle(checklist.shortsCover)} onClick={() => toggleCheck('shortsCover')}>
+                            {checklist.shortsCover ? '✓' : '+'} 9:16 Shorts Cover (1 cr)
+                        </button>
+                        <button type="button" style={pillStyle(checklist.promoCarousel)} onClick={() => toggleCheck('promoCarousel')}>
+                            {checklist.promoCarousel ? '✓' : '+'} 🎠 3-Slide Carousel (+3 cr)
+                        </button>
+                        <button
+                            type="button"
+                            style={{
+                                ...pillStyle(checklist.viralClips && hasVideoSource),
+                                opacity: hasVideoSource ? 1 : 0.55,
+                            }}
+                            onClick={() => {
+                                if (!hasVideoSource) {
+                                    toast.info('Paste a YouTube link or click Upload Video to include 1080p Viral Short Clips!');
+                                    return;
+                                }
+                                toggleCheck('viralClips');
+                            }}
+                            title={hasVideoSource ? 'Render 3 captioned 1080p vertical MP4 clips' : 'Paste YouTube URL or upload MP4 first'}
+                        >
+                            {checklist.viralClips && hasVideoSource ? '✓' : '+'} 🎬 3 Viral Clips MP4 (+3 cr)
+                        </button>
+                        {savedCharacters.length > 0 && (
+                            <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: '#4c1d95', fontWeight: 700, cursor: 'pointer' }}>
                                 <input
                                     type="checkbox"
                                     checked={useFaceLock}
                                     onChange={(e) => setUseFaceLock(e.target.checked)}
                                 />
-                                Lock Brand Kit face ({savedCharacters[0].name})
+                                Face-lock ({savedCharacters[0].name})
                             </label>
-                        ) : (
-                            <span>Tip: Save your face in Brand Kit to auto-lock your identity in every Launch Pack.</span>
                         )}
-                        {stageText && <span style={{ fontWeight: 700, color: '#7e22ce' }}>{stageText}</span>}
                     </div>
                 </div>
 
                 {/* Body */}
                 <div style={{ flex: 1, overflowY: 'auto', padding: '18px 20px' }}>
-                    {!pack ? (
-                        <div style={{ textAlign: 'center', padding: '44px 16px', color: '#6b7280' }}>
-                            {isGenerating ? (
-                                <>
-                                    <div className="spinner" style={{ margin: '0 auto 14px' }} />
-                                    <p style={{ margin: 0, fontWeight: 700, color: '#571c86' }}>{stageText}</p>
-                                </>
-                            ) : (
-                                <>
-                                    <div style={{ fontSize: '40px', marginBottom: '10px' }}>🚀</div>
-                                    <h4 style={{ margin: '0 0 6px', fontSize: '16px', color: '#111827' }}>
-                                        One click. Everything you need to launch a video.
-                                    </h4>
-                                    <p style={{ margin: 0, fontSize: '13px', maxWidth: '460px', marginInline: 'auto', lineHeight: 1.5 }}>
-                                        Paste your YouTube link or video title above and tap <strong>Get Full Pack</strong> to generate thumbnails, viral titles, a 9:16 Shorts cover, clip hooks, and a ready-to-share promo post.
-                                    </p>
-                                </>
-                            )}
+                    {isGenerating && !pack && (
+                        <div style={{ textAlign: 'center', padding: '44px 16px' }}>
+                            <div className="spinner" style={{ width: '36px', height: '36px', margin: '0 auto 14px' }} />
+                            <div style={{ fontSize: '15px', fontWeight: 800, color: '#571c86' }}>{stageText}</div>
+                            <div style={{ fontSize: '12.5px', color: '#6b7280', marginTop: '4px' }}>
+                                Building your complete multi-platform launch kit...
+                            </div>
                         </div>
-                    ) : (
+                    )}
+
+                    {!isGenerating && !pack && (
+                        <div style={{ textAlign: 'center', padding: '32px 16px', color: '#6b7280' }}>
+                            <div style={{ fontSize: '36px', marginBottom: '8px' }}>🚀</div>
+                            <div style={{ fontSize: '15px', fontWeight: 800, color: '#111827', marginBottom: '6px' }}>
+                                Everything You Need to Launch a Video — in One Click
+                            </div>
+                            <p style={{ maxWidth: '540px', margin: '0 auto', fontSize: '13px', lineHeight: 1.55 }}>
+                                Paste a YouTube URL or upload your video above. Pick what you want in your checklist — Crevo extracts real video snapshots &amp; transcript and builds your <strong>Improved + New Concept Thumbnails</strong>, <strong>9:16 Shorts Cover</strong>, <strong>Promo Carousel</strong>, <strong>1080p Captioned Viral Clips</strong>, and <strong>ready-to-post captions for every platform</strong>.
+                            </p>
+                        </div>
+                    )}
+
+                    {pack && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                            {/* Pack Tabs */}
-                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                                {[
-                                    { id: 'thumbnails', label: '🖼️ Thumbnails & Titles' },
-                                    { id: 'shorts', label: '📱 Shorts Cover & Hooks' },
-                                    { id: 'promo', label: '💬 Promo Post' },
-                                ].map((t) => {
-                                    const active = activeTab === t.id;
-                                    return (
-                                        <button
-                                            key={t.id}
-                                            type="button"
-                                            onClick={() => setActiveTab(t.id as any)}
-                                            style={{
-                                                padding: '7px 14px',
-                                                borderRadius: '999px',
-                                                border: active ? 'none' : '1px solid #dfd5f0',
-                                                background: active ? '#571c86' : '#ffffff',
-                                                color: active ? '#ffffff' : '#374151',
-                                                fontSize: '12.5px',
-                                                fontWeight: 700,
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            {t.label}
-                                        </button>
-                                    );
-                                })}
+                            {isGenerating && stageText && (
+                                <div style={{ padding: '10px 14px', borderRadius: '10px', background: '#f5f0ff', border: '1px solid #d8ccf0', fontSize: '13px', fontWeight: 700, color: '#571c86' }}>
+                                    ⏳ {stageText}
+                                </div>
+                            )}
+
+                            {/* Clean Tabs */}
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderBottom: '1px solid #ede6fa', paddingBottom: '10px' }}>
+                                {pack.thumbnails.length > 0 && (
+                                    <button type="button" onClick={() => setActiveTab('thumbnails')} style={pillStyle(activeTab === 'thumbnails')}>
+                                        🖼️ Thumbnails &amp; Titles
+                                    </button>
+                                )}
+                                <button type="button" onClick={() => setActiveTab('shorts')} style={pillStyle(activeTab === 'shorts')}>
+                                    📱 Shorts, Hooks {repurposeJob ? '& MP4 Clips' : ''}
+                                </button>
+                                {pack.carouselSlides.length > 0 && (
+                                    <button type="button" onClick={() => setActiveTab('carousel')} style={pillStyle(activeTab === 'carousel')}>
+                                        🎠 Carousel ({pack.carouselSlides.length})
+                                    </button>
+                                )}
+                                <button type="button" onClick={() => setActiveTab('promo')} style={pillStyle(activeTab === 'promo')}>
+                                    📣 Social Posts (IG / X / LI / YT)
+                                </button>
                             </div>
 
+                            {/* Tab 1: Thumbnails & Viral Titles */}
                             {activeTab === 'thumbnails' && (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px' }}>
-                                        {pack.thumbnails.map((item, idx) => (
-                                            <div key={idx} style={{ border: '1px solid #e5ddf4', borderRadius: '12px', overflow: 'hidden', background: '#faf8fd' }}>
-                                                <div style={{ aspectRatio: '16 / 9', background: '#130e1c', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                                    {item.image ? (
-                                                        <img src={item.image.url} alt={item.label} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '14px' }}>
+                                        {pack.thumbnails.map((thumb, idx) => (
+                                            <div key={idx} style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>
+                                                <div style={{ aspectRatio: '16 / 9', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                    {thumb.image?.url ? (
+                                                        <img src={thumb.image.url} alt={thumb.label} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                                     ) : (
-                                                        <div className="spinner" />
+                                                        <span style={{ fontSize: '12px', color: '#6b7280', fontWeight: 600 }}>Generating...</span>
                                                     )}
                                                 </div>
-                                                <div style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                                                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#111827' }}>{item.label}</span>
-                                                    {item.image && (
+                                                <div style={{ padding: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                                    <div>
+                                                        <div style={{ fontSize: '11px', fontWeight: 800, color: '#7e22ce', textTransform: 'uppercase' }}>{thumb.label}</div>
+                                                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#111827' }}>{thumb.headline}</div>
+                                                    </div>
+                                                    {thumb.image?.url && (
                                                         <button
                                                             type="button"
-                                                            onClick={() => handleExportAsset(item.image!.url, `crevo-launch-thumb-${idx + 1}.png`)}
-                                                            style={{
-                                                                padding: '5px 11px',
-                                                                borderRadius: '8px',
-                                                                border: 'none',
-                                                                background: '#571c86',
-                                                                color: '#ffffff',
-                                                                fontSize: '12px',
-                                                                fontWeight: 700,
-                                                                cursor: 'pointer',
-                                                            }}
+                                                            onClick={() => handleExportAsset(thumb.image!.url, `crevo-pack-${thumb.kind}.png`)}
+                                                            style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                                                         >
-                                                            {isNativeApp() ? '📤 Share / Save' : '⬇️ Download'}
+                                                            {isNativeApp() ? 'Save' : 'Download'}
                                                         </button>
                                                     )}
                                                 </div>
@@ -685,43 +1218,117 @@ Return STRICT JSON only (no markdown fences):
                                         ))}
                                     </div>
 
-                                    <div>
-                                        <h4 style={{ margin: '0 0 8px', fontSize: '13.5px', fontWeight: 800, color: '#111827' }}>
-                                            🔥 3 Viral YouTube Title Hooks
-                                        </h4>
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                            {pack.viralTitles.map((title, idx) => (
-                                                <div
-                                                    key={idx}
-                                                    style={{
-                                                        display: 'flex',
-                                                        justifyContent: 'space-between',
-                                                        alignItems: 'center',
-                                                        gap: '10px',
-                                                        padding: '10px 12px',
-                                                        borderRadius: '10px',
-                                                        border: '1px solid #e5ddf4',
-                                                        background: '#ffffff',
-                                                    }}
+                                    <div style={{ border: '1px solid #e4dcf2', borderRadius: '12px', padding: '14px', background: '#ffffff' }}>
+                                        <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#571c86', marginBottom: '8px' }}>
+                                            🔥 3 High-CTR Viral Titles (Click to Copy)
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                            {pack.viralTitles.map((t, i) => (
+                                                <button
+                                                    key={i}
+                                                    type="button"
+                                                    onClick={() => copyText(t, `Title #${i + 1}`)}
+                                                    style={{ textAlign: 'left', padding: '9px 12px', borderRadius: '8px', border: '1px solid #ede6fa', background: '#faf8fd', color: '#111827', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
                                                 >
-                                                    <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#111827' }}>{title}</span>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => copyText(title, 'Title')}
-                                                        style={{
-                                                            padding: '5px 10px',
-                                                            borderRadius: '8px',
-                                                            border: '1px solid #d8ccf0',
-                                                            background: '#faf7ff',
-                                                            color: '#571c86',
-                                                            fontSize: '12px',
-                                                            fontWeight: 700,
-                                                            cursor: 'pointer',
-                                                            whiteSpace: 'nowrap',
-                                                        }}
-                                                    >
-                                                        📋 Copy
-                                                    </button>
+                                                    {i + 1}. {t}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Tab 2: Shorts Cover, Clip Hooks & Live 1080p MP4 Clips */}
+                            {activeTab === 'shorts' && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                    {/* Live Repurpose MP4 Job Card */}
+                                    {repurposeJob && (
+                                        <div style={{ border: '1.5px solid #c4b5fd', borderRadius: '14px', padding: '14px', background: '#f5f0ff' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
+                                                <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#4c1d95' }}>
+                                                    🎬 1080p Captioned Viral Short Clips ({repurposeJob.progress}%)
+                                                </div>
+                                                <span style={{ fontSize: '11.5px', fontWeight: 700, color: repurposeJob.status === 'completed' ? '#059669' : '#7e22ce' }}>
+                                                    {repurposeJob.statusText}
+                                                </span>
+                                            </div>
+                                            {repurposeJob.status !== 'completed' && repurposeJob.status !== 'failed' && (
+                                                <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: '#e4dcf2', overflow: 'hidden' }}>
+                                                    <div style={{ width: `${Math.max(8, repurposeJob.progress)}%`, height: '100%', background: 'linear-gradient(90deg, #571c86, #9333ea)', transition: 'width 0.4s ease' }} />
+                                                </div>
+                                            )}
+                                            {repurposeJob.clips.length > 0 && (
+                                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', marginTop: '12px' }}>
+                                                    {repurposeJob.clips.map((c, idx) => {
+                                                        const token = getAuthToken();
+                                                        const fileUrl = `${resolveApiUrl(c.clip_url)}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+                                                        return (
+                                                            <div key={c.id || idx} style={{ background: '#ffffff', borderRadius: '10px', padding: '10px', border: '1px solid #d8ccf0' }}>
+                                                                <video
+                                                                    src={fileUrl}
+                                                                    controls
+                                                                    playsInline
+                                                                    style={{ width: '100%', borderRadius: '8px', maxHeight: '260px', background: '#000' }}
+                                                                />
+                                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', gap: '6px' }}>
+                                                                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#111827' }}>
+                                                                        {c.title || `Viral Clip ${idx + 1}`}
+                                                                    </span>
+                                                                    <a
+                                                                        href={fileUrl}
+                                                                        download={`crevo-viral-clip-${idx + 1}.mp4`}
+                                                                        style={{ padding: '4px 10px', borderRadius: '6px', background: '#571c86', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, textDecoration: 'none' }}
+                                                                    >
+                                                                        Download MP4
+                                                                    </a>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    <div style={{ display: 'grid', gridTemplateColumns: pack.shortsCover ? 'minmax(180px, 230px) 1fr' : '1fr', gap: '16px', alignItems: 'start' }}>
+                                        {checklist.shortsCover && (
+                                            <div style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>
+                                                <div style={{ aspectRatio: '9 / 16', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                    {pack.shortsCover?.url ? (
+                                                        <img src={pack.shortsCover.url} alt="9:16 Shorts Cover" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                    ) : (
+                                                        <span style={{ fontSize: '12px', color: '#6b7280' }}>Generating 9:16...</span>
+                                                    )}
+                                                </div>
+                                                {pack.shortsCover?.url && (
+                                                    <div style={{ padding: '10px', textAlign: 'center' }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleExportAsset(pack.shortsCover!.url, 'crevo-shorts-cover.png')}
+                                                            style={{ width: '100%', padding: '8px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            {isNativeApp() ? 'Save 9:16 Cover' : 'Download 9:16 Cover'}
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                            <div style={{ fontSize: '13px', fontWeight: 800, color: '#571c86' }}>
+                                                🎯 3 Viral Clip Hooks (For Shorts / Reels / TikTok)
+                                            </div>
+                                            {pack.clipHooks.map((clip, i) => (
+                                                <div key={i} style={{ padding: '12px', borderRadius: '12px', border: '1px solid #e4dcf2', background: '#faf8fd' }}>
+                                                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827', marginBottom: '4px' }}>
+                                                        Clip {i + 1}: {clip.title}
+                                                    </div>
+                                                    <div style={{ fontSize: '12.5px', color: '#4c1d95', fontWeight: 600 }}>
+                                                        <strong>Hook (0–3s):</strong> &ldquo;{clip.hook}&rdquo;
+                                                    </div>
+                                                    <div style={{ fontSize: '12px', color: '#4b5563', marginTop: '3px' }}>
+                                                        <strong>Payoff:</strong> {clip.payoff}
+                                                    </div>
                                                 </div>
                                             ))}
                                         </div>
@@ -729,125 +1336,86 @@ Return STRICT JSON only (no markdown fences):
                                 </div>
                             )}
 
-                            {activeTab === 'shorts' && (
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', alignItems: 'start' }}>
-                                    <div style={{ border: '1px solid #e5ddf4', borderRadius: '12px', overflow: 'hidden', background: '#faf8fd' }}>
-                                        <div style={{ aspectRatio: '9 / 16', maxHeight: '380px', background: '#130e1c', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto' }}>
-                                            {pack.shortsCover ? (
-                                                <img src={pack.shortsCover.url} alt="Shorts cover" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                            ) : (
-                                                <div className="spinner" />
-                                            )}
-                                        </div>
-                                        {pack.shortsCover && (
-                                            <div style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                <span style={{ fontSize: '12.5px', fontWeight: 700 }}>9:16 Shorts / Reels Cover</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleExportAsset(pack.shortsCover!.url, `crevo-shorts-cover-${Date.now()}.png`)}
-                                                    style={{
-                                                        padding: '5px 11px',
-                                                        borderRadius: '8px',
-                                                        border: 'none',
-                                                        background: '#571c86',
-                                                        color: '#ffffff',
-                                                        fontSize: '12px',
-                                                        fontWeight: 700,
-                                                        cursor: 'pointer',
-                                                    }}
-                                                >
-                                                    {isNativeApp() ? '📤 Share / Save' : '⬇️ Download'}
-                                                </button>
+                            {/* Tab 3: Promo Carousel */}
+                            {activeTab === 'carousel' && (
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+                                    {pack.carouselSlides.map((slide) => (
+                                        <div key={slide.slideNumber} style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>
+                                            <div style={{ aspectRatio: '4 / 5', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                {slide.image?.url ? (
+                                                    <img src={slide.image.url} alt={`Slide ${slide.slideNumber}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                ) : (
+                                                    <span style={{ fontSize: '12px', color: '#6b7280', fontWeight: 600 }}>Generating slide {slide.slideNumber}...</span>
+                                                )}
                                             </div>
-                                        )}
-                                    </div>
-
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                        <h4 style={{ margin: 0, fontSize: '13.5px', fontWeight: 800 }}>✂️ 3 Viral Short Clip Hook Scripts</h4>
-                                        {pack.clipHooks.map((clip, idx) => (
-                                            <div key={idx} style={{ padding: '12px', borderRadius: '10px', border: '1px solid #e5ddf4', background: '#ffffff' }}>
-                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                                                    <strong style={{ fontSize: '13px', color: '#4c1d95' }}>{idx + 1}. {clip.title}</strong>
+                                            <div style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                                <div style={{ minWidth: 0 }}>
+                                                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#7e22ce' }}>SLIDE {slide.slideNumber}</div>
+                                                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                        {slide.headline}
+                                                    </div>
+                                                </div>
+                                                {slide.image?.url && (
                                                     <button
                                                         type="button"
-                                                        onClick={() => copyText(`${clip.title}\nHook: ${clip.hook}\nPayoff: ${clip.payoff}`, 'Clip script')}
-                                                        style={{
-                                                            padding: '3px 9px',
-                                                            borderRadius: '6px',
-                                                            border: '1px solid #d8ccf0',
-                                                            background: '#faf7ff',
-                                                            color: '#571c86',
-                                                            fontSize: '11px',
-                                                            fontWeight: 700,
-                                                            cursor: 'pointer',
-                                                        }}
+                                                        onClick={() => handleExportAsset(slide.image!.url, `crevo-carousel-slide-${slide.slideNumber}.png`)}
+                                                        style={{ padding: '5px 10px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
                                                     >
-                                                        📋 Copy
+                                                        Save
                                                     </button>
-                                                </div>
-                                                <p style={{ margin: '0 0 4px', fontSize: '12.5px', color: '#111827' }}><strong>Hook:</strong> {clip.hook}</p>
-                                                <p style={{ margin: 0, fontSize: '12px', color: '#6b7280' }}><strong>Payoff:</strong> {clip.payoff}</p>
+                                                )}
                                             </div>
-                                        ))}
-                                    </div>
+                                        </div>
+                                    ))}
                                 </div>
                             )}
 
+                            {/* Tab 4: Platform-Tailored Social Posts */}
                             {activeTab === 'promo' && (
-                                <div style={{ border: '1px solid #e5ddf4', borderRadius: '12px', padding: '16px', background: '#faf8fd' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-                                        <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#4c1d95' }}>
-                                            Ready-to-Post Launch Announcement
-                                        </h4>
-                                        <div style={{ display: 'flex', gap: '8px' }}>
-                                            <button
-                                                type="button"
-                                                onClick={() => copyText(`${pack.promoCaption}\n\n${pack.hashtags.join(' ')}`, 'Promo post')}
-                                                style={{
-                                                    padding: '6px 12px',
-                                                    borderRadius: '8px',
-                                                    border: '1px solid #d8ccf0',
-                                                    background: '#ffffff',
-                                                    color: '#571c86',
-                                                    fontSize: '12px',
-                                                    fontWeight: 700,
-                                                    cursor: 'pointer',
-                                                }}
-                                            >
-                                                📋 Copy Caption
-                                            </button>
-                                            {pack.thumbnails[0]?.image && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        handleExportAsset(
-                                                            pack.thumbnails[0].image!.url,
-                                                            `crevo-launch-promo-${Date.now()}.png`,
-                                                            `${pack.promoCaption}\n\n${pack.hashtags.join(' ')}`
-                                                        )
-                                                    }
-                                                    style={{
-                                                        padding: '6px 12px',
-                                                        borderRadius: '8px',
-                                                        border: 'none',
-                                                        background: '#571c86',
-                                                        color: '#ffffff',
-                                                        fontSize: '12px',
-                                                        fontWeight: 700,
-                                                        cursor: 'pointer',
-                                                    }}
-                                                >
-                                                    📤 Share Image + Caption
-                                                </button>
-                                            )}
-                                        </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
+                                    {(
+                                        [
+                                            { label: '📸 Instagram / Facebook', key: 'instagram' as const },
+                                            { label: '𝕏 X / Twitter Post', key: 'twitter' as const },
+                                            { label: '💼 LinkedIn Post', key: 'linkedin' as const },
+                                            { label: '📌 YouTube Pinned Comment', key: 'youtubePinned' as const },
+                                        ]
+                                    ).map(({ label, key }) => {
+                                        const textVal = pack.socialPosts[key];
+                                        const withTags = key === 'instagram' ? `${textVal}\n\n${pack.hashtags.join(' ')}` : textVal;
+                                        return (
+                                            <div key={key} style={{ border: '1px solid #e4dcf2', borderRadius: '12px', padding: '13px', background: '#faf8fd', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                    <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#571c86' }}>{label}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => copyText(withTags, label)}
+                                                        style={{ padding: '5px 10px', borderRadius: '7px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                                                    >
+                                                        Copy
+                                                    </button>
+                                                </div>
+                                                <div style={{ fontSize: '12.5px', lineHeight: 1.55, color: '#1f2937', whiteSpace: 'pre-wrap' }}>
+                                                    {textVal}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                    <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', paddingTop: '4px' }}>
+                                        <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#6b7280' }}>Hashtags:</span>
+                                        {pack.hashtags.map((tag, i) => (
+                                            <span key={i} style={{ padding: '4px 9px', borderRadius: '999px', background: '#ede6fa', color: '#571c86', fontSize: '12px', fontWeight: 700 }}>
+                                                {tag}
+                                            </span>
+                                        ))}
+                                        <button
+                                            type="button"
+                                            onClick={() => copyText(pack.hashtags.join(' '), 'Hashtags')}
+                                            style={{ marginLeft: 'auto', padding: '4px 10px', borderRadius: '7px', border: '1px solid #d8ccf0', background: '#ffffff', color: '#571c86', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                                        >
+                                            Copy Hashtags
+                                        </button>
                                     </div>
-                                    <p style={{ margin: '0 0 10px', fontSize: '13.5px', lineHeight: 1.6, color: '#111827', whiteSpace: 'pre-wrap' }}>
-                                        {pack.promoCaption}
-                                    </p>
-                                    <p style={{ margin: 0, fontSize: '12.5px', fontWeight: 600, color: '#7e22ce' }}>
-                                        {pack.hashtags.join(' ')}
-                                    </p>
                                 </div>
                             )}
                         </div>
