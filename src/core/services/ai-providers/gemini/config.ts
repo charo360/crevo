@@ -5,15 +5,15 @@
  */
 
 export const GEMINI_MODELS = {
-    // Primary models via OpenRouter (Google Nano Banana 2.1 for image, Gemini 2.5 Flash for text)
+    // Primary models via OpenRouter (Google Nano Banana 2.1 for image, Gemini 3.5 Flash for text)
     PRIMARY: {
         IMAGE: 'google/gemini-nano-banana-2.1',
-        TEXT: 'google/gemini-2.5-flash',
+        TEXT: 'google/gemini-3.5-flash',
     },
-    // Fallback models via OpenRouter (Nano Banana 2 / Gemini 3.1 Flash Image + Flash Lite)
+    // Fallback models via OpenRouter (Nano Banana 2 / Gemini 3.1 Flash Image + 3.5 Flash Lite)
     FALLBACK: {
         IMAGE: 'google/gemini-3.1-flash-image',
-        TEXT: 'google/gemini-2.5-flash-lite',
+        TEXT: 'google/gemini-3.5-flash-lite',
     }
 } as const;
 

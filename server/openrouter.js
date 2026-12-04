@@ -3,10 +3,16 @@ const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODELS = {
     IMAGE_PRIMARY: 'google/gemini-nano-banana-2.1',
     IMAGE_FALLBACK: 'google/gemini-3.1-flash-image',
-    TEXT_PRIMARY: 'google/gemini-2.5-flash',
-    TEXT_FALLBACK: 'google/gemini-2.5-flash-lite',
+    TEXT_PRIMARY: 'google/gemini-3.5-flash',
+    TEXT_FALLBACK: 'google/gemini-3.5-flash-lite',
     TEXT_NON_GOOGLE_FALLBACK: 'openai/gpt-4o-mini',
 };
+
+const DEPRECATED_TEXT_MODELS = new Set([
+    'google/gemini-2.5-flash',
+    'google/gemini-2.0-flash-001',
+    'google/gemini-2.0-flash',
+]);
 
 function resolveOpenRouterModel(requestedModel, isImageRequest) {
     const envImagePrimary = process.env.OPENROUTER_IMAGE_MODEL || DEFAULT_MODELS.IMAGE_PRIMARY;
@@ -16,6 +22,11 @@ function resolveOpenRouterModel(requestedModel, isImageRequest) {
 
     if (!requestedModel) {
         return isImageRequest ? envImagePrimary : envTextPrimary;
+    }
+
+    // Auto-upgrade retired OpenRouter model IDs (protects cached clients & mobile APKs)
+    if (DEPRECATED_TEXT_MODELS.has(requestedModel.toLowerCase())) {
+        return envTextPrimary;
     }
 
     // Already an OpenRouter provider/model slug (e.g. "google/gemini-nano-banana-2.1")

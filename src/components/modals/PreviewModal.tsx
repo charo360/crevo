@@ -152,7 +152,7 @@ Return STRICT JSON only (no markdown fences):
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-2.5-flash',
+                    model: 'google/gemini-3.5-flash',
                     contents: { parts },
                 }),
             });

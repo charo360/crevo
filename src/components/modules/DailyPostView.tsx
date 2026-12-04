@@ -604,7 +604,7 @@ Return STRICT JSON only (no markdown fences) with this exact shape:
         const res = await apiRequest<any>('/api/ai/generate', {
             method: 'POST',
             body: JSON.stringify({
-                model: 'google/gemini-2.5-flash',
+                model: 'google/gemini-3.5-flash',
                 contents: { parts: [{ text: prompt }] },
             }),
         });
@@ -685,7 +685,7 @@ Return STRICT JSON only (no markdown fences):
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-2.5-flash',
+                    model: 'google/gemini-3.5-flash',
                     contents: { parts: [{ text: prompt }] },
                 }),
             });
@@ -735,7 +735,7 @@ Return STRICT JSON array only (no markdown fences):
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-2.5-flash',
+                    model: 'google/gemini-3.5-flash',
                     contents: { parts: [{ text: prompt }] },
                 }),
             });
@@ -798,7 +798,7 @@ CRITICAL: NEVER describe the reference person's face, gender, age, skin tone, ha
         const res = await apiRequest<any>('/api/ai/generate', {
             method: 'POST',
             body: JSON.stringify({
-                model: 'google/gemini-2.5-flash',
+                model: 'google/gemini-3.5-flash',
                 contents: {
                     parts: [
                         { inlineData: { data: refImg.base64, mimeType: refImg.mimeType } },
@@ -866,7 +866,7 @@ or if failed:
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-2.5-flash',
+                    model: 'google/gemini-3.5-flash',
                     contents: { parts },
                 }),
             });

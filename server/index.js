@@ -1607,7 +1607,7 @@ async function generateClipCaptionsAss(
                 'X-Title': 'Revo3.ai Auto Captions',
             },
             body: JSON.stringify({
-                model: 'google/gemini-2.5-flash',
+                model: 'google/gemini-3.5-flash',
                 temperature: 0.1,
                 messages: [
                     {
