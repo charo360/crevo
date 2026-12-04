@@ -9,6 +9,8 @@ import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/pa
 import { triggerOutOfCreditsModal } from './OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
 import { exportOrShareImage, isNativeApp } from '../../lib/capacitor';
+import { imageUrlToBase64 } from '../../shared/utils/image-utils';
+import { fetchTranscript } from '../../shared/utils/youtube-utils';
 
 interface FullLaunchPackModalProps {
     ai: GoogleGenAI;
@@ -54,27 +56,91 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     const { user, refreshCredits } = useAuth();
     const [videoInput, setVideoInput] = useState(defaultInput);
     const [useFaceLock, setUseFaceLock] = useState(savedCharacters.length > 0);
+    const [useVideoThumbnail, setUseVideoThumbnail] = useState(true);
+    const [isExtractingVideo, setIsExtractingVideo] = useState(false);
+    const [extractedVideo, setExtractedVideo] = useState<{
+        url: string;
+        title: string;
+        thumbnail: ImageAsset | null;
+        transcript: string | null;
+    } | null>(null);
     const [isGenerating, setIsGenerating] = useState(false);
     const [stageText, setStageText] = useState('');
     const [activeTab, setActiveTab] = useState<'thumbnails' | 'shorts' | 'promo'>('thumbnails');
     const [pack, setPack] = useState<LaunchPackResult | null>(null);
 
     const primaryFacePhotos = useFaceLock && savedCharacters.length > 0 ? savedCharacters[0].photos : [];
+    const looksLikeYouTubeUrl = /(?:youtube\.com|youtu\.be)/i.test(videoInput.trim());
 
-    const resolveInputTitle = async (rawInput: string): Promise<string> => {
+    const extractYouTubeAssets = async (
+        rawInput: string
+    ): Promise<{ title: string; thumbnail: ImageAsset | null; transcript: string | null }> => {
         const trimmed = rawInput.trim();
-        const isYouTubeUrl = /(?:youtube\.com|youtu\.be)/i.test(trimmed);
-        if (!isYouTubeUrl) return trimmed;
+        if (!/(?:youtube\.com|youtu\.be)/i.test(trimmed)) {
+            return { title: trimmed, thumbnail: null, transcript: null };
+        }
+        // Reuse cached extraction if user already fetched this exact URL
+        if (extractedVideo && extractedVideo.url === trimmed) {
+            return {
+                title: extractedVideo.title,
+                thumbnail: extractedVideo.thumbnail,
+                transcript: extractedVideo.transcript,
+            };
+        }
+
+        let title = trimmed;
+        let thumbnail: ImageAsset | null = null;
+        let transcript: string | null = null;
+
+        const [metaResult, transcriptResult] = await Promise.allSettled([
+            fetch(`https://noembed.com/embed?url=${encodeURIComponent(trimmed)}`).then((r) => (r.ok ? r.json() : null)),
+            fetchTranscript(trimmed).catch(() => null),
+        ]);
+
+        if (transcriptResult.status === 'fulfilled' && transcriptResult.value) {
+            transcript = transcriptResult.value;
+        }
+
+        if (metaResult.status === 'fulfilled' && metaResult.value) {
+            const data = metaResult.value;
+            if (data?.title) title = String(data.title).trim();
+            const thumbUrl = data?.thumbnail_url ? String(data.thumbnail_url) : '';
+            if (thumbUrl) {
+                try {
+                    const { base64, mimeType } = await imageUrlToBase64(thumbUrl);
+                    thumbnail = {
+                        id: `yt-pack-${Date.now()}`,
+                        url: thumbUrl,
+                        base64,
+                        mimeType,
+                    };
+                } catch (err) {
+                    console.warn('Could not load YouTube thumbnail base64:', err);
+                }
+            }
+        }
+
+        setExtractedVideo({ url: trimmed, title, thumbnail, transcript });
+        return { title, thumbnail, transcript };
+    };
+
+    const handleFetchYouTubePreview = async () => {
+        if (!looksLikeYouTubeUrl || isExtractingVideo) return;
+        setIsExtractingVideo(true);
         try {
-            const resp = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(trimmed)}`);
-            if (resp.ok) {
-                const data = await resp.json();
-                if (data?.title) return String(data.title).trim();
+            const assets = await extractYouTubeAssets(videoInput);
+            if (assets.thumbnail || assets.transcript) {
+                toast.success(
+                    `Loaded YouTube ${assets.thumbnail ? 'thumbnail' : ''}${assets.thumbnail && assets.transcript ? ' & ' : ''}${assets.transcript ? 'transcript' : ''}!`
+                );
+            } else {
+                toast.info('Video title loaded.');
             }
         } catch {
-            // Fall back to raw URL
+            toast.error('Could not extract YouTube video assets.');
+        } finally {
+            setIsExtractingVideo(false);
         }
-        return trimmed;
     };
 
     const handleGeneratePack = async () => {
@@ -98,32 +164,49 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
 
         setIsGenerating(true);
         setPack(null);
-        setStageText('Analyzing video & scripting your full launch strategy...');
+        setStageText(
+            looksLikeYouTubeUrl
+                ? 'Extracting YouTube thumbnail, title & transcript...'
+                : 'Analyzing video & scripting your full launch strategy...'
+        );
 
         try {
-            const resolvedTopic = await resolveInputTitle(videoInput);
+            const ytAssets = await extractYouTubeAssets(videoInput);
+            const resolvedTopic = ytAssets.title || videoInput.trim();
+            const sourceThumb = useVideoThumbnail ? ytAssets.thumbnail : null;
+            const transcriptSnippet = ytAssets.transcript ? ytAssets.transcript.slice(0, 4000) : null;
+
+            setStageText('Scripting viral titles, clip hooks & thumbnail concepts...');
 
             // Step 1: Generate complete launch blueprint (titles, thumbnail concepts, clip hooks, promo post)
-            const planRes = await apiRequest<any>('/api/ai/generate', {
-                method: 'POST',
-                body: JSON.stringify({
-                    model: 'google/gemini-3.5-flash',
-                    contents: {
-                        parts: [
-                            {
-                                text: `You are a top YouTube growth & multi-platform launch producer.
+            const planParts: any[] = [];
+            if (sourceThumb?.base64 && sourceThumb?.mimeType) {
+                planParts.push({
+                    inlineData: { data: sourceThumb.base64, mimeType: sourceThumb.mimeType },
+                });
+            }
+            planParts.push({
+                text: `You are a top YouTube growth & multi-platform launch producer.
 Create a complete Launch Pack for this video: "${resolvedTopic}".
-Creator context: ${brandChannelName || ''} ${brandNicheBio || ''}.
+Creator context: ${brandChannelName || ''} ${brandNicheBio || ''}.${
+                    transcriptSnippet
+                        ? `\n\nActual Video Transcript Excerpt (use real moments, hooks, and specifics from this transcript):\n${transcriptSnippet}`
+                        : ''
+                }${
+                    sourceThumb
+                        ? '\n\nThe attached image is the video’s CURRENT YouTube thumbnail — study its subject, setting, and visual style, and design stronger, higher-CTR upgraded concepts built around the real video.'
+                        : ''
+                }
 
 Return STRICT JSON only (no markdown fences):
 {
   "viralTitles": ["High-CTR YouTube Title 1", "High-CTR YouTube Title 2", "High-CTR YouTube Title 3"],
   "thumbnailConcepts": [
-    {"label": "High-Curiosity Angle", "headline": "2-4 WORD HOOK", "scene": "Vivid high-CTR thumbnail composition with expressive face and bold visual contrast"},
-    {"label": "Bold Result Angle", "headline": "2-4 WORD HOOK", "scene": "Second distinct viral thumbnail composition"}
+    {"label": "High-Curiosity Angle", "headline": "2-4 WORD HOOK", "scene": "Vivid high-CTR thumbnail composition upgrading the real video visuals with expressive emotion and bold visual contrast"},
+    {"label": "Bold Result Angle", "headline": "2-4 WORD HOOK", "scene": "Second distinct viral thumbnail composition grounded in this exact video"}
   ],
   "shortsCoverHeadline": "2-4 WORD VERTICAL HOOK",
-  "shortsCoverScene": "High-energy 9:16 vertical Shorts/Reels cover composition",
+  "shortsCoverScene": "High-energy 9:16 vertical Shorts/Reels cover composition matching this exact video",
   "clipHooks": [
     {"title": "Clip 1 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"},
     {"title": "Clip 2 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"},
@@ -132,9 +215,13 @@ Return STRICT JSON only (no markdown fences):
   "promoCaption": "Punchy multi-platform launch announcement post for Instagram, X, and LinkedIn driving clicks to the new video",
   "hashtags": ["#youtube", "#creator", "#contentcreator"]
 }`,
-                            },
-                        ],
-                    },
+            });
+
+            const planRes = await apiRequest<any>('/api/ai/generate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    model: 'google/gemini-3.5-flash',
+                    contents: { parts: planParts },
                 }),
             });
 
@@ -191,7 +278,7 @@ Return STRICT JSON only (no markdown fences):
                         colors,
                         { ...preferences, variations: 1 },
                         'youtube',
-                        null,
+                        sourceThumb,
                         `${resolvedTopic}. Visual concept: ${concept.scene || resolvedTopic}`,
                         {
                             headline: String(concept.headline || '').trim(),
@@ -209,7 +296,7 @@ Return STRICT JSON only (no markdown fences):
                             author: '',
                         },
                         'improve',
-                        null,
+                        transcriptSnippet,
                         '16:9'
                     );
                     const img = res?.[0]?.image;
@@ -242,7 +329,7 @@ Return STRICT JSON only (no markdown fences):
                     colors,
                     { ...preferences, variations: 1 },
                     'tiktok',
-                    null,
+                    sourceThumb,
                     `${resolvedTopic}. Vertical 9:16 cover concept: ${parsed.shortsCoverScene || resolvedTopic}`,
                     {
                         headline: String(parsed.shortsCoverHeadline || workingPack.thumbnails[0]?.headline || '').trim(),
@@ -260,7 +347,7 @@ Return STRICT JSON only (no markdown fences):
                         author: '',
                     },
                     'improve',
-                    null,
+                    transcriptSnippet,
                     '9:16'
                 );
                 const shortImg = shortRes?.[0]?.image;
@@ -378,10 +465,15 @@ Return STRICT JSON only (no markdown fences):
                         <input
                             type="text"
                             value={videoInput}
-                            onChange={(e) => setVideoInput(e.target.value)}
+                            onChange={(e) => {
+                                setVideoInput(e.target.value);
+                                if (extractedVideo && e.target.value.trim() !== extractedVideo.url) {
+                                    setExtractedVideo(null);
+                                }
+                            }}
                             placeholder="Paste a YouTube URL or type your video title / topic..."
                             style={{
-                                flex: '1 1 280px',
+                                flex: '1 1 260px',
                                 padding: '11px 14px',
                                 borderRadius: '10px',
                                 border: '1.5px solid #d8ccf0',
@@ -390,6 +482,26 @@ Return STRICT JSON only (no markdown fences):
                                 background: '#ffffff',
                             }}
                         />
+                        {looksLikeYouTubeUrl && (
+                            <button
+                                type="button"
+                                onClick={handleFetchYouTubePreview}
+                                disabled={isExtractingVideo || isGenerating}
+                                style={{
+                                    padding: '11px 14px',
+                                    borderRadius: '10px',
+                                    border: '1.5px solid #d8ccf0',
+                                    background: '#ffffff',
+                                    color: '#571c86',
+                                    fontSize: '13px',
+                                    fontWeight: 700,
+                                    cursor: isExtractingVideo ? 'wait' : 'pointer',
+                                    whiteSpace: 'nowrap',
+                                }}
+                            >
+                                {isExtractingVideo ? 'Extracting...' : '📥 Fetch Video'}
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={handleGeneratePack}
@@ -409,6 +521,53 @@ Return STRICT JSON only (no markdown fences):
                             {isGenerating ? 'Building Pack...' : `🚀 Get Full Pack (${PACK_CREDIT_COST} credits)`}
                         </button>
                     </div>
+                    {extractedVideo && (
+                        <div
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '12px',
+                                padding: '10px 12px',
+                                borderRadius: '10px',
+                                background: '#ffffff',
+                                border: '1px solid #d8ccf0',
+                            }}
+                        >
+                            {extractedVideo.thumbnail?.url && (
+                                <img
+                                    src={extractedVideo.thumbnail.url}
+                                    alt="Extracted YouTube thumbnail"
+                                    style={{
+                                        width: '96px',
+                                        height: '54px',
+                                        objectFit: 'cover',
+                                        borderRadius: '6px',
+                                        flexShrink: 0,
+                                    }}
+                                />
+                            )}
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {extractedVideo.title}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginTop: '4px', fontSize: '11.5px' }}>
+                                    {extractedVideo.thumbnail && (
+                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#4c1d95', fontWeight: 700, cursor: 'pointer' }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={useVideoThumbnail}
+                                                onChange={(e) => setUseVideoThumbnail(e.target.checked)}
+                                            />
+                                            Use video thumbnail as visual base
+                                        </label>
+                                    )}
+                                    {extractedVideo.transcript && (
+                                        <span style={{ color: '#059669', fontWeight: 700 }}>✓ Transcript loaded</span>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '12px', color: '#6b7280' }}>
                         {savedCharacters.length > 0 ? (
                             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#4c1d95', fontWeight: 700 }}>
