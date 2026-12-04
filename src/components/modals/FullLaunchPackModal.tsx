@@ -333,7 +333,11 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     };
 
     const handleFetchYouTubePreview = async () => {
-        if (!looksLikeYouTubeUrl || isExtractingVideo) return;
+        if (isExtractingVideo) return;
+        if (!looksLikeYouTubeUrl) {
+            toast.info('Paste a YouTube link in the box first, then tap Fetch YouTube.');
+            return;
+        }
         setIsExtractingVideo(true);
         try {
             const assets = await extractYouTubeAssets(videoInput);
@@ -1218,38 +1222,44 @@ Return STRICT JSON only (no markdown fences):
     ].slice(0, 4);
 
     return (
-        <div className="modal-overlay" onClick={onClose} style={{ zIndex: 1350 }}>
+        <div
+            className="modal-overlay"
+            onClick={onClose}
+            style={{ zIndex: 1350, padding: '8px', alignItems: 'center', justifyContent: 'center' }}
+        >
             <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
-                    width: 'min(920px, 96vw)',
-                    maxHeight: '93vh',
+                    width: 'min(920px, 100%)',
+                    maxHeight: '95dvh',
                     display: 'flex',
                     flexDirection: 'column',
                     overflow: 'hidden',
-                    borderRadius: '18px',
+                    borderRadius: '16px',
                     background: '#ffffff',
                     color: '#111827',
                     boxShadow: '0 24px 64px rgba(15, 10, 30, 0.35)',
                 }}
             >
-                {/* Header */}
+                {/* Pinned Compact Header */}
                 <div
                     style={{
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '15px 20px',
+                        gap: '10px',
+                        padding: '12px 16px',
                         background: 'linear-gradient(135deg, #4c1d95 0%, #7e22ce 100%)',
                         color: '#ffffff',
+                        flexShrink: 0,
                     }}
                 >
-                    <div>
-                        <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
+                    <div style={{ minWidth: 0 }}>
+                        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
                             🚀 1-Video Full Launch Pack
                         </h3>
-                        <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#e9d5ff' }}>
-                            One video → Thumbnails, Shorts Cover, Viral Clips, Carousel &amp; Social Posts in one go
+                        <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: '#e9d5ff', lineHeight: 1.3 }}>
+                            Thumbnails, Shorts Cover, Viral Clips, Carousel &amp; Social Posts in one go
                         </p>
                     </div>
                     <button
@@ -1265,16 +1275,27 @@ Return STRICT JSON only (no markdown fences):
                             color: '#ffffff',
                             fontSize: '20px',
                             cursor: 'pointer',
+                            flexShrink: 0,
                         }}
                     >
                         &times;
                     </button>
                 </div>
 
+                {/* Single Smooth Scrollable Body (keeps full screen usable on phones & app!) */}
+                <div
+                    style={{
+                        flex: 1,
+                        minHeight: 0,
+                        overflowY: 'auto',
+                        WebkitOverflowScrolling: 'touch',
+                        paddingBottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
+                    }}
+                >
                 {/* Clean Input + Checklist Bar */}
                 <div
                     style={{
-                        padding: '14px 20px',
+                        padding: '14px 16px',
                         borderBottom: '1px solid #ede6fa',
                         background: '#faf8fd',
                         display: 'flex',
@@ -1289,7 +1310,7 @@ Return STRICT JSON only (no markdown fences):
                         style={{ display: 'none' }}
                         onChange={handleVideoFileSelected}
                     />
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <input
                             type="text"
                             value={videoInput}
@@ -1301,43 +1322,27 @@ Return STRICT JSON only (no markdown fences):
                             }}
                             placeholder="Paste YouTube URL, type video title, or upload MP4..."
                             style={{
-                                flex: '1 1 240px',
-                                padding: '10px 13px',
+                                width: '100%',
+                                boxSizing: 'border-box',
+                                padding: '11px 13px',
                                 borderRadius: '10px',
                                 border: '1.5px solid #d8ccf0',
-                                fontSize: '13.5px',
+                                fontSize: '15px',
                                 color: '#111827',
                                 background: '#ffffff',
                             }}
                         />
-                        <button
-                            type="button"
-                            onClick={() => videoFileInputRef.current?.click()}
-                            disabled={isExtractingVideo || isGenerating}
-                            style={{
-                                padding: '10px 13px',
-                                borderRadius: '10px',
-                                border: '1.5px solid #d8ccf0',
-                                background: uploadedVideoFile ? '#f3e8ff' : '#ffffff',
-                                color: '#571c86',
-                                fontSize: '12.5px',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                whiteSpace: 'nowrap',
-                            }}
-                        >
-                            {uploadedVideoFile ? '📹 Video Loaded ✓' : '📹 Upload Video'}
-                        </button>
-                        {looksLikeYouTubeUrl && !uploadedVideoFile && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                             <button
                                 type="button"
                                 onClick={handleFetchYouTubePreview}
                                 disabled={isExtractingVideo || isGenerating}
                                 style={{
-                                    padding: '10px 13px',
+                                    flex: '1 1 135px',
+                                    padding: '10px 12px',
                                     borderRadius: '10px',
-                                    border: '1.5px solid #d8ccf0',
-                                    background: '#ffffff',
+                                    border: looksLikeYouTubeUrl ? '1.5px solid #7e22ce' : '1.5px solid #d8ccf0',
+                                    background: extractedYouTube ? '#f3e8ff' : '#ffffff',
                                     color: '#571c86',
                                     fontSize: '12.5px',
                                     fontWeight: 700,
@@ -1345,27 +1350,47 @@ Return STRICT JSON only (no markdown fences):
                                     whiteSpace: 'nowrap',
                                 }}
                             >
-                                {isExtractingVideo ? 'Extracting...' : '📥 Fetch Video'}
+                                {isExtractingVideo ? 'Fetching...' : extractedYouTube ? '📥 YouTube Loaded ✓' : '📥 Fetch YouTube'}
                             </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={handleGeneratePack}
-                            disabled={isGenerating}
-                            style={{
-                                padding: '10px 16px',
-                                borderRadius: '10px',
-                                border: 'none',
-                                background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
-                                color: '#ffffff',
-                                fontSize: '13px',
-                                fontWeight: 800,
-                                cursor: isGenerating ? 'wait' : 'pointer',
-                                whiteSpace: 'nowrap',
-                            }}
-                        >
-                            {isGenerating ? 'Building Pack...' : `🚀 Build Full Pack (${totalEstimatedCredits} cr)`}
-                        </button>
+                            <button
+                                type="button"
+                                onClick={() => videoFileInputRef.current?.click()}
+                                disabled={isExtractingVideo || isGenerating}
+                                style={{
+                                    flex: '1 1 135px',
+                                    padding: '10px 12px',
+                                    borderRadius: '10px',
+                                    border: '1.5px solid #d8ccf0',
+                                    background: uploadedVideoFile ? '#f3e8ff' : '#ffffff',
+                                    color: '#571c86',
+                                    fontSize: '12.5px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                }}
+                            >
+                                {uploadedVideoFile ? '📹 Video Loaded ✓' : '📹 Upload Video'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleGeneratePack}
+                                disabled={isGenerating}
+                                style={{
+                                    flex: '2 1 200px',
+                                    padding: '11px 16px',
+                                    borderRadius: '10px',
+                                    border: 'none',
+                                    background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
+                                    color: '#ffffff',
+                                    fontSize: '13.5px',
+                                    fontWeight: 800,
+                                    cursor: isGenerating ? 'wait' : 'pointer',
+                                    whiteSpace: 'nowrap',
+                                }}
+                            >
+                                {isGenerating ? 'Building Pack...' : `🚀 Build Full Pack (${totalEstimatedCredits} cr)`}
+                            </button>
+                        </div>
                     </div>
 
                     {/* Extracted Visual Snapshots Preview Strip (compact, non-heavy) */}
@@ -1487,8 +1512,8 @@ Return STRICT JSON only (no markdown fences):
                     </div>
                 </div>
 
-                {/* Body */}
-                <div style={{ flex: 1, overflowY: 'auto', padding: '18px 20px' }}>
+                {/* Results Content */}
+                <div style={{ padding: '16px' }}>
                     {isGenerating && !pack && (
                         <div style={{ textAlign: 'center', padding: '44px 16px' }}>
                             <div className="spinner" style={{ width: '36px', height: '36px', margin: '0 auto 14px' }} />
@@ -1654,7 +1679,7 @@ Return STRICT JSON only (no markdown fences):
                                         </div>
                                     )}
 
-                                    <div style={{ display: 'grid', gridTemplateColumns: pack.shortsCover ? 'minmax(180px, 230px) 1fr' : '1fr', gap: '16px', alignItems: 'start' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '16px', alignItems: 'start' }}>
                                         {checklist.shortsCover && (
                                             <div style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>
                                                 <div style={{ aspectRatio: '9 / 16', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1804,6 +1829,7 @@ Return STRICT JSON only (no markdown fences):
                             )}
                         </div>
                     )}
+                </div>
                 </div>
             </div>
         </div>
