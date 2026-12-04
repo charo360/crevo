@@ -57,6 +57,9 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
         savedCharacters.length === 1 ? savedCharacters[0].photos : []
     );
     const [isSuggesting, setIsSuggesting] = useState(false);
+    const [isDrafting, setIsDrafting] = useState(false);
+    const [draftSlides, setDraftSlides] = useState<CarouselSlidePlan[]>([]);
+    const [useExactDraftWords, setUseExactDraftWords] = useState(false);
     const [isGenerating, setIsGenerating] = useState(false);
     const [progressText, setProgressText] = useState('');
     const [slides, setSlides] = useState<GeneratedCarouselSlide[]>([]);
@@ -132,35 +135,14 @@ Return ONLY the plain 1-sentence topic (no quotes, no numbering, no markdown).`,
         }
     };
 
-    const handleGenerateCarousel = async () => {
-        if (isGenerating) return;
+    const handleDraftFromIdea = async () => {
+        if (isDrafting || isGenerating) return;
         if (!topic.trim()) {
-            toast.warning('Enter a carousel topic first (or tap Suggest Topic).');
+            toast.warning('Write your idea in the box above first, then click Draft Slides.');
             return;
         }
-
-        const requiredCredits = slideCount * CREDIT_COSTS.DESIGN_PER_VARIATION;
-        if (user) {
-            const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
-            if (!hasCredits) {
-                triggerOutOfCreditsModal({
-                    requiredCredits,
-                    actionLabel: `Generating a ${slideCount}-slide Carousel`,
-                });
-                toast.error(`Insufficient credits. A ${slideCount}-slide carousel requires ${requiredCredits} credits.`);
-                return;
-            }
-        }
-
-        setIsGenerating(true);
-        setSlides([]);
-        setActiveSlideIdx(0);
-        setCaption('');
-        setHashtags([]);
-        setProgressText(`Scripting ${slideCount} cohesive slides...`);
-
+        setIsDrafting(true);
         try {
-            // Step 1: Script all slides + caption & hashtags
             const planRes = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
@@ -168,15 +150,15 @@ Return ONLY the plain 1-sentence topic (no quotes, no numbering, no markdown).`,
                     contents: {
                         parts: [
                             {
-                                text: `You are a viral social media carousel director for ${selectedFormat.label}.
-Create a cohesive ${slideCount}-slide carousel about: "${topic.trim()}".
+                                text: `You are a viral social media carousel writer for ${selectedFormat.label}.
+Turn this creator's idea into a cohesive ${slideCount}-slide carousel draft they can review and edit before generating images: "${topic.trim()}".
 Creator context: ${brandNicheBio || brandChannelName || 'personal creator'}.
 
 Rules:
 - Slide 1: Scroll-stopping hook cover (max 6 words headline).
 - Middle slides: Punchy, actionable value points (max 7 words headline + short 1-line subtext).
 - Final slide: Strong Save & Follow call-to-action.
-- Keep a consistent visual aesthetic across all slides featuring the creator naturally in each slide.
+- Sound 100% human — no AI buzzwords ("unleash", "elevate", "game-changer").
 
 Return STRICT JSON only (no markdown fences):
 {
@@ -200,7 +182,7 @@ Return STRICT JSON only (no markdown fences):
             const match = cleaned.match(/\{[\s\S]*\}/);
             const parsed = JSON.parse((match ? match[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1'));
 
-            const plannedSlides: CarouselSlidePlan[] = (Array.isArray(parsed.slides) ? parsed.slides : [])
+            const planned: CarouselSlidePlan[] = (Array.isArray(parsed.slides) ? parsed.slides : [])
                 .slice(0, slideCount)
                 .map((s: any, idx: number) => ({
                     slideNumber: idx + 1,
@@ -210,11 +192,10 @@ Return STRICT JSON only (no markdown fences):
                     visualScene: String(s?.visualScene || topic.trim()).trim(),
                 }));
 
-            if (plannedSlides.length === 0) {
-                throw new Error('Could not generate slide plan. Please try again.');
-            }
-
-            setCaption(String(parsed.caption || '').trim());
+            if (planned.length === 0) throw new Error('Could not draft slides.');
+            setDraftSlides(planned);
+            setUseExactDraftWords(true);
+            if (parsed.caption) setCaption(String(parsed.caption).trim());
             if (Array.isArray(parsed.hashtags)) {
                 setHashtags(
                     parsed.hashtags
@@ -222,6 +203,153 @@ Return STRICT JSON only (no markdown fences):
                         .filter(Boolean)
                         .map((h: string) => (h.startsWith('#') ? h : `#${h}`))
                 );
+            }
+            toast.success(`Drafted ${planned.length} slides for free — edit any wording below, then click Generate!`);
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not draft slides right now.');
+        } finally {
+            setIsDrafting(false);
+        }
+    };
+
+    const handleOpenOwnWords = () => {
+        const lines = topic
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+        const initial: CarouselSlidePlan[] = Array.from({ length: slideCount }, (_, idx) => {
+            const existing = draftSlides[idx];
+            const fromLine = lines[idx] || '';
+            return {
+                slideNumber: idx + 1,
+                role: idx === 0 ? 'Hook Cover' : idx === slideCount - 1 ? 'Call to Action' : `Slide ${idx + 1}`,
+                headline: existing?.headline || fromLine || '',
+                subtext: existing?.subtext || '',
+                visualScene: existing?.visualScene || topic.trim() || 'Clean modern creator lifestyle photo',
+            };
+        });
+        setDraftSlides(initial);
+        setUseExactDraftWords(true);
+    };
+
+    const updateDraftSlide = (idx: number, field: 'headline' | 'subtext', value: string) => {
+        setDraftSlides((prev) => prev.map((s, i) => (i === idx ? { ...s, [field]: value } : s)));
+    };
+
+    const handleGenerateCarousel = async () => {
+        if (isGenerating) return;
+        const hasCustomDraft = useExactDraftWords && draftSlides.some((s) => s.headline.trim().length > 0);
+        if (!topic.trim() && !hasCustomDraft) {
+            toast.warning('Enter a carousel idea or paste your own slide words first.');
+            return;
+        }
+
+        const effectiveSlideCount = hasCustomDraft
+            ? draftSlides.filter((s) => s.headline.trim().length > 0).length
+            : slideCount;
+        const requiredCredits = effectiveSlideCount * CREDIT_COSTS.DESIGN_PER_VARIATION;
+        if (user) {
+            const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
+            if (!hasCredits) {
+                triggerOutOfCreditsModal({
+                    requiredCredits,
+                    actionLabel: `Generating a ${effectiveSlideCount}-slide Carousel`,
+                });
+                toast.error(`Insufficient credits. A ${effectiveSlideCount}-slide carousel requires ${requiredCredits} credits.`);
+                return;
+            }
+        }
+
+        setIsGenerating(true);
+        setSlides([]);
+        setActiveSlideIdx(0);
+        if (!hasCustomDraft) {
+            setCaption('');
+            setHashtags([]);
+        }
+        setProgressText(
+            hasCustomDraft
+                ? `Preparing your ${effectiveSlideCount} custom slides...`
+                : `Scripting ${slideCount} cohesive slides...`
+        );
+
+        try {
+            let plannedSlides: CarouselSlidePlan[] = [];
+
+            if (hasCustomDraft) {
+                plannedSlides = draftSlides
+                    .filter((s) => s.headline.trim().length > 0)
+                    .map((s, idx) => ({
+                        ...s,
+                        slideNumber: idx + 1,
+                        headline: s.headline.trim(),
+                        subtext: s.subtext.trim(),
+                        visualScene: s.visualScene?.trim() || topic.trim() || s.headline.trim(),
+                    }));
+            } else {
+                // Step 1: Script all slides + caption & hashtags
+                const planRes = await apiRequest<any>('/api/ai/generate', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        model: 'google/gemini-3.5-flash',
+                        contents: {
+                            parts: [
+                                {
+                                    text: `You are a viral social media carousel director for ${selectedFormat.label}.
+Create a cohesive ${slideCount}-slide carousel about: "${topic.trim()}".
+Creator context: ${brandNicheBio || brandChannelName || 'personal creator'}.
+
+Rules:
+- Slide 1: Scroll-stopping hook cover (max 6 words headline).
+- Middle slides: Punchy, actionable value points (max 7 words headline + short 1-line subtext).
+- Final slide: Strong Save & Follow call-to-action.
+- Keep a consistent visual aesthetic across all slides featuring the creator naturally in each slide.
+
+Return STRICT JSON only (no markdown fences):
+{
+  "slides": [
+    {"slideNumber": 1, "role": "Hook Cover", "headline": "Short Bold Hook", "subtext": "Optional short subtitle", "visualScene": "Vivid real-world photo direction featuring the creator"}
+  ],
+  "caption": "Engaging first-person caption encouraging saves and swipes",
+  "hashtags": ["#creator", "#tips", "#growth"]
+}`,
+                                },
+                            ],
+                        },
+                    }),
+                });
+
+                const raw =
+                    planRes?.text ||
+                    planRes?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') ||
+                    '';
+                const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+                const match = cleaned.match(/\{[\s\S]*\}/);
+                const parsed = JSON.parse((match ? match[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1'));
+
+                plannedSlides = (Array.isArray(parsed.slides) ? parsed.slides : [])
+                    .slice(0, slideCount)
+                    .map((s: any, idx: number) => ({
+                        slideNumber: idx + 1,
+                        role: String(s?.role || (idx === 0 ? 'Hook Cover' : idx === slideCount - 1 ? 'Call to Action' : `Point ${idx}`)),
+                        headline: String(s?.headline || `Slide ${idx + 1}`).trim(),
+                        subtext: String(s?.subtext || '').trim(),
+                        visualScene: String(s?.visualScene || topic.trim()).trim(),
+                    }));
+
+                setCaption(String(parsed.caption || '').trim());
+                if (Array.isArray(parsed.hashtags)) {
+                    setHashtags(
+                        parsed.hashtags
+                            .map((h: any) => String(h).trim())
+                            .filter(Boolean)
+                            .map((h: string) => (h.startsWith('#') ? h : `#${h}`))
+                    );
+                }
+            }
+
+            if (plannedSlides.length === 0) {
+                throw new Error('Could not generate slide plan. Please try again.');
             }
 
             const workingSlides: GeneratedCarouselSlide[] = plannedSlides.map((s) => ({ ...s }));
@@ -526,9 +654,10 @@ Return STRICT JSON only (no markdown fences):
                         value={topic}
                         onChange={(e) => setTopic(e.target.value)}
                         rows={3}
-                        placeholder="e.g., 5 mistakes keeping your YouTube videos under 1,000 views..."
+                        placeholder="Write your idea (e.g., 5 mistakes keeping your videos under 1,000 views) — or paste 1 slide headline per line..."
                         style={{
                             width: '100%',
+                            boxSizing: 'border-box',
                             padding: '10px 12px',
                             borderRadius: '10px',
                             border: '1.5px solid #d8ccf0',
@@ -538,6 +667,134 @@ Return STRICT JSON only (no markdown fences):
                             fontFamily: 'inherit',
                         }}
                     />
+
+                    {/* Draft & Review (Free) OR Write / Paste My Own Exact Words */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
+                        <button
+                            type="button"
+                            onClick={handleDraftFromIdea}
+                            disabled={isDrafting || isGenerating}
+                            style={{
+                                flex: '1 1 160px',
+                                padding: '8px 12px',
+                                borderRadius: '9px',
+                                border: '1.5px solid #c4b5fd',
+                                background: '#faf5ff',
+                                color: '#571c86',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: isDrafting ? 'wait' : 'pointer',
+                            }}
+                        >
+                            {isDrafting ? 'Drafting slides...' : '✨ Draft Slides from Idea (Free)'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleOpenOwnWords}
+                            disabled={isDrafting || isGenerating}
+                            style={{
+                                flex: '1 1 160px',
+                                padding: '8px 12px',
+                                borderRadius: '9px',
+                                border: useExactDraftWords ? '1.5px solid #571c86' : '1.5px solid #e5e7eb',
+                                background: useExactDraftWords ? '#f3e8ff' : '#ffffff',
+                                color: '#374151',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            ✍️ Use My Own Words
+                        </button>
+                    </div>
+
+                    {/* Editable Slide Wording Preview (lets user review/customize every word before spending credits) */}
+                    {useExactDraftWords && draftSlides.length > 0 && (
+                        <div
+                            style={{
+                                marginTop: '10px',
+                                padding: '12px',
+                                borderRadius: '12px',
+                                background: '#faf7ff',
+                                border: '1px solid #d8ccf0',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '8px',
+                            }}
+                        >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <span style={{ fontSize: '12px', fontWeight: 800, color: '#571c86' }}>
+                                    ✍️ Your Exact Slide Wording (edit freely — used verbatim)
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setUseExactDraftWords(false);
+                                        setDraftSlides([]);
+                                    }}
+                                    style={{
+                                        background: 'transparent',
+                                        border: 'none',
+                                        color: '#6b7280',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    Clear
+                                </button>
+                            </div>
+                            {draftSlides.map((s, idx) => (
+                                <div
+                                    key={idx}
+                                    style={{
+                                        background: '#ffffff',
+                                        border: '1px solid #e4dcf2',
+                                        borderRadius: '9px',
+                                        padding: '8px 10px',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '5px',
+                                    }}
+                                >
+                                    <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#7e22ce', textTransform: 'uppercase' }}>
+                                        Slide {idx + 1} · {s.role}
+                                    </div>
+                                    <input
+                                        type="text"
+                                        value={s.headline}
+                                        onChange={(e) => updateDraftSlide(idx, 'headline', e.target.value)}
+                                        placeholder={`Slide ${idx + 1} exact headline...`}
+                                        style={{
+                                            width: '100%',
+                                            boxSizing: 'border-box',
+                                            padding: '7px 9px',
+                                            borderRadius: '7px',
+                                            border: '1px solid #d8ccf0',
+                                            fontSize: '12.5px',
+                                            fontWeight: 700,
+                                            color: '#111827',
+                                        }}
+                                    />
+                                    <input
+                                        type="text"
+                                        value={s.subtext}
+                                        onChange={(e) => updateDraftSlide(idx, 'subtext', e.target.value)}
+                                        placeholder="Optional short subtext..."
+                                        style={{
+                                            width: '100%',
+                                            boxSizing: 'border-box',
+                                            padding: '6px 9px',
+                                            borderRadius: '7px',
+                                            border: '1px solid #ede6fa',
+                                            fontSize: '12px',
+                                            color: '#4b5563',
+                                        }}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
                 <button
@@ -559,7 +816,9 @@ Return STRICT JSON only (no markdown fences):
                 >
                     {isGenerating
                         ? progressText || `Generating ${slideCount} slides...`
-                        : `🎠 Generate ${slideCount}-Slide Carousel (${slideCount * CREDIT_COSTS.DESIGN_PER_VARIATION} credits)`}
+                        : useExactDraftWords && draftSlides.some((s) => s.headline.trim())
+                          ? `🎠 Generate Using My Exact Slides (${draftSlides.filter((s) => s.headline.trim()).length * CREDIT_COSTS.DESIGN_PER_VARIATION} credits)`
+                          : `🎠 Generate ${slideCount}-Slide Carousel (${slideCount * CREDIT_COSTS.DESIGN_PER_VARIATION} credits)`}
                 </button>
             </div>
 
