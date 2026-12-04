@@ -624,6 +624,59 @@ Return STRICT JSON only (no markdown fences):
                             + Add Face Photo
                         </button>
                     </div>
+                    {selectedPhotos.some((p) => !p.characterId) && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
+                            {selectedPhotos
+                                .filter((p) => !p.characterId)
+                                .map((photo, idx) => (
+                                    <div
+                                        key={photo.id}
+                                        style={{
+                                            position: 'relative',
+                                            width: '54px',
+                                            height: '54px',
+                                            borderRadius: '10px',
+                                            overflow: 'hidden',
+                                            border: '2px solid #571c86',
+                                            background: '#faf7ff',
+                                        }}
+                                    >
+                                        <img
+                                            src={photo.url}
+                                            alt={`Uploaded photo ${idx + 1}`}
+                                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setSelectedPhotos((prev) => prev.filter((p) => p.id !== photo.id))
+                                            }
+                                            aria-label="Remove uploaded photo"
+                                            style={{
+                                                position: 'absolute',
+                                                top: '2px',
+                                                right: '2px',
+                                                width: '18px',
+                                                height: '18px',
+                                                borderRadius: '50%',
+                                                border: 'none',
+                                                background: 'rgba(17, 24, 39, 0.78)',
+                                                color: '#ffffff',
+                                                fontSize: '12px',
+                                                lineHeight: 1,
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                padding: 0,
+                                            }}
+                                        >
+                                            ×
+                                        </button>
+                                    </div>
+                                ))}
+                        </div>
+                    )}
                 </div>
 
                 {/* 3. Topic */}
