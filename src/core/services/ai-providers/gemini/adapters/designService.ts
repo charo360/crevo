@@ -301,8 +301,11 @@ export const generateDesign = async (
             // Rate limiting: Acquire permission before making API calls
             await imageGenRateLimiter.acquire(`generate-${platform}`);
 
-            const platformConfig = PLATFORM_CONFIGS[platform];
-            const effectiveAspectRatio = customAspectRatio || platformConfig.aspectRatio;
+            const platformConfig =
+                PLATFORM_CONFIGS[platform] ||
+                PLATFORM_CONFIGS['daily_post'] ||
+                Object.values(PLATFORM_CONFIGS)[0];
+            const effectiveAspectRatio = customAspectRatio || platformConfig?.aspectRatio || '4:5';
             const originalYouTubeThumbnail = images.find(img => img.id.startsWith('yt_'));
             const userImages = images.filter(img => !img.id.startsWith('yt_'));
 
