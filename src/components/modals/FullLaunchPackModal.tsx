@@ -3,6 +3,7 @@ import type { GoogleGenAI } from '@google/genai';
 import { toast } from 'react-toastify';
 import { ColorsState, ImageAsset, LogoState, PreferencesState, SavedCharacter } from '../../types';
 import { generateDesign } from '../../core/services/ai-providers/gemini';
+import { resizeThumbnailForSize } from '../../core/services/ai-providers/gemini/adapters/designService';
 import { apiRequest, getAuthToken } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
@@ -163,6 +164,27 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     const [videoSnapshots, setVideoSnapshots] = useState<ImageAsset[]>([]);
     const [useFaceLock, setUseFaceLock] = useState(savedCharacters.length > 0);
     const [useVideoVisuals, setUseVideoVisuals] = useState(true);
+    const [keepExactWords, setKeepExactWords] = useState(false);
+    const [matchDesignAcrossFormats, setMatchDesignAcrossFormats] = useState(false);
+    const [reloadingKey, setReloadingKey] = useState<string | null>(null);
+
+    const packContextRef = useRef<{
+        resolvedTopic: string;
+        transcriptSnippet: string | null;
+        snap0: ImageAsset | null;
+        snap1: ImageAsset | null;
+        snap2: ImageAsset | null;
+        workingSnapshots: ImageAsset[];
+        improvedScene: string;
+        newConceptScene: string;
+        shortsCoverScene: string;
+        shortsCoverHeadline: string;
+        carouselScenes: string[];
+        heroDesignImage: ImageAsset | null;
+    } | null>(null);
+
+    const PHYSIQUE_IDENTITY_LOCK =
+        'STRICT 100% IDENTITY & PHYSIQUE LOCK: Preserve the EXACT same real person across every asset — identical facial structure, eyes, nose, lips, skin tone, hair, age, AND exact real body build/physique (neck, shoulders, chest, torso, arms, weight, posture). NEVER slim, bulk up, alter body shape, swap faces, or make them look like a different person or plastic AI.';
 
     const [checklist, setChecklist] = useState<PackChecklist>({
         improvedThumb: true,
@@ -489,40 +511,50 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
                 });
             }
             planParts.push({
-                text: `You are an elite YouTube & multi-platform launch producer.
-Create a complete Full Launch Pack for this video: "${resolvedTopic}".
+                text: `You are an elite 1M-subscriber YouTube & multi-platform creator strategist.
+Create a complete, ready-to-post Full Launch Pack for this video: "${resolvedTopic}".
 Creator context: ${brandChannelName || ''} ${brandNicheBio || ''}.${
                     transcriptSnippet
-                        ? `\n\nActual Video Transcript Excerpt (pull real specifics, quotes, and hooks from this):\n${transcriptSnippet}`
+                        ? `\n\nActual Video Transcript Excerpt (extract real quotes, numbers, stories, and high-retention hooks from this):\n${transcriptSnippet}`
                         : ''
                 }${
                     primarySourceVisual
-                        ? '\n\nThe attached image is a real frame/thumbnail from this video — ground your visual concepts directly in this real subject and setting.'
+                        ? '\n\nThe attached image is a real frame/thumbnail from this video — ground EVERY visual concept in this EXACT real person (same face, hair, skin tone, and body physique) and real setting.'
+                        : ''
+                }${
+                    keepExactWords
+                        ? '\n\nSTRICT KEEP-EXACT-WORDS MODE IS ON: Read the exact words already printed on the attached thumbnail (or if none, use the exact words from the video title) and return those EXACT verbatim words in "originalThumbnailWords" AND use them unchanged for "improvedThumb.headline", "newConceptThumb.headline", and "shortsCoverHeadline". Do NOT invent new wording.'
                         : ''
                 }
 
+CRITICAL WRITING RULES:
+- Sound like a real top creator talking to their audience — punchy, curious, human, zero fluff.
+- STRICTLY BANNED AI CLICHÉS: NEVER use "unleash", "elevate", "game-changer", "dive in", "delve", "unlock", "revolutionize", or "in today's fast-paced world".
+- Make the 3 Carousel slides a CONNECTED 3-PART FOLLOW-UP STORY: Slide 1 = scroll-stopping curiosity hook -> Slide 2 = the core proof/breakdown from the video -> Slide 3 = clear payoff + "Watch the full video" CTA.
+
 Return STRICT JSON only (no markdown fences):
 {
+  "originalThumbnailWords": "Exact text currently visible on the thumbnail if any, otherwise empty string",
   "viralTitles": ["High-CTR YouTube Title 1", "High-CTR YouTube Title 2", "High-CTR YouTube Title 3"],
-  "improvedThumb": {"label": "Improved Original", "headline": "2-4 WORD HOOK", "scene": "Upgraded, higher-contrast, higher-CTR version of the original video thumbnail keeping the exact subject"},
-  "newConceptThumb": {"label": "Brand-New Viral Concept", "headline": "2-4 WORD HOOK", "scene": "Fresh, bold alternative viral thumbnail concept for A/B testing"},
+  "improvedThumb": {"label": "Improved Original", "headline": "2-4 WORD HOOK", "scene": "Upgraded, higher-contrast, higher-CTR version of the original video thumbnail keeping the exact same person, physique, and visual subject"},
+  "newConceptThumb": {"label": "Brand-New Viral Concept", "headline": "2-4 WORD HOOK", "scene": "Fresh, bold alternative viral thumbnail concept for A/B testing keeping the exact same person and physique"},
   "shortsCoverHeadline": "2-4 WORD VERTICAL HOOK",
-  "shortsCoverScene": "High-energy 9:16 vertical Shorts/Reels cover composition matching this exact video",
+  "shortsCoverScene": "High-energy 9:16 vertical Shorts/Reels cover composition matching this exact video, same person and physique",
   "carouselSlides": [
-    {"headline": "SLIDE 1 HOOK", "caption": "Short punchy takeaway 1", "scene": "Visual direction for slide 1"},
-    {"headline": "SLIDE 2 VALUE", "caption": "Short punchy takeaway 2", "scene": "Visual direction for slide 2"},
-    {"headline": "SLIDE 3 CTA", "caption": "Short punchy takeaway 3 + watch full video CTA", "scene": "Visual direction for slide 3"}
+    {"headline": "SLIDE 1 HOOK", "caption": "Curiosity-gap opener that makes people swipe to slide 2", "scene": "Visual direction for slide 1 matching the video subject"},
+    {"headline": "SLIDE 2 THE PROOF", "caption": "Specific insight, step, or proof directly following up slide 1", "scene": "Visual direction for slide 2 continuing the story"},
+    {"headline": "SLIDE 3 THE PAYOFF", "caption": "Result + direct CTA to watch the full video", "scene": "Visual direction for slide 3 closing the loop"}
   ],
   "clipHooks": [
-    {"title": "Clip 1 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"},
-    {"title": "Clip 2 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"},
-    {"title": "Clip 3 Title", "hook": "Opening 3-second spoken hook", "payoff": "Key takeaway / viral moment"}
+    {"title": "Clip 1 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist"},
+    {"title": "Clip 2 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist"},
+    {"title": "Clip 3 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist"}
   ],
   "socialPosts": {
-    "instagram": "Engaging Instagram caption with line breaks and save/comment CTA",
-    "twitter": "Punchy X/Twitter thread starter under 260 chars",
-    "linkedin": "Professional, value-first LinkedIn launch post with short scannable lines",
-    "youtubePinned": "Warm YouTube pinned comment that sparks replies and links to your CTA"
+    "instagram": "Human, high-engagement Instagram/Facebook launch post with clean line breaks and a genuine comment question",
+    "twitter": "Punchy X/Twitter launch hook under 250 chars that sparks clicks and replies",
+    "linkedin": "Sharp, value-first LinkedIn post with short scannable lines and zero corporate buzzwords",
+    "youtubePinned": "Warm, conversational YouTube pinned comment that invites real replies"
   },
   "hashtags": ["#youtube", "#creator", "#contentcreator", "#videomarketing"]
 }`,
@@ -564,16 +596,29 @@ Return STRICT JSON only (no markdown fences):
                 }
             }
 
+            const exactOriginalWords = keepExactWords
+                ? String(parsed.originalThumbnailWords || '').trim()
+                : '';
+            const keepWordsDirective = keepExactWords
+                ? exactOriginalWords
+                    ? ` KEEP EXACT ORIGINAL WORDS VERBATIM: Render ONLY "${exactOriginalWords}" — do NOT change, replace, or invent new wording.`
+                    : ' KEEP EXACT ORIGINAL WORDS VERBATIM: Keep the exact original words already visible on the source thumbnail unchanged — do NOT rewrite or invent new wording.'
+                : '';
+
             const improvedConcept = parsed.improvedThumb || {
                 label: 'Improved Original',
-                headline: resolvedTopic.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
+                headline: exactOriginalWords || resolvedTopic.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
                 scene: resolvedTopic,
             };
             const newConcept = parsed.newConceptThumb || {
                 label: 'Brand-New Viral Concept',
-                headline: resolvedTopic.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
+                headline: exactOriginalWords || resolvedTopic.split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
                 scene: resolvedTopic,
             };
+            if (keepExactWords && exactOriginalWords) {
+                improvedConcept.headline = exactOriginalWords;
+                newConcept.headline = exactOriginalWords;
+            }
 
             const plannedThumbnails: LaunchPackResult['thumbnails'] = [];
             if (checklist.improvedThumb) {
@@ -632,6 +677,28 @@ Return STRICT JSON only (no markdown fences):
             const snap0 = useVideoVisuals ? ytAssets.thumbnail || workingSnapshots[0] || null : null;
             const snap1 = useVideoVisuals ? workingSnapshots[1] || workingSnapshots[0] || ytAssets.thumbnail || null : null;
             const snap2 = useVideoVisuals ? workingSnapshots[2] || workingSnapshots[0] || ytAssets.thumbnail || null : null;
+            const shortsCoverHeadline = keepExactWords && exactOriginalWords
+                ? exactOriginalWords
+                : String(parsed.shortsCoverHeadline || workingPack.thumbnails[0]?.headline || '').trim();
+            const shortsCoverScene = String(parsed.shortsCoverScene || resolvedTopic);
+            const carouselScenes = [0, 1, 2].map((idx) => String(rawSlides[idx]?.scene || plannedSlides[idx]?.caption || resolvedTopic));
+
+            packContextRef.current = {
+                resolvedTopic,
+                transcriptSnippet,
+                snap0,
+                snap1,
+                snap2,
+                workingSnapshots,
+                improvedScene: String(improvedConcept.scene || resolvedTopic),
+                newConceptScene: String(newConcept.scene || resolvedTopic),
+                shortsCoverScene,
+                shortsCoverHeadline,
+                carouselScenes,
+                heroDesignImage: null,
+            };
+
+            let heroDesignImage: ImageAsset | null = null;
 
             // Step 2: Generate selected 16:9 Thumbnails
             for (let i = 0; i < workingPack.thumbnails.length; i++) {
@@ -664,7 +731,7 @@ Return STRICT JSON only (no markdown fences):
                         { ...preferences, variations: 1 },
                         isImproved && sourceImg ? 'youtube_improve' : 'youtube',
                         transcriptSnippet,
-                        `${resolvedTopic}. Visual concept: ${
+                        `${resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsDirective} Visual concept: ${
                             isImproved ? improvedConcept.scene || resolvedTopic : newConcept.scene || resolvedTopic
                         }`,
                         {
@@ -688,6 +755,10 @@ Return STRICT JSON only (no markdown fences):
                     );
                     const img = res?.[0]?.image;
                     if (img) {
+                        if (!heroDesignImage) {
+                            heroDesignImage = img;
+                            if (packContextRef.current) packContextRef.current.heroDesignImage = img;
+                        }
                         workingPack.thumbnails[i] = { ...workingPack.thumbnails[i], image: img };
                         visualsGenerated++;
                         setPack({ ...workingPack, thumbnails: [...workingPack.thumbnails] });
@@ -708,43 +779,56 @@ Return STRICT JSON only (no markdown fences):
 
             // Step 3: Optional 9:16 Shorts / Reels Cover
             if (checklist.shortsCover) {
-                setStageText('Designing 9:16 Shorts / Reels Cover...');
+                setStageText(
+                    matchDesignAcrossFormats && heroDesignImage
+                        ? 'Adapting your exact Thumbnail design to 9:16 Shorts Cover...'
+                        : 'Designing 9:16 Shorts / Reels Cover...'
+                );
                 try {
-                    const shortsImgs: ImageAsset[] = [
-                        ...primaryFacePhotos,
-                        ...(snap2 ? [{ ...snap2, id: `pack_shorts_snap_${Date.now()}` }] : []),
-                    ];
-                    const shortRes = await generateDesign(
-                        ai,
-                        shortsImgs,
-                        logo,
-                        colors,
-                        { ...preferences, variations: 1 },
-                        'tiktok',
-                        transcriptSnippet,
-                        `${resolvedTopic}. Recompose the real video subject cleanly into a vertical 9:16 Shorts/Reels cover: ${
-                            parsed.shortsCoverScene || resolvedTopic
-                        }`,
-                        {
-                            headline: String(parsed.shortsCoverHeadline || workingPack.thumbnails[0]?.headline || '').trim(),
-                            headlineFont: 'Montserrat',
-                            headlineSize: 52,
-                            headlineWeight: 'bold',
-                            headlineItalic: false,
-                            headlineColor: '#FFFFFF',
-                            subheadline: '',
-                            subheadlineFont: 'Inter',
-                            subheadlineSize: 24,
-                            subheadlineWeight: 'normal',
-                            subheadlineItalic: false,
-                            subheadlineColor: '#FFFFFF',
-                            author: '',
-                        },
-                        'improve',
-                        null,
-                        '9:16'
-                    );
-                    const shortImg = shortRes?.[0]?.image;
+                    let shortImg: ImageAsset | undefined;
+                    if (matchDesignAcrossFormats && heroDesignImage) {
+                        const adapted = await resizeThumbnailForSize(ai, heroDesignImage, {
+                            id: 'pack_shorts_9_16',
+                            label: 'Shorts / Reels 9:16',
+                            aspectRatio: '9:16',
+                            description: '9:16 vertical YouTube Shorts, TikTok & Instagram Reels cover keeping the exact same person, physique, design, colors, and wording',
+                        });
+                        shortImg = adapted?.image;
+                    } else {
+                        const shortsImgs: ImageAsset[] = [
+                            ...primaryFacePhotos,
+                            ...(snap2 ? [{ ...snap2, id: `pack_shorts_snap_${Date.now()}` }] : []),
+                        ];
+                        const shortRes = await generateDesign(
+                            ai,
+                            shortsImgs,
+                            logo,
+                            colors,
+                            { ...preferences, variations: 1 },
+                            'tiktok',
+                            transcriptSnippet,
+                            `${resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsDirective} Recompose the real video subject cleanly into a vertical 9:16 Shorts/Reels cover: ${shortsCoverScene}`,
+                            {
+                                headline: shortsCoverHeadline,
+                                headlineFont: 'Montserrat',
+                                headlineSize: 52,
+                                headlineWeight: 'bold',
+                                headlineItalic: false,
+                                headlineColor: '#FFFFFF',
+                                subheadline: '',
+                                subheadlineFont: 'Inter',
+                                subheadlineSize: 24,
+                                subheadlineWeight: 'normal',
+                                subheadlineItalic: false,
+                                subheadlineColor: '#FFFFFF',
+                                author: '',
+                            },
+                            'improve',
+                            null,
+                            '9:16'
+                        );
+                        shortImg = shortRes?.[0]?.image;
+                    }
                     if (shortImg) {
                         workingPack.shortsCover = shortImg;
                         visualsGenerated++;
@@ -768,46 +852,66 @@ Return STRICT JSON only (no markdown fences):
             if (checklist.promoCarousel && workingPack.carouselSlides.length > 0) {
                 for (let sIdx = 0; sIdx < workingPack.carouselSlides.length; sIdx++) {
                     const slide = workingPack.carouselSlides[sIdx];
-                    setStageText(`Designing Promo Carousel Slide ${sIdx + 1} of ${workingPack.carouselSlides.length}...`);
+                    setStageText(
+                        matchDesignAcrossFormats && heroDesignImage
+                            ? `Adapting cohesive Carousel Slide ${sIdx + 1} of 3 (4:5)...`
+                            : `Designing Promo Carousel Slide ${sIdx + 1} of ${workingPack.carouselSlides.length}...`
+                    );
                     try {
-                        const slideSnap = useVideoVisuals
-                            ? workingSnapshots[sIdx % Math.max(workingSnapshots.length, 1)] || ytAssets.thumbnail || null
-                            : null;
-                        const slideImgs: ImageAsset[] = [
-                            ...primaryFacePhotos,
-                            ...(slideSnap ? [{ ...slideSnap, id: `pack_slide_${sIdx}_${Date.now()}` }] : []),
-                        ];
-                        const slideRes = await generateDesign(
-                            ai,
-                            slideImgs,
-                            logo,
-                            colors,
-                            { ...preferences, variations: 1 },
-                            'daily_post',
-                            transcriptSnippet,
-                            `Instagram/LinkedIn 4:5 Carousel Slide ${sIdx + 1} of 3 for "${resolvedTopic}". Visual scene: ${
-                                rawSlides[sIdx]?.scene || slide.caption || resolvedTopic
-                            }. Clean bold editorial typography, high mobile readability.`,
-                            {
-                                headline: slide.headline,
-                                headlineFont: 'Montserrat',
-                                headlineSize: 54,
-                                headlineWeight: 'bold',
-                                headlineItalic: false,
-                                headlineColor: '#FFFFFF',
-                                subheadline: slide.caption,
-                                subheadlineFont: 'Inter',
-                                subheadlineSize: 24,
-                                subheadlineWeight: 'normal',
-                                subheadlineItalic: false,
-                                subheadlineColor: '#F3F4F6',
-                                author: '',
-                            },
-                            'improve',
-                            null,
-                            '4:5'
-                        );
-                        const slideImg = slideRes?.[0]?.image;
+                        let slideImg: ImageAsset | undefined;
+                        if (matchDesignAcrossFormats && heroDesignImage && sIdx === 0) {
+                            const adapted = await resizeThumbnailForSize(ai, heroDesignImage, {
+                                id: 'pack_carousel_slide_1',
+                                label: 'Instagram 4:5 Slide 1',
+                                aspectRatio: '4:5',
+                                description: '4:5 Instagram & LinkedIn portrait cover slide keeping the exact same person, physique, design, colors, and typography',
+                            });
+                            slideImg = adapted?.image;
+                        } else {
+                            const slideSnap =
+                                matchDesignAcrossFormats && heroDesignImage
+                                    ? heroDesignImage
+                                    : useVideoVisuals
+                                      ? workingSnapshots[sIdx % Math.max(workingSnapshots.length, 1)] || ytAssets.thumbnail || null
+                                      : null;
+                            const slideImgs: ImageAsset[] = [
+                                ...primaryFacePhotos,
+                                ...(slideSnap ? [{ ...slideSnap, id: `pack_slide_${sIdx}_${Date.now()}` }] : []),
+                            ];
+                            const cohesiveNote =
+                                matchDesignAcrossFormats && heroDesignImage
+                                    ? ' MATCH THE EXACT SAME VISUAL DESIGN SYSTEM, COLOR PALETTE, TYPOGRAPHY STYLE, AND LIGHTING as the attached hero thumbnail so this slide looks like part of the exact same unified campaign.'
+                                    : '';
+                            const slideRes = await generateDesign(
+                                ai,
+                                slideImgs,
+                                logo,
+                                colors,
+                                { ...preferences, variations: 1 },
+                                'daily_post',
+                                transcriptSnippet,
+                                `Instagram/LinkedIn 4:5 Carousel Slide ${sIdx + 1} of 3 for "${resolvedTopic}". ${PHYSIQUE_IDENTITY_LOCK}${cohesiveNote} Visual scene: ${carouselScenes[sIdx]}. Clean bold editorial typography, high mobile readability.`,
+                                {
+                                    headline: slide.headline,
+                                    headlineFont: 'Montserrat',
+                                    headlineSize: 54,
+                                    headlineWeight: 'bold',
+                                    headlineItalic: false,
+                                    headlineColor: '#FFFFFF',
+                                    subheadline: slide.caption,
+                                    subheadlineFont: 'Inter',
+                                    subheadlineSize: 24,
+                                    subheadlineWeight: 'normal',
+                                    subheadlineItalic: false,
+                                    subheadlineColor: '#F3F4F6',
+                                    author: '',
+                                },
+                                'improve',
+                                null,
+                                '4:5'
+                            );
+                            slideImg = slideRes?.[0]?.image;
+                        }
                         if (slideImg) {
                             workingPack.carouselSlides[sIdx] = { ...workingPack.carouselSlides[sIdx], image: slideImg };
                             visualsGenerated++;
@@ -861,6 +965,236 @@ Return STRICT JSON only (no markdown fences):
             });
         } catch (err: any) {
             toast.error(err?.message || 'Could not export image.');
+        }
+    };
+
+    const handleReloadSingleAsset = async (
+        target: { type: 'thumb'; index: number } | { type: 'shorts' } | { type: 'slide'; index: number }
+    ) => {
+        if (!pack || !packContextRef.current || reloadingKey || isGenerating) return;
+        const key =
+            target.type === 'thumb'
+                ? `thumb_${target.index}`
+                : target.type === 'shorts'
+                  ? 'shorts'
+                  : `slide_${target.index}`;
+
+        if (user) {
+            const ok = await hasEnoughCredits(user.id, CREDIT_COSTS.DESIGN_PER_VARIATION);
+            if (!ok) {
+                triggerOutOfCreditsModal({
+                    requiredCredits: CREDIT_COSTS.DESIGN_PER_VARIATION,
+                    actionLabel: 'Regenerating Launch Pack Asset',
+                });
+                toast.error(`You need ${CREDIT_COSTS.DESIGN_PER_VARIATION} credit to regenerate this asset.`);
+                return;
+            }
+        }
+
+        const ctx = packContextRef.current;
+        const keepWordsNote = keepExactWords
+            ? ' KEEP EXACT ORIGINAL WORDS VERBATIM — do NOT rewrite or invent new headline wording.'
+            : '';
+
+        setReloadingKey(key);
+        try {
+            let newImg: ImageAsset | undefined;
+            if (target.type === 'thumb') {
+                const item = pack.thumbnails[target.index];
+                if (!item) return;
+                const isImproved = item.kind === 'improved';
+                const sourceImg = isImproved ? ctx.snap0 : ctx.snap1;
+                const imgs: ImageAsset[] = isImproved
+                    ? [
+                          ...primaryFacePhotos,
+                          ...(sourceImg
+                              ? [{ ...sourceImg, id: sourceImg.id.startsWith('yt_') ? sourceImg.id : `yt_pack_${Date.now()}` }]
+                              : []),
+                      ]
+                    : [
+                          ...primaryFacePhotos,
+                          ...(sourceImg ? [{ ...sourceImg, id: `pack_concept_snap_${Date.now()}` }] : []),
+                      ];
+                const res = await generateDesign(
+                    ai,
+                    imgs,
+                    logo,
+                    colors,
+                    { ...preferences, variations: 1 },
+                    isImproved && sourceImg ? 'youtube_improve' : 'youtube',
+                    ctx.transcriptSnippet,
+                    `${ctx.resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsNote} Fresh variation of: ${
+                        isImproved ? ctx.improvedScene : ctx.newConceptScene
+                    }`,
+                    {
+                        headline: item.headline.trim(),
+                        headlineFont: 'Montserrat',
+                        headlineSize: 56,
+                        headlineWeight: 'bold',
+                        headlineItalic: false,
+                        headlineColor: '#FFFFFF',
+                        subheadline: '',
+                        subheadlineFont: 'Inter',
+                        subheadlineSize: 24,
+                        subheadlineWeight: 'normal',
+                        subheadlineItalic: false,
+                        subheadlineColor: '#FFFFFF',
+                        author: '',
+                    },
+                    isImproved ? 'improve' : 'reimagine',
+                    null,
+                    '16:9'
+                );
+                newImg = res?.[0]?.image;
+                if (newImg) {
+                    if (target.index === 0) ctx.heroDesignImage = newImg;
+                    setPack((prev) =>
+                        prev
+                            ? {
+                                  ...prev,
+                                  thumbnails: prev.thumbnails.map((t, idx) =>
+                                      idx === target.index ? { ...t, image: newImg } : t
+                                  ),
+                              }
+                            : prev
+                    );
+                }
+            } else if (target.type === 'shorts') {
+                if (matchDesignAcrossFormats && ctx.heroDesignImage) {
+                    const adapted = await resizeThumbnailForSize(ai, ctx.heroDesignImage, {
+                        id: 'pack_shorts_9_16',
+                        label: 'Shorts / Reels 9:16',
+                        aspectRatio: '9:16',
+                        description: '9:16 vertical YouTube Shorts, TikTok & Instagram Reels cover keeping the exact same person, physique, design, colors, and wording',
+                    });
+                    newImg = adapted?.image;
+                } else {
+                    const shortsImgs: ImageAsset[] = [
+                        ...primaryFacePhotos,
+                        ...(ctx.snap2 ? [{ ...ctx.snap2, id: `pack_shorts_snap_${Date.now()}` }] : []),
+                    ];
+                    const shortRes = await generateDesign(
+                        ai,
+                        shortsImgs,
+                        logo,
+                        colors,
+                        { ...preferences, variations: 1 },
+                        'tiktok',
+                        ctx.transcriptSnippet,
+                        `${ctx.resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsNote} Fresh 9:16 Shorts/Reels cover: ${ctx.shortsCoverScene}`,
+                        {
+                            headline: ctx.shortsCoverHeadline,
+                            headlineFont: 'Montserrat',
+                            headlineSize: 52,
+                            headlineWeight: 'bold',
+                            headlineItalic: false,
+                            headlineColor: '#FFFFFF',
+                            subheadline: '',
+                            subheadlineFont: 'Inter',
+                            subheadlineSize: 24,
+                            subheadlineWeight: 'normal',
+                            subheadlineItalic: false,
+                            subheadlineColor: '#FFFFFF',
+                            author: '',
+                        },
+                        'improve',
+                        null,
+                        '9:16'
+                    );
+                    newImg = shortRes?.[0]?.image;
+                }
+                if (newImg) {
+                    setPack((prev) => (prev ? { ...prev, shortsCover: newImg } : prev));
+                }
+            } else if (target.type === 'slide') {
+                const slide = pack.carouselSlides[target.index];
+                if (!slide) return;
+                if (matchDesignAcrossFormats && ctx.heroDesignImage && target.index === 0) {
+                    const adapted = await resizeThumbnailForSize(ai, ctx.heroDesignImage, {
+                        id: 'pack_carousel_slide_1',
+                        label: 'Instagram 4:5 Slide 1',
+                        aspectRatio: '4:5',
+                        description: '4:5 Instagram & LinkedIn portrait cover slide keeping the exact same person, physique, design, colors, and typography',
+                    });
+                    newImg = adapted?.image;
+                } else {
+                    const slideSnap =
+                        matchDesignAcrossFormats && ctx.heroDesignImage
+                            ? ctx.heroDesignImage
+                            : ctx.workingSnapshots[target.index % Math.max(ctx.workingSnapshots.length, 1)] || ctx.snap0;
+                    const slideImgs: ImageAsset[] = [
+                        ...primaryFacePhotos,
+                        ...(slideSnap ? [{ ...slideSnap, id: `pack_slide_reload_${target.index}_${Date.now()}` }] : []),
+                    ];
+                    const cohesiveNote =
+                        matchDesignAcrossFormats && ctx.heroDesignImage
+                            ? ' MATCH THE EXACT SAME VISUAL DESIGN SYSTEM, COLOR PALETTE, TYPOGRAPHY STYLE, AND LIGHTING as the attached hero thumbnail.'
+                            : '';
+                    const slideRes = await generateDesign(
+                        ai,
+                        slideImgs,
+                        logo,
+                        colors,
+                        { ...preferences, variations: 1 },
+                        'daily_post',
+                        ctx.transcriptSnippet,
+                        `Instagram/LinkedIn 4:5 Carousel Slide ${slide.slideNumber} of 3 for "${ctx.resolvedTopic}". ${PHYSIQUE_IDENTITY_LOCK}${cohesiveNote} Fresh variation: ${ctx.carouselScenes[target.index] || slide.caption}.`,
+                        {
+                            headline: slide.headline,
+                            headlineFont: 'Montserrat',
+                            headlineSize: 54,
+                            headlineWeight: 'bold',
+                            headlineItalic: false,
+                            headlineColor: '#FFFFFF',
+                            subheadline: slide.caption,
+                            subheadlineFont: 'Inter',
+                            subheadlineSize: 24,
+                            subheadlineWeight: 'normal',
+                            subheadlineItalic: false,
+                            subheadlineColor: '#F3F4F6',
+                            author: '',
+                        },
+                        'improve',
+                        null,
+                        '4:5'
+                    );
+                    newImg = slideRes?.[0]?.image;
+                }
+                if (newImg) {
+                    setPack((prev) =>
+                        prev
+                            ? {
+                                  ...prev,
+                                  carouselSlides: prev.carouselSlides.map((s, idx) =>
+                                      idx === target.index ? { ...s, image: newImg } : s
+                                  ),
+                              }
+                            : prev
+                    );
+                }
+            }
+
+            if (newImg && user) {
+                await deductCredits(user.id, 'Full Pack Single Asset Reload', CREDIT_COSTS.DESIGN_PER_VARIATION, {
+                    feature: 'full_launch_pack_reload',
+                    target: key,
+                });
+                await refreshCredits();
+                if (newImg.url?.startsWith('data:image/')) {
+                    saveImageToLibrary({
+                        dataUrl: newImg.url,
+                        type: 'thumbnail',
+                        title: `Full Pack Reload (${key}): ${ctx.resolvedTopic.slice(0, 32)}`,
+                        platform: target.type === 'shorts' ? 'tiktok' : target.type === 'slide' ? 'daily_post' : 'youtube',
+                        aspectRatio: target.type === 'shorts' ? '9:16' : target.type === 'slide' ? '4:5' : '16:9',
+                    });
+                }
+                toast.success('Fresh variation ready!');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not regenerate this asset.');
+        } finally {
+            setReloadingKey(null);
         }
     };
 
@@ -1121,14 +1455,33 @@ Return STRICT JSON only (no markdown fences):
                         >
                             {checklist.viralClips && hasVideoSource ? '✓' : '+'} 🎬 3 Viral Clips MP4 (+3 cr)
                         </button>
+                    </div>
+                    {/* Compact Smart Locks Row (Keep Exact Words / Same Design / Face-Lock) */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', fontSize: '12px', color: '#4c1d95', fontWeight: 700 }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }} title="Keep the exact words already printed on your thumbnail instead of writing new text">
+                            <input
+                                type="checkbox"
+                                checked={keepExactWords}
+                                onChange={(e) => setKeepExactWords(e.target.checked)}
+                            />
+                            🔒 Keep exact thumbnail words
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }} title="Adapt your hero thumbnail into 9:16 Shorts and 4:5 Carousel using the exact same visual design">
+                            <input
+                                type="checkbox"
+                                checked={matchDesignAcrossFormats}
+                                onChange={(e) => setMatchDesignAcrossFormats(e.target.checked)}
+                            />
+                            🎨 Same design across all formats
+                        </label>
                         {savedCharacters.length > 0 && (
-                            <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: '#4c1d95', fontWeight: 700, cursor: 'pointer' }}>
+                            <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
                                 <input
                                     type="checkbox"
                                     checked={useFaceLock}
                                     onChange={(e) => setUseFaceLock(e.target.checked)}
                                 />
-                                Face-lock ({savedCharacters[0].name})
+                                Face &amp; physique lock ({savedCharacters[0].name})
                             </label>
                         )}
                     </div>
@@ -1205,13 +1558,24 @@ Return STRICT JSON only (no markdown fences):
                                                         <div style={{ fontSize: '13px', fontWeight: 700, color: '#111827' }}>{thumb.headline}</div>
                                                     </div>
                                                     {thumb.image?.url && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleExportAsset(thumb.image!.url, `crevo-pack-${thumb.kind}.png`)}
-                                                            style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                                                        >
-                                                            {isNativeApp() ? 'Save' : 'Download'}
-                                                        </button>
+                                                        <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleReloadSingleAsset({ type: 'thumb', index: idx })}
+                                                                disabled={Boolean(reloadingKey) || isGenerating}
+                                                                title="Regenerate this thumbnail (1 credit)"
+                                                                style={{ padding: '6px 9px', borderRadius: '8px', border: '1px solid #d8ccf0', background: '#ffffff', color: '#571c86', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                            >
+                                                                {reloadingKey === `thumb_${idx}` ? '...' : '🔄'}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleExportAsset(thumb.image!.url, `crevo-pack-${thumb.kind}.png`)}
+                                                                style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                            >
+                                                                {isNativeApp() ? 'Save' : 'Download'}
+                                                            </button>
+                                                        </div>
                                                     )}
                                                 </div>
                                             </div>
@@ -1301,13 +1665,22 @@ Return STRICT JSON only (no markdown fences):
                                                     )}
                                                 </div>
                                                 {pack.shortsCover?.url && (
-                                                    <div style={{ padding: '10px', textAlign: 'center' }}>
+                                                    <div style={{ padding: '10px', display: 'flex', gap: '6px' }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleReloadSingleAsset({ type: 'shorts' })}
+                                                            disabled={Boolean(reloadingKey) || isGenerating}
+                                                            title="Regenerate 9:16 Cover (1 credit)"
+                                                            style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #d8ccf0', background: '#ffffff', color: '#571c86', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            {reloadingKey === 'shorts' ? '...' : '🔄'}
+                                                        </button>
                                                         <button
                                                             type="button"
                                                             onClick={() => handleExportAsset(pack.shortsCover!.url, 'crevo-shorts-cover.png')}
-                                                            style={{ width: '100%', padding: '8px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                            style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                                                         >
-                                                            {isNativeApp() ? 'Save 9:16 Cover' : 'Download 9:16 Cover'}
+                                                            {isNativeApp() ? 'Save 9:16' : 'Download 9:16'}
                                                         </button>
                                                     </div>
                                                 )}
@@ -1356,13 +1729,24 @@ Return STRICT JSON only (no markdown fences):
                                                     </div>
                                                 </div>
                                                 {slide.image?.url && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleExportAsset(slide.image!.url, `crevo-carousel-slide-${slide.slideNumber}.png`)}
-                                                        style={{ padding: '5px 10px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
-                                                    >
-                                                        Save
-                                                    </button>
+                                                    <div style={{ display: 'flex', gap: '5px', flexShrink: 0 }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleReloadSingleAsset({ type: 'slide', index: slide.slideNumber - 1 })}
+                                                            disabled={Boolean(reloadingKey) || isGenerating}
+                                                            title={`Regenerate Slide ${slide.slideNumber} (1 credit)`}
+                                                            style={{ padding: '5px 8px', borderRadius: '8px', border: '1px solid #d8ccf0', background: '#ffffff', color: '#571c86', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            {reloadingKey === `slide_${slide.slideNumber - 1}` ? '...' : '🔄'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleExportAsset(slide.image!.url, `crevo-carousel-slide-${slide.slideNumber}.png`)}
+                                                            style={{ padding: '5px 10px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            Save
+                                                        </button>
+                                                    </div>
                                                 )}
                                             </div>
                                         </div>
