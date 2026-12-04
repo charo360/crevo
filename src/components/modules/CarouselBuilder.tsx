@@ -9,7 +9,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
-import { exportOrShareImage, isNativeApp } from '../../lib/capacitor';
+import { exportOrShareImage, exportOrShareImages, isNativeApp } from '../../lib/capacitor';
 
 interface CarouselSlidePlan {
     slideNumber: number;
@@ -465,15 +465,33 @@ Return STRICT JSON only (no markdown fences):
 
     const handleDownloadAllSlides = async () => {
         const ready = slides.filter((s) => s.image?.url);
-        if (ready.length === 0) return;
-        for (let i = 0; i < ready.length; i++) {
-            await exportOrShareImage({
-                imageUrl: ready[i].image!.url,
-                filename: `crevo-carousel-slide-${ready[i].slideNumber}.png`,
+        if (ready.length === 0 || isExporting) return;
+        setIsExporting(true);
+        try {
+            const fullCaption = [caption, hashtags.join(' ')].filter(Boolean).join('\n\n');
+            const mode = await exportOrShareImages({
+                images: ready.map((s) => ({
+                    imageUrl: s.image!.url,
+                    filename: `slide-${String(s.slideNumber).padStart(2, '0')}.png`,
+                })),
+                zipFilename: `crevo-carousel-${ready.length}-slides-${Date.now()}.zip`,
+                shareText: fullCaption || undefined,
+                captionText: fullCaption || undefined,
             });
-            await new Promise((r) => setTimeout(r, 250));
+            if (mode === 'shared') {
+                toast.success(`Opened share sheet with all ${ready.length} slides!`);
+            } else {
+                toast.success(
+                    ready.length > 1
+                        ? `Downloaded all ${ready.length} slides in one ZIP!`
+                        : 'Downloaded slide!'
+                );
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not export slides.');
+        } finally {
+            setIsExporting(false);
         }
-        toast.success(`Exported ${ready.length} slides!`);
     };
 
     const handleCopyCaption = () => {
@@ -896,17 +914,34 @@ Return STRICT JSON only (no markdown fences):
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                             <button
                                 type="button"
+                                onClick={() => handleExportCurrentSlide(false)}
+                                disabled={!currentSlide?.image || isExporting}
+                                style={{
+                                    padding: '6px 11px',
+                                    borderRadius: '8px',
+                                    border: '1px solid #d8ccf0',
+                                    background: '#ffffff',
+                                    color: '#374151',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: isExporting ? 'wait' : 'pointer',
+                                }}
+                            >
+                                ⬇️ Save Slide
+                            </button>
+                            <button
+                                type="button"
                                 onClick={() => handleExportCurrentSlide(true)}
                                 disabled={!currentSlide?.image || isExporting}
                                 style={{
-                                    padding: '6px 12px',
+                                    padding: '6px 11px',
                                     borderRadius: '8px',
                                     border: '1px solid #d8ccf0',
                                     background: '#faf7ff',
                                     color: '#571c86',
                                     fontSize: '12px',
                                     fontWeight: 700,
-                                    cursor: 'pointer',
+                                    cursor: isExporting ? 'wait' : 'pointer',
                                 }}
                             >
                                 📤 Share Slide
@@ -914,6 +949,7 @@ Return STRICT JSON only (no markdown fences):
                             <button
                                 type="button"
                                 onClick={handleDownloadAllSlides}
+                                disabled={isExporting}
                                 style={{
                                     padding: '6px 12px',
                                     borderRadius: '8px',
@@ -922,10 +958,14 @@ Return STRICT JSON only (no markdown fences):
                                     color: '#ffffff',
                                     fontSize: '12px',
                                     fontWeight: 700,
-                                    cursor: 'pointer',
+                                    cursor: isExporting ? 'wait' : 'pointer',
                                 }}
                             >
-                                {isNativeApp() ? '💾 Export All' : '⬇️ Download All'}
+                                {isExporting
+                                    ? 'Preparing...'
+                                    : isNativeApp()
+                                      ? `💾 Export All (${slides.filter((s) => s.image).length})`
+                                      : `📦 Download All (${slides.filter((s) => s.image).length})`}
                             </button>
                         </div>
                     )}

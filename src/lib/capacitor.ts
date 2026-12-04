@@ -4,6 +4,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { createZipBlob, imageUrlToUint8Array, ZipEntryInput } from '../shared/utils/zip-utils';
 
 const DEFAULT_NATIVE_API_URL = 'https://crevo.app';
 const SHARED_TEXT_STORAGE_KEY = 'crevo.sharedText';
@@ -109,6 +110,80 @@ export async function exportOrShareImage(params: {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    return 'downloaded';
+}
+
+/**
+ * Exports multiple images together cleanly:
+ * - On Android native: writes all files to Cache and opens the native Share Sheet ONCE with all files
+ *   (so users can save all slides to Photos or post an Instagram/TikTok carousel in one tap).
+ * - On Web: bundles all slides (+ optional caption.txt) into a single .zip download so browsers
+ *   never block or drop files after the 1st download.
+ */
+export async function exportOrShareImages(params: {
+    images: { imageUrl: string; filename: string }[];
+    zipFilename: string;
+    shareText?: string;
+    captionText?: string;
+}): Promise<'shared' | 'downloaded'> {
+    const { images, zipFilename, shareText, captionText } = params;
+    if (images.length === 0) return 'downloaded';
+
+    if (images.length === 1) {
+        return exportOrShareImage({
+            imageUrl: images[0].imageUrl,
+            filename: images[0].filename,
+            shareText,
+        });
+    }
+
+    if (Capacitor.isNativePlatform()) {
+        const uris: string[] = [];
+        for (let i = 0; i < images.length; i++) {
+            const safeName = images[i].filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const base64Data = await urlToBase64Data(images[i].imageUrl);
+            const written = await Filesystem.writeFile({
+                path: `${Date.now()}_${i}_${safeName}`,
+                data: base64Data,
+                directory: Directory.Cache,
+            });
+            uris.push(written.uri);
+        }
+
+        await Share.share({
+            title: 'Crevo AI Carousel',
+            text: shareText?.trim() || undefined,
+            files: uris,
+            dialogTitle: `Share or Save All ${uris.length} Slides`,
+        });
+        return 'shared';
+    }
+
+    const entries: ZipEntryInput[] = [];
+    for (const img of images) {
+        const bytes = await imageUrlToUint8Array(img.imageUrl);
+        entries.push({
+            name: img.filename.replace(/[^a-zA-Z0-9._-]/g, '_'),
+            data: bytes,
+        });
+    }
+
+    if (captionText?.trim()) {
+        entries.push({
+            name: 'caption.txt',
+            data: new TextEncoder().encode(captionText.trim() + '\n'),
+        });
+    }
+
+    const zipBlob = createZipBlob(entries);
+    const objectUrl = URL.createObjectURL(zipBlob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = zipFilename.endsWith('.zip') ? zipFilename : `${zipFilename}.zip`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
     return 'downloaded';
 }
 
