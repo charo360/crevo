@@ -1298,58 +1298,55 @@ or if failed:
                 flex: 1,
                 overflow: 'auto',
                 background: 'linear-gradient(180deg, #faf7ff 0%, #f5f3fa 100%)',
-                padding: '20px 16px 80px',
+                padding: '14px 12px calc(104px + env(safe-area-inset-bottom, 0px))',
             }}
         >
             <div style={{ maxWidth: '1160px', margin: '0 auto' }}>
-                {/* Header */}
-                <div style={{ marginBottom: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                    <div>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '3px 10px', borderRadius: '999px', background: '#f3e8ff', color: '#571c86', fontSize: '11px', fontWeight: 800, marginBottom: '4px' }}>
-                            📅 DAILY SOCIAL POST CREATOR
-                        </div>
-                        <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 900, color: '#111827' }}>
-                            Create Today&apos;s Social Post in 15 Seconds
+                {/* Compact Pro Mobile-First Header */}
+                <div style={{ marginBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ minWidth: 0 }}>
+                        <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 900, color: '#111827', lineHeight: 1.2 }}>
+                            Daily Post Studio
                         </h1>
-                        <p style={{ margin: '4px 0 0', fontSize: '13.5px', color: '#6b7280' }}>
-                            Branded visual + ready-to-paste caption &amp; hashtags — using your real face, outfit, and Brand Kit.
+                        <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#6b7280' }}>
+                            Face-locked visuals, carousels &amp; captions
                         </p>
                     </div>
                     <Link
                         to="/dashboard/brand-kit"
                         style={{
-                            padding: '8px 14px',
+                            padding: '7px 12px',
                             borderRadius: '10px',
                             border: '1px solid #d8ccf0',
                             background: '#ffffff',
                             color: '#571c86',
-                            fontSize: '12.5px',
+                            fontSize: '12px',
                             fontWeight: 700,
                             textDecoration: 'none',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
                         }}
                     >
-                        ⭐ Manage Characters &amp; Brand Kit
+                        ⭐ Brand Kit
                     </Link>
                 </div>
 
-                {/* Top Mode Switcher: Create Shot | Retouch Photo | Multi-Slide Carousel */}
+                {/* Top Mode Switcher: Create | Retouch | Carousel (crisp 1-line segmented control) */}
                 <div
                     style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(3, 1fr)',
-                        gap: '6px',
+                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                        gap: '4px',
                         padding: '4px',
-                        borderRadius: '14px',
-                        background: '#ffffff',
-                        border: '1px solid #e4dcf2',
-                        marginBottom: '16px',
-                        boxShadow: '0 2px 10px rgba(87, 28, 134, 0.04)',
+                        borderRadius: '13px',
+                        background: '#ece6f7',
+                        marginBottom: '14px',
                     }}
                 >
                     {[
-                        { id: 'create', label: '✨ Create Shot' },
-                        { id: 'retouch', label: '🪄 Retouch Photo' },
-                        { id: 'carousel', label: '🎠 Carousel (3–5)' },
+                        { id: 'create', label: '✨ Create' },
+                        { id: 'retouch', label: '🪄 Retouch' },
+                        { id: 'carousel', label: '🎠 Carousel' },
                     ].map((tab) => {
                         const active = dailyMode === tab.id;
                         return (
@@ -1358,7 +1355,7 @@ or if failed:
                                 type="button"
                                 onClick={() => setDailyMode(tab.id as any)}
                                 style={{
-                                    padding: '10px 10px',
+                                    padding: '9px 6px',
                                     borderRadius: '10px',
                                     border: 'none',
                                     background: active ? 'linear-gradient(135deg, #571c86 0%, #7e22ce 100%)' : 'transparent',
@@ -1366,6 +1363,8 @@ or if failed:
                                     fontSize: '12.5px',
                                     fontWeight: 800,
                                     cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                    boxShadow: active ? '0 2px 8px rgba(87, 28, 134, 0.22)' : 'none',
                                     transition: 'all 0.15s ease',
                                 }}
                             >
@@ -1386,12 +1385,12 @@ or if failed:
                         brandNicheBio={brandNicheBio}
                     />
                 ) : (
-                /* Main 2-column grid */
+                /* Main 2-column responsive grid (never overflows narrow phones) */
                 <div
                     style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))',
-                        gap: '20px',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))',
+                        gap: '16px',
                         alignItems: 'start',
                     }}
                 >
@@ -1401,19 +1400,19 @@ or if failed:
                             background: '#ffffff',
                             borderRadius: '16px',
                             border: '1px solid #e4dcf2',
-                            padding: '18px',
+                            padding: '15px',
                             boxShadow: '0 4px 18px rgba(87, 28, 134, 0.05)',
                             display: 'flex',
                             flexDirection: 'column',
-                            gap: '16px',
+                            gap: '15px',
                         }}
                     >
-                        {/* 1. Platform & Size */}
+                        {/* 1. Platform & Size (clean uniform grid) */}
                         <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '8px' }}>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
                                 1. Platform &amp; Format
                             </label>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px' }}>
                                 {SOCIAL_TARGETS.map((t) => {
                                     const active = targetId === t.id;
                                     return (
@@ -1422,14 +1421,18 @@ or if failed:
                                             type="button"
                                             onClick={() => setTargetId(t.id)}
                                             style={{
-                                                padding: '6px 11px',
-                                                borderRadius: '999px',
+                                                padding: '8px 8px',
+                                                borderRadius: '10px',
                                                 border: active ? '1.5px solid #571c86' : '1px solid #e5e7eb',
                                                 background: active ? '#571c86' : '#f9fafb',
                                                 color: active ? '#ffffff' : '#374151',
                                                 fontSize: '12px',
                                                 fontWeight: 700,
                                                 cursor: 'pointer',
+                                                whiteSpace: 'nowrap',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                textAlign: 'center',
                                             }}
                                         >
                                             {t.shortLabel}
@@ -1603,10 +1606,10 @@ or if failed:
                                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
                                         4. Extra Touches <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — mix camera vibes &amp; invisible glow-ups)</span>
                                     </label>
-                                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' }}>
+                                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '5px' }}>
                                         Camera &amp; Aesthetic Vibe
                                     </div>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px', marginBottom: '10px' }}>
                                         {RETOUCH_EXTRA_TOUCHES.filter((t) => t.group === 'vibe').map((touch) => {
                                             const active = retouchTouches.includes(touch.id);
                                             return (
@@ -1615,25 +1618,31 @@ or if failed:
                                                     type="button"
                                                     onClick={() => toggleRetouchTouch(touch.id)}
                                                     style={{
-                                                        padding: '5px 10px',
-                                                        borderRadius: '999px',
+                                                        padding: '8px 9px',
+                                                        borderRadius: '10px',
                                                         border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
                                                         background: active ? '#571c86' : '#ffffff',
                                                         color: active ? '#ffffff' : '#374151',
                                                         fontSize: '11.5px',
                                                         fontWeight: 700,
                                                         cursor: 'pointer',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'space-between',
+                                                        gap: '4px',
+                                                        textAlign: 'left',
                                                     }}
                                                 >
-                                                    {touch.label} {active ? '✓' : ''}
+                                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{touch.label}</span>
+                                                    {active && <span style={{ flexShrink: 0 }}>✓</span>}
                                                 </button>
                                             );
                                         })}
                                     </div>
-                                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' }}>
+                                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '5px' }}>
                                         Glow-Up &amp; Cleanup
                                     </div>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px', marginBottom: '10px' }}>
                                         {RETOUCH_EXTRA_TOUCHES.filter((t) => t.group === 'glow').map((touch) => {
                                             const active = retouchTouches.includes(touch.id);
                                             return (
@@ -1642,17 +1651,23 @@ or if failed:
                                                     type="button"
                                                     onClick={() => toggleRetouchTouch(touch.id)}
                                                     style={{
-                                                        padding: '5px 10px',
-                                                        borderRadius: '999px',
+                                                        padding: '8px 9px',
+                                                        borderRadius: '10px',
                                                         border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
                                                         background: active ? '#571c86' : '#ffffff',
                                                         color: active ? '#ffffff' : '#374151',
                                                         fontSize: '11.5px',
                                                         fontWeight: 700,
                                                         cursor: 'pointer',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'space-between',
+                                                        gap: '4px',
+                                                        textAlign: 'left',
                                                     }}
                                                 >
-                                                    {touch.label} {active ? '✓' : ''}
+                                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{touch.label}</span>
+                                                    {active && <span style={{ flexShrink: 0 }}>✓</span>}
                                                 </button>
                                             );
                                         })}
@@ -1741,12 +1756,12 @@ or if failed:
                             </>
                         ) : (
                             <>
-                        {/* 2. Post Type */}
+                        {/* 2. Post Type (clean 2-column grid) */}
                         <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '8px' }}>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
                                 2. Post Style
                             </label>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
                                 {POST_TYPES.map((pt) => {
                                     const active = postTypeId === pt.id;
                                     return (
@@ -1755,14 +1770,18 @@ or if failed:
                                             type="button"
                                             onClick={() => setPostTypeId(pt.id)}
                                             style={{
-                                                padding: '6px 11px',
-                                                borderRadius: '999px',
+                                                padding: '8px 9px',
+                                                borderRadius: '10px',
                                                 border: active ? '1.5px solid #7e22ce' : '1px solid #e5e7eb',
                                                 background: active ? '#f3e8ff' : '#ffffff',
                                                 color: active ? '#571c86' : '#374151',
                                                 fontSize: '12px',
                                                 fontWeight: 700,
                                                 cursor: 'pointer',
+                                                whiteSpace: 'nowrap',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                textAlign: 'left',
                                             }}
                                         >
                                             {pt.label}
@@ -1912,12 +1931,12 @@ or if failed:
                             />
                         </div>
 
-                        {/* Optional Camera Vibe & Glow Strip for Create New Shot */}
+                        {/* Optional Camera Vibe & Glow Strip for Create New Shot (clean 2-column grid) */}
                         <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
-                                Camera Vibe &amp; Glow <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — mix film, flash &amp; glass skin)</span>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
+                                Camera Vibe &amp; Glow <span style={{ fontWeight: 600, textTransform: 'none', color: '#9ca3af' }}>(optional)</span>
                             </label>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
                                 {RETOUCH_EXTRA_TOUCHES.filter((t) => CREATE_SHOT_TOUCH_IDS.includes(t.id)).map((touch) => {
                                     const active = createTouches.includes(touch.id);
                                     return (
@@ -1926,17 +1945,23 @@ or if failed:
                                             type="button"
                                             onClick={() => toggleCreateTouch(touch.id)}
                                             style={{
-                                                padding: '5px 10px',
-                                                borderRadius: '999px',
+                                                padding: '8px 9px',
+                                                borderRadius: '10px',
                                                 border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
                                                 background: active ? '#571c86' : '#ffffff',
                                                 color: active ? '#ffffff' : '#374151',
                                                 fontSize: '11.5px',
                                                 fontWeight: 700,
                                                 cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '4px',
+                                                textAlign: 'left',
                                             }}
                                         >
-                                            {touch.label} {active ? '✓' : ''}
+                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{touch.label}</span>
+                                            {active && <span style={{ flexShrink: 0 }}>✓</span>}
                                         </button>
                                     );
                                 })}
@@ -2306,100 +2331,109 @@ or if failed:
                             gap: '16px',
                         }}
                     >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#111827' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <h2 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, color: '#111827' }}>
                                 Ready-to-Post Pack ({selectedTarget.shortLabel})
                             </h2>
                             {generatedImage && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
-                                        disabled={isEditing || isUpscaling}
-                                        onClick={() => setShowMagicEditModal(true)}
-                                        style={{
-                                            padding: '7px 11px',
-                                            borderRadius: '9px',
-                                            border: '1px solid #d8ccf0',
-                                            background: '#ffffff',
-                                            color: '#571c86',
-                                            fontSize: '12px',
-                                            fontWeight: 700,
-                                            cursor: isEditing || isUpscaling ? 'wait' : 'pointer',
-                                        }}
-                                    >
-                                        {isEditing ? 'Editing...' : '🪄 AI Edit'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={isUpscaling || isEditing}
-                                        onClick={handleUpscaleDailyPost}
-                                        style={{
-                                            padding: '7px 11px',
-                                            borderRadius: '9px',
-                                            border: '1px solid #d8ccf0',
-                                            background: '#ffffff',
-                                            color: '#571c86',
-                                            fontSize: '12px',
-                                            fontWeight: 700,
-                                            cursor: isUpscaling || isEditing ? 'wait' : 'pointer',
-                                        }}
-                                    >
-                                        {isUpscaling ? 'Upscaling...' : '⬆️ Upscale'}
-                                    </button>
-                                    {dailyMode === 'retouch' && retouchPhoto && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {/* Primary Share + Download 50/50 row */}
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                setComparePercent(50);
-                                                setShowOriginalBefore((prev) => !prev);
-                                            }}
+                                            onClick={handleSharePost}
+                                            disabled={isSharingImage}
                                             style={{
-                                                padding: '7px 11px',
-                                                borderRadius: '9px',
-                                                border: '1px solid #d8ccf0',
-                                                background: showOriginalBefore ? '#f3e8ff' : '#ffffff',
+                                                padding: '9px 12px',
+                                                borderRadius: '10px',
+                                                border: '1.5px solid #d8ccf0',
+                                                background: '#faf7ff',
                                                 color: '#571c86',
-                                                fontSize: '12px',
+                                                fontSize: '13px',
+                                                fontWeight: 700,
+                                                cursor: isSharingImage ? 'wait' : 'pointer',
+                                            }}
+                                        >
+                                            {isSharingImage ? 'Opening...' : '📤 Share'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleDownloadImage}
+                                            style={{
+                                                padding: '9px 12px',
+                                                borderRadius: '10px',
+                                                border: 'none',
+                                                background: '#571c86',
+                                                color: '#ffffff',
+                                                fontSize: '13px',
                                                 fontWeight: 700,
                                                 cursor: 'pointer',
                                             }}
                                         >
-                                            {showOriginalBefore ? '↔️ Hide Slider' : '↔️ Before / After'}
+                                            {isNativeApp() ? '💾 Save / Export' : '⬇️ Download'}
                                         </button>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={handleSharePost}
-                                        disabled={isSharingImage}
-                                        style={{
-                                            padding: '7px 14px',
-                                            borderRadius: '9px',
-                                            border: '1px solid #d8ccf0',
-                                            background: '#faf7ff',
-                                            color: '#571c86',
-                                            fontSize: '12.5px',
-                                            fontWeight: 700,
-                                            cursor: isSharingImage ? 'wait' : 'pointer',
-                                        }}
-                                    >
-                                        {isSharingImage ? 'Opening...' : '📤 Share'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={handleDownloadImage}
-                                        style={{
-                                            padding: '7px 14px',
-                                            borderRadius: '9px',
-                                            border: 'none',
-                                            background: '#571c86',
-                                            color: '#ffffff',
-                                            fontSize: '12.5px',
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        {isNativeApp() ? '💾 Save / Export' : '⬇️ Download'}
-                                    </button>
+                                    </div>
+                                    {/* Secondary Tools equal grid */}
+                                    <div style={{ display: 'grid', gridTemplateColumns: dailyMode === 'retouch' && retouchPhoto ? 'repeat(3, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
+                                        <button
+                                            type="button"
+                                            disabled={isEditing || isUpscaling}
+                                            onClick={() => setShowMagicEditModal(true)}
+                                            style={{
+                                                padding: '7px 6px',
+                                                borderRadius: '9px',
+                                                border: '1px solid #d8ccf0',
+                                                background: '#ffffff',
+                                                color: '#571c86',
+                                                fontSize: '11.5px',
+                                                fontWeight: 700,
+                                                cursor: isEditing || isUpscaling ? 'wait' : 'pointer',
+                                                whiteSpace: 'nowrap',
+                                            }}
+                                        >
+                                            {isEditing ? 'Editing...' : '🪄 AI Edit'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={isUpscaling || isEditing}
+                                            onClick={handleUpscaleDailyPost}
+                                            style={{
+                                                padding: '7px 6px',
+                                                borderRadius: '9px',
+                                                border: '1px solid #d8ccf0',
+                                                background: '#ffffff',
+                                                color: '#571c86',
+                                                fontSize: '11.5px',
+                                                fontWeight: 700,
+                                                cursor: isUpscaling || isEditing ? 'wait' : 'pointer',
+                                                whiteSpace: 'nowrap',
+                                            }}
+                                        >
+                                            {isUpscaling ? 'Upscaling...' : '⬆️ Upscale'}
+                                        </button>
+                                        {dailyMode === 'retouch' && retouchPhoto && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setComparePercent(50);
+                                                    setShowOriginalBefore((prev) => !prev);
+                                                }}
+                                                style={{
+                                                    padding: '7px 6px',
+                                                    borderRadius: '9px',
+                                                    border: '1px solid #d8ccf0',
+                                                    background: showOriginalBefore ? '#f3e8ff' : '#ffffff',
+                                                    color: '#571c86',
+                                                    fontSize: '11.5px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                    whiteSpace: 'nowrap',
+                                                }}
+                                            >
+                                                {showOriginalBefore ? '↔️ Hide' : '↔️ Compare'}
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                             )}
                         </div>

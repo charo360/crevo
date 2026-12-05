@@ -783,8 +783,8 @@ Render ONLY the exact wording above cleanly and legibly.`;
         <div
             style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))',
-                gap: '20px',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))',
+                gap: '16px',
                 alignItems: 'start',
             }}
         >
@@ -810,9 +810,9 @@ Render ONLY the exact wording above cleanly and legibly.`;
                     </p>
                 </div>
 
-                {/* 1. Format & Slide Count */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {/* 1. Format & Slide Count (clean symmetric rows on mobile) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
                         {CAROUSEL_FORMATS.map((fmt) => {
                             const active = formatId === fmt.id;
                             return (
@@ -821,30 +821,33 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                     type="button"
                                     onClick={() => setFormatId(fmt.id)}
                                     style={{
-                                        padding: '6px 11px',
-                                        borderRadius: '999px',
+                                        padding: '8px 6px',
+                                        borderRadius: '10px',
                                         border: active ? '1.5px solid #571c86' : '1px solid #e5e7eb',
                                         background: active ? '#571c86' : '#f9fafb',
                                         color: active ? '#ffffff' : '#374151',
-                                        fontSize: '12px',
+                                        fontSize: '11.5px',
                                         fontWeight: 700,
                                         cursor: 'pointer',
+                                        whiteSpace: 'nowrap',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
                                     }}
                                 >
-                                    {fmt.label}
+                                    {fmt.label.replace(' Photo ', ' ')}
                                 </button>
                             );
                         })}
                     </div>
-                    <div style={{ display: 'flex', gap: '6px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                         {([3, 5] as const).map((cnt) => (
                             <button
                                 key={cnt}
                                 type="button"
                                 onClick={() => setSlideCount(cnt)}
                                 style={{
-                                    padding: '6px 11px',
-                                    borderRadius: '999px',
+                                    padding: '8px 10px',
+                                    borderRadius: '10px',
                                     border: slideCount === cnt ? '1.5px solid #571c86' : '1px solid #e5e7eb',
                                     background: slideCount === cnt ? '#faf5ff' : '#ffffff',
                                     color: slideCount === cnt ? '#571c86' : '#374151',
@@ -1096,15 +1099,14 @@ Render ONLY the exact wording above cleanly and legibly.`;
                     />
 
                     {/* Draft & Review (Free) OR Write / Paste My Own Exact Words */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '8px' }}>
                         <button
                             type="button"
                             onClick={handleDraftFromIdea}
                             disabled={isDrafting || isGenerating}
                             style={{
-                                flex: '1 1 160px',
-                                padding: '8px 12px',
-                                borderRadius: '9px',
+                                padding: '9px 8px',
+                                borderRadius: '10px',
                                 border: '1.5px solid #c4b5fd',
                                 background: '#faf5ff',
                                 color: '#571c86',
@@ -1113,16 +1115,15 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                 cursor: isDrafting ? 'wait' : 'pointer',
                             }}
                         >
-                            {isDrafting ? 'Drafting slides...' : '✨ Draft Slides from Idea (Free)'}
+                            {isDrafting ? 'Drafting...' : '✨ Draft Slides (Free)'}
                         </button>
                         <button
                             type="button"
                             onClick={handleOpenOwnWords}
                             disabled={isDrafting || isGenerating}
                             style={{
-                                flex: '1 1 160px',
-                                padding: '8px 12px',
-                                borderRadius: '9px',
+                                padding: '9px 8px',
+                                borderRadius: '10px',
                                 border: useExactDraftWords ? '1.5px solid #571c86' : '1.5px solid #e5e7eb',
                                 background: useExactDraftWords ? '#f3e8ff' : '#ffffff',
                                 color: '#374151',
@@ -1131,7 +1132,7 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                 cursor: 'pointer',
                             }}
                         >
-                            ✍️ Use My Own Words
+                            ✍️ My Own Words
                         </button>
                     </div>
 
