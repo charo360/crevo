@@ -3534,6 +3534,25 @@ input[type="color"]::-moz-color-swatch {
     position: static !important;
   }
 
+  /* Studio YouTube URL bar: keep input generous and Fetch Info crisp & unclipped on phones */
+  .youtube-input-group {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .youtube-input-group input {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  .youtube-input-group button {
+    width: auto !important;
+    flex: 0 0 auto !important;
+    padding: 10px 14px !important;
+    white-space: nowrap !important;
+  }
+
   .adapt-popover {
     left: 0 !important;
     right: 0 !important;

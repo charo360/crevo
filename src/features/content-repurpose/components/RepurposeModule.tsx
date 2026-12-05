@@ -694,8 +694,9 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                                     onClick={handleImportYoutubeUrl}
                                     disabled={isImportingYoutube || !youtubeInputUrl.trim()}
                                     style={{
-                                        padding: '9px 16px',
-                                        borderRadius: '8px',
+                                        flex: '1 1 150px',
+                                        padding: '10px 14px',
+                                        borderRadius: '9px',
                                         border: 'none',
                                         background: '#571c86',
                                         color: '#ffffff',
@@ -706,7 +707,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                                         whiteSpace: 'nowrap',
                                     }}
                                 >
-                                    {isImportingYoutube ? 'Importing YouTube...' : '▶ Import YouTube'}
+                                    {isImportingYoutube ? 'Importing...' : '▶ Import YouTube'}
                                 </button>
                             </div>
 
@@ -835,17 +836,17 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                     </div>
                 </div>
 
-                {/* Smart Framing / Layout Selector */}
+                {/* Smart Framing / Layout Selector (clean 2-column mobile grid) */}
                 <div style={{ marginTop: '14px' }}>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, marginBottom: '8px', color: '#1f2937' }}>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', marginBottom: '7px', color: '#6b7280' }}>
                         Smart Video Framing
                     </label>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '7px' }}>
                         {(
                             [
                                 { id: 'center', label: '🎯 Auto Center' },
-                                { id: 'split_podcast', label: '🎙️ 2-Speaker Podcast Split-Screen' },
-                                { id: 'blur_fit', label: '🎬 Full-Frame Blur Fit' },
+                                { id: 'split_podcast', label: '🎙️ 2-Speaker Split' },
+                                { id: 'blur_fit', label: '🎬 Full-Frame Blur' },
                                 { id: 'left', label: '⬅️ Focus Left' },
                                 { id: 'right', label: '➡️ Focus Right' },
                             ] as Array<{ id: CropMode; label: string }>
@@ -857,14 +858,18 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                                     type="button"
                                     onClick={() => setOptions({ ...options, crop_mode: mode.id })}
                                     style={{
-                                        padding: '7px 12px',
-                                        borderRadius: '9px',
+                                        padding: '9px 10px',
+                                        borderRadius: '10px',
                                         border: active ? '1.5px solid #571c86' : '1px solid #d8ccf0',
                                         background: active ? '#571c86' : '#ffffff',
                                         color: active ? '#ffffff' : '#374151',
-                                        fontWeight: 600,
-                                        fontSize: '12.5px',
+                                        fontWeight: 700,
+                                        fontSize: '12px',
                                         cursor: 'pointer',
+                                        whiteSpace: 'nowrap',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        textAlign: 'center',
                                     }}
                                 >
                                     {mode.label}
@@ -921,14 +926,14 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                         }}
                     >
                         <div>
-                            <div style={{ fontSize: '12px', fontWeight: 700, color: '#571c86', marginBottom: '6px' }}>
+                            <div style={{ fontSize: '11.5px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#571c86', marginBottom: '7px' }}>
                                 Caption Style Preset
                             </div>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '6px' }}>
                                 {(
                                     [
-                                        { id: 'hormozi', label: '🔥 Hormozi Yellow Pop' },
-                                        { id: 'green', label: '💰 Money Green Pop' },
+                                        { id: 'hormozi', label: '🔥 Hormozi Yellow' },
+                                        { id: 'green', label: '💰 Money Green' },
                                         { id: 'mrbeast', label: '⚡ MrBeast Bold' },
                                         { id: 'neon', label: '💜 Crevo Neon' },
                                         { id: 'minimal', label: '✨ Clean Minimal' },
@@ -941,14 +946,18 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                                             type="button"
                                             onClick={() => setOptions({ ...options, caption_style: st.id })}
                                             style={{
-                                                padding: '6px 11px',
-                                                borderRadius: '8px',
+                                                padding: '8px 8px',
+                                                borderRadius: '9px',
                                                 border: active ? '1.5px solid #571c86' : '1px solid #d8ccf0',
                                                 background: active ? '#571c86' : '#ffffff',
                                                 color: active ? '#ffffff' : '#374151',
-                                                fontWeight: 600,
+                                                fontWeight: 700,
                                                 fontSize: '12px',
                                                 cursor: 'pointer',
+                                                whiteSpace: 'nowrap',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                textAlign: 'center',
                                             }}
                                         >
                                             {st.label}
@@ -958,31 +967,35 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                             </div>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#571c86' }}>Position:</span>
-                            {(['bottom', 'middle', 'top'] as CaptionPosition[]).map((pos) => {
-                                const active = (options.caption_position || 'bottom') === pos;
-                                return (
-                                    <button
-                                        key={pos}
-                                        type="button"
-                                        onClick={() => setOptions({ ...options, caption_position: pos })}
-                                        style={{
-                                            padding: '4px 10px',
-                                            borderRadius: '7px',
-                                            border: active ? '1.5px solid #571c86' : '1px solid #d8ccf0',
-                                            background: active ? '#571c86' : '#ffffff',
-                                            color: active ? '#ffffff' : '#374151',
-                                            fontWeight: 600,
-                                            fontSize: '11.5px',
-                                            textTransform: 'capitalize',
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        {pos}
-                                    </button>
-                                );
-                            })}
+                        <div>
+                            <div style={{ fontSize: '11.5px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#571c86', marginBottom: '6px' }}>
+                                Caption Position
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '4px', background: '#ece6f7', padding: '3px', borderRadius: '10px' }}>
+                                {(['bottom', 'middle', 'top'] as CaptionPosition[]).map((pos) => {
+                                    const active = (options.caption_position || 'bottom') === pos;
+                                    return (
+                                        <button
+                                            key={pos}
+                                            type="button"
+                                            onClick={() => setOptions({ ...options, caption_position: pos })}
+                                            style={{
+                                                padding: '7px 6px',
+                                                borderRadius: '8px',
+                                                border: 'none',
+                                                background: active ? '#571c86' : 'transparent',
+                                                color: active ? '#ffffff' : '#4b5563',
+                                                fontWeight: 700,
+                                                fontSize: '12px',
+                                                textTransform: 'capitalize',
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            {pos}
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
                     </div>
                 )}
