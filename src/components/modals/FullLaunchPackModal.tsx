@@ -1380,15 +1380,15 @@ Return STRICT JSON only (no markdown fences):
                         paddingBottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
                     }}
                 >
-                {/* Clean Input + Checklist Bar */}
+                {/* Clean Pro Controls Panel (Step 1 Source → Step 2 Pack Grid → Step 3 Smart Locks → Build CTA) */}
                 <div
                     style={{
-                        padding: '14px 16px',
-                        borderBottom: '1px solid #ede6fa',
-                        background: '#faf8fd',
+                        padding: '16px',
+                        borderBottom: pack ? '1px solid #ede6fa' : 'none',
+                        background: '#f8f7fc',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '10px',
+                        gap: '14px',
                     }}
                 >
                     <input
@@ -1398,7 +1398,12 @@ Return STRICT JSON only (no markdown fences):
                         style={{ display: 'none' }}
                         onChange={handleVideoFileSelected}
                     />
+
+                    {/* STEP 1: VIDEO SOURCE */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#6b7280' }}>
+                            1. Video Source
+                        </div>
                         <input
                             type="text"
                             value={videoInput}
@@ -1408,75 +1413,63 @@ Return STRICT JSON only (no markdown fences):
                                     setExtractedYouTube(null);
                                 }
                             }}
-                            placeholder="Paste YouTube URL, type video title, or upload MP4..."
+                            placeholder="Paste YouTube URL or type your video topic..."
                             style={{
                                 width: '100%',
                                 boxSizing: 'border-box',
                                 padding: '11px 13px',
-                                borderRadius: '10px',
+                                borderRadius: '11px',
                                 border: '1.5px solid #d8ccf0',
-                                fontSize: '15px',
+                                fontSize: '14.5px',
                                 color: '#111827',
                                 background: '#ffffff',
+                                outline: 'none',
                             }}
                         />
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                             <button
                                 type="button"
                                 onClick={handleFetchYouTubePreview}
                                 disabled={isExtractingVideo || isGenerating}
                                 style={{
-                                    flex: '1 1 135px',
-                                    padding: '10px 12px',
+                                    padding: '10px 10px',
                                     borderRadius: '10px',
-                                    border: looksLikeYouTubeUrl ? '1.5px solid #7e22ce' : '1.5px solid #d8ccf0',
+                                    border: looksLikeYouTubeUrl || extractedYouTube ? '1.5px solid #6d28d9' : '1.5px solid #e2d9f3',
                                     background: extractedYouTube ? '#f3e8ff' : '#ffffff',
-                                    color: '#571c86',
+                                    color: '#4c1d95',
                                     fontSize: '12.5px',
                                     fontWeight: 700,
                                     cursor: isExtractingVideo ? 'wait' : 'pointer',
-                                    whiteSpace: 'nowrap',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '6px',
                                 }}
                             >
-                                {isExtractingVideo ? 'Fetching...' : extractedYouTube ? '📥 YouTube Loaded ✓' : '📥 Fetch YouTube'}
+                                <span>📥</span>
+                                <span>{isExtractingVideo ? 'Fetching...' : extractedYouTube ? 'YouTube Ready ✓' : 'Fetch YouTube'}</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => videoFileInputRef.current?.click()}
                                 disabled={isExtractingVideo || isGenerating}
                                 style={{
-                                    flex: '1 1 135px',
-                                    padding: '10px 12px',
+                                    padding: '10px 10px',
                                     borderRadius: '10px',
-                                    border: '1.5px solid #d8ccf0',
+                                    border: uploadedVideoFile ? '1.5px solid #6d28d9' : '1.5px solid #e2d9f3',
                                     background: uploadedVideoFile ? '#f3e8ff' : '#ffffff',
-                                    color: '#571c86',
+                                    color: '#4c1d95',
                                     fontSize: '12.5px',
                                     fontWeight: 700,
                                     cursor: 'pointer',
-                                    whiteSpace: 'nowrap',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '6px',
                                 }}
                             >
-                                {uploadedVideoFile ? '📹 Video Loaded ✓' : '📹 Upload Video'}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleGeneratePack}
-                                disabled={isGenerating}
-                                style={{
-                                    flex: '2 1 200px',
-                                    padding: '11px 16px',
-                                    borderRadius: '10px',
-                                    border: 'none',
-                                    background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
-                                    color: '#ffffff',
-                                    fontSize: '13.5px',
-                                    fontWeight: 800,
-                                    cursor: isGenerating ? 'wait' : 'pointer',
-                                    whiteSpace: 'nowrap',
-                                }}
-                            >
-                                {isGenerating ? 'Building Pack...' : `🚀 Build Full Pack (${totalEstimatedCredits} cr)`}
+                                <span>📹</span>
+                                <span>{uploadedVideoFile ? 'Video Ready ✓' : 'Upload Video'}</span>
                             </button>
                         </div>
                     </div>
@@ -1489,32 +1482,33 @@ Return STRICT JSON only (no markdown fences):
                                 alignItems: 'center',
                                 gap: '10px',
                                 flexWrap: 'wrap',
-                                padding: '8px 10px',
-                                borderRadius: '10px',
+                                padding: '10px 12px',
+                                borderRadius: '12px',
                                 background: '#ffffff',
                                 border: '1px solid #e4dcf2',
                             }}
                         >
-                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', overflowX: 'auto' }}>
                                 {previewVisuals.map((snap, i) => (
                                     <img
                                         key={snap.id}
                                         src={snap.url}
                                         alt={`Video frame ${i + 1}`}
                                         style={{
-                                            width: '68px',
-                                            height: '38px',
+                                            width: '64px',
+                                            height: '36px',
                                             objectFit: 'cover',
                                             borderRadius: '6px',
                                             border: '1px solid #d8ccf0',
+                                            flexShrink: 0,
                                         }}
                                     />
                                 ))}
                             </div>
-                            <div style={{ flex: 1, minWidth: '180px', fontSize: '11.5px' }}>
-                                <div style={{ fontWeight: 700, color: '#111827' }}>
+                            <div style={{ flex: 1, minWidth: '170px', fontSize: '11.5px' }}>
+                                <div style={{ fontWeight: 700, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {uploadedVideoFile
-                                        ? `${uploadedVideoFile.name} (${previewVisuals.length} frames ready)`
+                                        ? `${uploadedVideoFile.name} (${previewVisuals.length} frames)`
                                         : extractedYouTube?.title}
                                 </div>
                                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '3px' }}>
@@ -1534,93 +1528,272 @@ Return STRICT JSON only (no markdown fences):
                         </div>
                     )}
 
-                    {/* Simple Pick-Your-Pack Checklist */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                        <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#6b7280', marginRight: '2px' }}>
-                            Include:
-                        </span>
-                        <button type="button" style={pillStyle(checklist.improvedThumb)} onClick={() => toggleCheck('improvedThumb')}>
-                            {checklist.improvedThumb ? '✓' : '+'} Improved Thumb (1 cr)
-                        </button>
-                        <button type="button" style={pillStyle(checklist.newConceptThumb)} onClick={() => toggleCheck('newConceptThumb')}>
-                            {checklist.newConceptThumb ? '✓' : '+'} New Concept Thumb (1 cr)
-                        </button>
-                        <button type="button" style={pillStyle(checklist.shortsCover)} onClick={() => toggleCheck('shortsCover')}>
-                            {checklist.shortsCover ? '✓' : '+'} 9:16 Shorts Cover (1 cr)
-                        </button>
-                        <button type="button" style={pillStyle(checklist.promoCarousel)} onClick={() => toggleCheck('promoCarousel')}>
-                            {checklist.promoCarousel ? '✓' : '+'} 🎠 3-Slide Carousel (+3 cr)
-                        </button>
-                        <button
-                            type="button"
+                    {/* STEP 2: SYMMETRIC 2-COLUMN PACK DELIVERABLES GRID */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#6b7280' }}>
+                                2. What&apos;s In Your Pack
+                            </span>
+                            <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#571c86', background: '#efe7fb', padding: '2px 9px', borderRadius: '999px' }}>
+                                {totalEstimatedCredits} credits total
+                            </span>
+                        </div>
+                        <div
                             style={{
-                                ...pillStyle(checklist.viralClips && hasVideoSource),
-                                opacity: hasVideoSource ? 1 : 0.55,
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(148px, 1fr))',
+                                gap: '8px',
                             }}
-                            onClick={() => {
-                                if (!hasVideoSource) {
-                                    toast.info('Paste a YouTube link or click Upload Video to include 1080p Viral Short Clips!');
-                                    return;
-                                }
-                                toggleCheck('viralClips');
-                            }}
-                            title={hasVideoSource ? 'Render 3 captioned 1080p vertical MP4 clips' : 'Paste YouTube URL or upload MP4 first'}
                         >
-                            {checklist.viralClips && hasVideoSource ? '✓' : '+'} 🎬 3 Viral Clips MP4 (+3 cr)
-                        </button>
+                            {(
+                                [
+                                    {
+                                        key: 'improvedThumb' as const,
+                                        icon: '🖼️',
+                                        title: 'Improved Thumb',
+                                        sub: `${CREDIT_COSTS.DESIGN_PER_VARIATION} cr · 16:9`,
+                                        active: checklist.improvedThumb,
+                                        disabled: false,
+                                    },
+                                    {
+                                        key: 'newConceptThumb' as const,
+                                        icon: '✨',
+                                        title: 'New Concept',
+                                        sub: `${CREDIT_COSTS.DESIGN_PER_VARIATION} cr · 16:9`,
+                                        active: checklist.newConceptThumb,
+                                        disabled: false,
+                                    },
+                                    {
+                                        key: 'shortsCover' as const,
+                                        icon: '📱',
+                                        title: 'Shorts Cover',
+                                        sub: `${CREDIT_COSTS.DESIGN_PER_VARIATION} cr · 9:16`,
+                                        active: checklist.shortsCover,
+                                        disabled: false,
+                                    },
+                                    {
+                                        key: 'promoCarousel' as const,
+                                        icon: '🎠',
+                                        title: '3-Slide Carousel',
+                                        sub: `+${3 * CREDIT_COSTS.DESIGN_PER_VARIATION} cr · 4:5`,
+                                        active: checklist.promoCarousel,
+                                        disabled: false,
+                                    },
+                                    {
+                                        key: 'viralClips' as const,
+                                        icon: '🎬',
+                                        title: '3 Viral Clips MP4',
+                                        sub: hasVideoSource ? '+3 cr · 1080p' : 'Add video first',
+                                        active: checklist.viralClips && hasVideoSource,
+                                        disabled: !hasVideoSource,
+                                    },
+                                ]
+                            ).map((item) => (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    onClick={() => {
+                                        if (item.disabled) {
+                                            toast.info('Paste a YouTube link or upload a video to include 1080p Viral Short Clips!');
+                                            return;
+                                        }
+                                        toggleCheck(item.key);
+                                    }}
+                                    style={{
+                                        padding: '10px 11px',
+                                        borderRadius: '12px',
+                                        border: item.active ? '1.5px solid #571c86' : '1.5px solid #e5e1f0',
+                                        background: item.active ? '#f5efff' : '#ffffff',
+                                        opacity: item.disabled ? 0.6 : 1,
+                                        cursor: 'pointer',
+                                        textAlign: 'left',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '4px',
+                                        position: 'relative',
+                                        transition: 'all 0.15s ease',
+                                    }}
+                                >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                                        <span style={{ fontSize: '16px', lineHeight: 1 }}>{item.icon}</span>
+                                        <span
+                                            style={{
+                                                width: '18px',
+                                                height: '18px',
+                                                borderRadius: '50%',
+                                                background: item.active ? '#571c86' : '#f3f4f6',
+                                                color: item.active ? '#ffffff' : '#9ca3af',
+                                                fontSize: '11px',
+                                                fontWeight: 800,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                            }}
+                                        >
+                                            {item.active ? '✓' : '+'}
+                                        </span>
+                                    </div>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: item.active ? '#3b0764' : '#1f2937', lineHeight: 1.2 }}>
+                                        {item.title}
+                                    </div>
+                                    <div style={{ fontSize: '11px', fontWeight: 600, color: item.active ? '#6d28d9' : '#6b7280' }}>
+                                        {item.sub}
+                                    </div>
+                                </button>
+                            ))}
+
+                            {/* 6th Tile: Always-Included Free Copy & Scripts (balances the 2x3 grid cleanly!) */}
+                            <div
+                                style={{
+                                    padding: '10px 11px',
+                                    borderRadius: '12px',
+                                    border: '1.5px solid #bbf7d0',
+                                    background: '#f0fdf4',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '4px',
+                                }}
+                            >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                                    <span style={{ fontSize: '16px', lineHeight: 1 }}>📝</span>
+                                    <span
+                                        style={{
+                                            padding: '1px 6px',
+                                            borderRadius: '999px',
+                                            background: '#16a34a',
+                                            color: '#ffffff',
+                                            fontSize: '9.5px',
+                                            fontWeight: 800,
+                                        }}
+                                    >
+                                        FREE
+                                    </span>
+                                </div>
+                                <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#14532d', lineHeight: 1.2 }}>
+                                    Titles &amp; Posts
+                                </div>
+                                <div style={{ fontSize: '11px', fontWeight: 600, color: '#15803d' }}>
+                                    IG · X · LI · YT Hooks
+                                </div>
+                            </div>
+                        </div>
                     </div>
-                    {/* Compact Smart Locks Row (Keep Exact Words / Same Design / Face-Lock) */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', fontSize: '12px', color: '#4c1d95', fontWeight: 700 }}>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }} title="Keep the exact words already printed on your thumbnail instead of writing new text">
-                            <input
-                                type="checkbox"
-                                checked={keepExactWords}
-                                onChange={(e) => setKeepExactWords(e.target.checked)}
-                            />
-                            🔒 Keep exact thumbnail words
-                        </label>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }} title="Adapt your hero thumbnail into 9:16 Shorts and 4:5 Carousel using the exact same visual design">
-                            <input
-                                type="checkbox"
-                                checked={matchDesignAcrossFormats}
-                                onChange={(e) => setMatchDesignAcrossFormats(e.target.checked)}
-                            />
-                            🎨 Same design across all formats
-                        </label>
-                        {savedCharacters.length > 0 && (
-                            <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={useFaceLock}
-                                    onChange={(e) => setUseFaceLock(e.target.checked)}
-                                />
-                                Face &amp; physique lock ({savedCharacters[0].name})
-                            </label>
-                        )}
+
+                    {/* STEP 3: PRO TOGGLE SWITCHES (Clean Card) */}
+                    <div
+                        style={{
+                            background: '#ffffff',
+                            border: '1px solid #e5e1f0',
+                            borderRadius: '12px',
+                            overflow: 'hidden',
+                        }}
+                    >
+                        {[
+                            {
+                                label: '🔒 Keep exact thumbnail words',
+                                hint: 'Do not rewrite existing wording',
+                                checked: keepExactWords,
+                                toggle: () => setKeepExactWords((p) => !p),
+                            },
+                            {
+                                label: '🎨 Same design across all formats',
+                                hint: 'Match 9:16 & 4:5 to hero thumbnail',
+                                checked: matchDesignAcrossFormats,
+                                toggle: () => setMatchDesignAcrossFormats((p) => !p),
+                            },
+                            ...(savedCharacters.length > 0
+                                ? [
+                                      {
+                                          label: `👤 Face & physique lock (${savedCharacters[0].name})`,
+                                          hint: 'Lock identity from your Brand Kit',
+                                          checked: useFaceLock,
+                                          toggle: () => setUseFaceLock((p) => !p),
+                                      },
+                                  ]
+                                : []),
+                        ].map((row, idx, arr) => (
+                            <button
+                                key={row.label}
+                                type="button"
+                                onClick={row.toggle}
+                                style={{
+                                    width: '100%',
+                                    padding: '10px 12px',
+                                    background: 'transparent',
+                                    border: 'none',
+                                    borderBottom: idx < arr.length - 1 ? '1px solid #f3f0fa' : 'none',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '10px',
+                                    cursor: 'pointer',
+                                    textAlign: 'left',
+                                }}
+                            >
+                                <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1f2937' }}>{row.label}</div>
+                                    <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '1px' }}>{row.hint}</div>
+                                </div>
+                                <div
+                                    style={{
+                                        width: '40px',
+                                        height: '22px',
+                                        borderRadius: '999px',
+                                        background: row.checked ? '#571c86' : '#d1d5db',
+                                        padding: '2px',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: row.checked ? 'flex-end' : 'flex-start',
+                                        flexShrink: 0,
+                                        transition: 'background 0.18s ease',
+                                    }}
+                                >
+                                    <div
+                                        style={{
+                                            width: '18px',
+                                            height: '18px',
+                                            borderRadius: '50%',
+                                            background: '#ffffff',
+                                            boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                                        }}
+                                    />
+                                </div>
+                            </button>
+                        ))}
                     </div>
+
+                    {/* PRIMARY ACTION CTA AT BOTTOM OF CONTROLS (Natural Thumb Zone!) */}
+                    <button
+                        type="button"
+                        onClick={handleGeneratePack}
+                        disabled={isGenerating}
+                        style={{
+                            width: '100%',
+                            padding: '14px 18px',
+                            borderRadius: '12px',
+                            border: 'none',
+                            background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
+                            color: '#ffffff',
+                            fontSize: '15px',
+                            fontWeight: 800,
+                            cursor: isGenerating ? 'wait' : 'pointer',
+                            boxShadow: '0 8px 22px rgba(87, 28, 134, 0.28)',
+                        }}
+                    >
+                        {isGenerating ? `⏳ ${stageText || 'Building Full Pack...'}` : `🚀 Build Full Pack (${totalEstimatedCredits} credits)`}
+                    </button>
                 </div>
 
-                {/* Results Content */}
+                {/* Results Content (only takes space when generating or pack is ready) */}
+                {(isGenerating || pack) && (
                 <div style={{ padding: '16px' }}>
                     {isGenerating && !pack && (
-                        <div style={{ textAlign: 'center', padding: '44px 16px' }}>
+                        <div style={{ textAlign: 'center', padding: '32px 16px' }}>
                             <div className="spinner" style={{ width: '36px', height: '36px', margin: '0 auto 14px' }} />
                             <div style={{ fontSize: '15px', fontWeight: 800, color: '#571c86' }}>{stageText}</div>
                             <div style={{ fontSize: '12.5px', color: '#6b7280', marginTop: '4px' }}>
                                 Building your complete multi-platform launch kit...
                             </div>
-                        </div>
-                    )}
-
-                    {!isGenerating && !pack && (
-                        <div style={{ textAlign: 'center', padding: '32px 16px', color: '#6b7280' }}>
-                            <div style={{ fontSize: '36px', marginBottom: '8px' }}>🚀</div>
-                            <div style={{ fontSize: '15px', fontWeight: 800, color: '#111827', marginBottom: '6px' }}>
-                                Everything You Need to Launch a Video — in One Click
-                            </div>
-                            <p style={{ maxWidth: '540px', margin: '0 auto', fontSize: '13px', lineHeight: 1.55 }}>
-                                Paste a YouTube URL or upload your video above. Pick what you want in your checklist — Crevo extracts real video snapshots &amp; transcript and builds your <strong>Improved + New Concept Thumbnails</strong>, <strong>9:16 Shorts Cover</strong>, <strong>Promo Carousel</strong>, <strong>1080p Captioned Viral Clips</strong>, and <strong>ready-to-post captions for every platform</strong>.
-                            </p>
                         </div>
                     )}
 
@@ -1944,6 +2117,7 @@ Return STRICT JSON only (no markdown fences):
                         </div>
                     )}
                 </div>
+                )}
                 </div>
             </div>
         </div>
