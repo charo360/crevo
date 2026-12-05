@@ -9,7 +9,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from './OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
-import { exportOrShareImage, getApiBaseUrl, isNativeApp } from '../../lib/capacitor';
+import { exportOrShareImage, exportOrShareImages, getApiBaseUrl, isNativeApp } from '../../lib/capacitor';
 
 const resolveApiUrl = (p: string) => `${getApiBaseUrl()}${p}`;
 import { imageUrlToBase64 } from '../../shared/utils/image-utils';
@@ -959,6 +959,94 @@ Return STRICT JSON only (no markdown fences):
         navigator.clipboard?.writeText(txt).then(() => toast.success(`${label} copied!`));
     };
 
+    const [isExportingPack, setIsExportingPack] = useState(false);
+
+    const handleDownloadEntirePack = async () => {
+        if (!pack || isExportingPack) return;
+        const images: { imageUrl: string; filename: string }[] = [];
+        pack.thumbnails.forEach((t, idx) => {
+            if (t.image?.url) {
+                images.push({
+                    imageUrl: t.image.url,
+                    filename: `0${idx + 1}-thumbnail-${t.kind}-16x9.png`,
+                });
+            }
+        });
+        if (pack.shortsCover?.url) {
+            images.push({
+                imageUrl: pack.shortsCover.url,
+                filename: `03-shorts-reels-cover-9x16.png`,
+            });
+        }
+        pack.carouselSlides.forEach((s) => {
+            if (s.image?.url) {
+                images.push({
+                    imageUrl: s.image.url,
+                    filename: `04-carousel-slide-${String(s.slideNumber).padStart(2, '0')}-4x5.png`,
+                });
+            }
+        });
+
+        const copySections: string[] = [
+            `CREVO AI — FULL LAUNCH PACK`,
+            `Topic: ${pack.videoTopic}`,
+            `========================================`,
+            ``,
+            `--- VIRAL YOUTUBE TITLES ---`,
+            ...pack.viralTitles.map((t, i) => `${i + 1}. ${t}`),
+            ``,
+            `--- SHORT-FORM CLIP HOOKS ---`,
+            ...pack.clipHooks.map(
+                (c, i) => `${i + 1}. ${c.title}\n   Hook: ${c.hook}\n   Payoff: ${c.payoff}`
+            ),
+            ``,
+            `--- INSTAGRAM POST ---`,
+            pack.socialPosts.instagram || '',
+            ``,
+            `--- X / TWITTER POST ---`,
+            pack.socialPosts.twitter || '',
+            ``,
+            `--- LINKEDIN POST ---`,
+            pack.socialPosts.linkedin || '',
+            ``,
+            `--- YOUTUBE PINNED COMMENT ---`,
+            pack.socialPosts.youtubePinned || '',
+            ``,
+            `--- HASHTAGS ---`,
+            pack.hashtags.join(' '),
+        ];
+        const fullCopyText = copySections.join('\n');
+
+        if (images.length === 0) {
+            copyText(fullCopyText, 'All launch posts & scripts');
+            return;
+        }
+
+        setIsExportingPack(true);
+        try {
+            const slug = pack.videoTopic
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '')
+                .slice(0, 32) || 'launch-pack';
+            const mode = await exportOrShareImages({
+                images,
+                zipFilename: `crevo-full-pack-${slug}.zip`,
+                shareText: pack.socialPosts.instagram || pack.videoTopic,
+                captionText: fullCopyText,
+            });
+            if (mode === 'shared') {
+                toast.success(`Opened share sheet with all ${images.length} pack visuals!`);
+            } else {
+                toast.success(`Downloaded entire Full Pack (${images.length} visuals + all captions & scripts)!`);
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not bundle launch pack.');
+        } finally {
+            setIsExportingPack(false);
+        }
+    };
+
     const handleExportAsset = async (imageUrl: string, filename: string, shareText?: string) => {
         try {
             await exportOrShareImage({
@@ -1544,24 +1632,50 @@ Return STRICT JSON only (no markdown fences):
                                 </div>
                             )}
 
-                            {/* Clean Tabs */}
-                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderBottom: '1px solid #ede6fa', paddingBottom: '10px' }}>
-                                {pack.thumbnails.length > 0 && (
-                                    <button type="button" onClick={() => setActiveTab('thumbnails')} style={pillStyle(activeTab === 'thumbnails')}>
-                                        🖼️ Thumbnails &amp; Titles
+                            {/* Clean Tabs + 1-Click Download Entire Pack */}
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #ede6fa', paddingBottom: '10px' }}>
+                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                    {pack.thumbnails.length > 0 && (
+                                        <button type="button" onClick={() => setActiveTab('thumbnails')} style={pillStyle(activeTab === 'thumbnails')}>
+                                            🖼️ Thumbnails &amp; Titles
+                                        </button>
+                                    )}
+                                    <button type="button" onClick={() => setActiveTab('shorts')} style={pillStyle(activeTab === 'shorts')}>
+                                        📱 Shorts, Hooks {repurposeJob ? '& MP4 Clips' : ''}
+                                    </button>
+                                    {pack.carouselSlides.length > 0 && (
+                                        <button type="button" onClick={() => setActiveTab('carousel')} style={pillStyle(activeTab === 'carousel')}>
+                                            🎠 Carousel ({pack.carouselSlides.length})
+                                        </button>
+                                    )}
+                                    <button type="button" onClick={() => setActiveTab('promo')} style={pillStyle(activeTab === 'promo')}>
+                                        📣 Social Posts (IG / X / LI / YT)
+                                    </button>
+                                </div>
+                                {!isGenerating && (
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadEntirePack}
+                                        disabled={isExportingPack}
+                                        style={{
+                                            padding: '7px 14px',
+                                            borderRadius: '999px',
+                                            border: 'none',
+                                            background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)',
+                                            color: '#ffffff',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            cursor: isExportingPack ? 'wait' : 'pointer',
+                                            boxShadow: '0 4px 12px rgba(22, 163, 74, 0.25)',
+                                        }}
+                                    >
+                                        {isExportingPack
+                                            ? 'Packing...'
+                                            : isNativeApp()
+                                              ? '💾 Export Entire Pack'
+                                              : '📦 Download Entire Pack (.zip)'}
                                     </button>
                                 )}
-                                <button type="button" onClick={() => setActiveTab('shorts')} style={pillStyle(activeTab === 'shorts')}>
-                                    📱 Shorts, Hooks {repurposeJob ? '& MP4 Clips' : ''}
-                                </button>
-                                {pack.carouselSlides.length > 0 && (
-                                    <button type="button" onClick={() => setActiveTab('carousel')} style={pillStyle(activeTab === 'carousel')}>
-                                        🎠 Carousel ({pack.carouselSlides.length})
-                                    </button>
-                                )}
-                                <button type="button" onClick={() => setActiveTab('promo')} style={pillStyle(activeTab === 'promo')}>
-                                    📣 Social Posts (IG / X / LI / YT)
-                                </button>
                             </div>
 
                             {/* Tab 1: Thumbnails & Viral Titles */}

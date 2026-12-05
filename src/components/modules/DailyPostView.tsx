@@ -403,6 +403,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [createTouches, setCreateTouches] = useState<string[]>([]);
     const [retouchCustomNote, setRetouchCustomNote] = useState<string>('');
     const [showOriginalBefore, setShowOriginalBefore] = useState<boolean>(false);
+    const [comparePercent, setComparePercent] = useState<number>(50);
     const autoSelectedRef = useRef<boolean>(false);
     const recentIdeasRef = useRef<string[]>([]);
     const recentCaptionsRef = useRef<string[]>([]);
@@ -2348,7 +2349,10 @@ or if failed:
                                     {dailyMode === 'retouch' && retouchPhoto && (
                                         <button
                                             type="button"
-                                            onClick={() => setShowOriginalBefore((prev) => !prev)}
+                                            onClick={() => {
+                                                setComparePercent(50);
+                                                setShowOriginalBefore((prev) => !prev);
+                                            }}
                                             style={{
                                                 padding: '7px 11px',
                                                 borderRadius: '9px',
@@ -2360,7 +2364,7 @@ or if failed:
                                                 cursor: 'pointer',
                                             }}
                                         >
-                                            {showOriginalBefore ? '👁️ Viewing Original' : '↔️ Compare Original'}
+                                            {showOriginalBefore ? '↔️ Hide Slider' : '↔️ Before / After'}
                                         </button>
                                     )}
                                     <button
@@ -2438,18 +2442,146 @@ or if failed:
                                         maxHeight: '520px',
                                     }}
                                 >
-                                    <img
-                                        src={showOriginalBefore && retouchPhoto ? retouchPhoto.url : generatedImageUrl}
-                                        alt={showOriginalBefore ? 'Original Uploaded Photo' : 'Generated Daily Social Post'}
-                                        style={{
-                                            maxWidth: '100%',
-                                            maxHeight: '520px',
-                                            objectFit: 'contain',
-                                            display: 'block',
-                                            opacity: isEditing || isUpscaling ? 0.5 : 1,
-                                            transition: 'opacity 0.2s ease',
-                                        }}
-                                    />
+                                    {showOriginalBefore && dailyMode === 'retouch' && retouchPhoto ? (
+                                        <div
+                                            style={{
+                                                position: 'relative',
+                                                display: 'inline-block',
+                                                maxWidth: '100%',
+                                                maxHeight: '520px',
+                                                userSelect: 'none',
+                                                touchAction: 'none',
+                                            }}
+                                        >
+                                            {/* Base layer: After (Retouched) */}
+                                            <img
+                                                src={generatedImageUrl}
+                                                alt="After Retouch"
+                                                draggable={false}
+                                                style={{
+                                                    maxWidth: '100%',
+                                                    maxHeight: '520px',
+                                                    objectFit: 'contain',
+                                                    display: 'block',
+                                                }}
+                                            />
+                                            {/* Top clipped layer: Before (Original) */}
+                                            <img
+                                                src={retouchPhoto.url}
+                                                alt="Before Original"
+                                                draggable={false}
+                                                style={{
+                                                    position: 'absolute',
+                                                    inset: 0,
+                                                    width: '100%',
+                                                    height: '100%',
+                                                    objectFit: 'cover',
+                                                    clipPath: `inset(0 ${100 - comparePercent}% 0 0)`,
+                                                    pointerEvents: 'none',
+                                                }}
+                                            />
+                                            {/* Vertical Divider & Drag Handle */}
+                                            <div
+                                                style={{
+                                                    position: 'absolute',
+                                                    top: 0,
+                                                    bottom: 0,
+                                                    left: `${comparePercent}%`,
+                                                    width: '2px',
+                                                    background: '#ffffff',
+                                                    boxShadow: '0 0 8px rgba(0,0,0,0.6)',
+                                                    transform: 'translateX(-1px)',
+                                                    pointerEvents: 'none',
+                                                }}
+                                            >
+                                                <div
+                                                    style={{
+                                                        position: 'absolute',
+                                                        top: '50%',
+                                                        left: '50%',
+                                                        transform: 'translate(-50%, -50%)',
+                                                        width: '34px',
+                                                        height: '34px',
+                                                        borderRadius: '50%',
+                                                        background: '#ffffff',
+                                                        color: '#571c86',
+                                                        fontWeight: 900,
+                                                        fontSize: '12px',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        boxShadow: '0 2px 10px rgba(0,0,0,0.35)',
+                                                    }}
+                                                >
+                                                    ◀▶
+                                                </div>
+                                            </div>
+                                            {/* Corner Badges */}
+                                            <span
+                                                style={{
+                                                    position: 'absolute',
+                                                    top: '10px',
+                                                    left: '10px',
+                                                    padding: '3px 8px',
+                                                    borderRadius: '999px',
+                                                    background: 'rgba(17,24,39,0.72)',
+                                                    color: '#ffffff',
+                                                    fontSize: '11px',
+                                                    fontWeight: 800,
+                                                    pointerEvents: 'none',
+                                                }}
+                                            >
+                                                BEFORE
+                                            </span>
+                                            <span
+                                                style={{
+                                                    position: 'absolute',
+                                                    top: '10px',
+                                                    right: '10px',
+                                                    padding: '3px 8px',
+                                                    borderRadius: '999px',
+                                                    background: 'rgba(87,28,134,0.85)',
+                                                    color: '#ffffff',
+                                                    fontSize: '11px',
+                                                    fontWeight: 800,
+                                                    pointerEvents: 'none',
+                                                }}
+                                            >
+                                                AFTER ✨
+                                            </span>
+                                            {/* Full-overlay accessible range slider (mouse + touch drag) */}
+                                            <input
+                                                type="range"
+                                                min={0}
+                                                max={100}
+                                                value={comparePercent}
+                                                onChange={(e) => setComparePercent(Number(e.target.value))}
+                                                aria-label="Drag to compare before and after retouch"
+                                                style={{
+                                                    position: 'absolute',
+                                                    inset: 0,
+                                                    width: '100%',
+                                                    height: '100%',
+                                                    opacity: 0,
+                                                    cursor: 'ew-resize',
+                                                    margin: 0,
+                                                }}
+                                            />
+                                        </div>
+                                    ) : (
+                                        <img
+                                            src={generatedImageUrl}
+                                            alt="Generated Daily Social Post"
+                                            style={{
+                                                maxWidth: '100%',
+                                                maxHeight: '520px',
+                                                objectFit: 'contain',
+                                                display: 'block',
+                                                opacity: isEditing || isUpscaling ? 0.5 : 1,
+                                                transition: 'opacity 0.2s ease',
+                                            }}
+                                        />
+                                    )}
                                     {(isEditing || isUpscaling) && (
                                         <div
                                             style={{

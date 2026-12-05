@@ -1615,11 +1615,11 @@ async function generateClipCaptionsAss(
                         content: [
                             {
                                 type: 'text',
-                                text: `Transcribe the spoken words in this ${duration.toFixed(1)}-second audio clip into short, punchy social-media subtitle cues (2 to 5 words per cue).
-Return ONLY valid JSON: {"cues":[{"start":0.0,"end":2.2,"text":"short phrase"}]}.
+                                text: `Transcribe the spoken words in this ${duration.toFixed(1)}-second audio clip into ultra-punchy viral vertical video subtitle cues (2 to 4 words per cue, max 24 characters per cue).
+Return ONLY valid JSON: {"cues":[{"start":0.0,"end":1.6,"text":"SHORT PUNCHY PHRASE"}]}.
 Rules:
-- Timestamps must be in seconds from 0.0 to ${duration.toFixed(1)}.
-- Keep each cue 2-5 words so it looks clean on vertical video.
+- Timestamps must be tight and accurate in seconds from 0.0 to ${duration.toFixed(1)} with no dead-air lag.
+- Keep each cue 2-4 words so big animated captions look crisp like Opus Clip / Submagic on 9:16 vertical video.
 - If there is only music, wind, background noise, or no clear speech, return {"cues":[]}.
 - No markdown fences, no commentary, ONLY JSON.`,
                             },
@@ -1671,41 +1671,52 @@ Rules:
                   );
 
         // ASS colors are &HAABBGGRR (Blue-Green-Red!)
-        let fontSize = Math.round((isVertical ? 48 : 38) * resScale);
-        let primary = '&H0000EAFF';   // Hormozi bright yellow active word
-        let secondary = '&H00FFFFFF'; // White before highlight
+        let baseFontPx = isVertical ? 54 : 40;
+        let baseColor = '&H00FFFFFF';     // Crisp white inactive words
+        let activeColor = '&H0000EAFF';   // Hormozi bright yellow active word
         let outlineColor = '&H00000000';
         let backColor = '&H80000000';
         let borderStyle = 1;
-        let outline = 5;
-        let shadow = 3;
+        let outlinePx = 6;
+        let shadowPx = 3;
         let uppercase = true;
 
-        if (styleKey === 'mrbeast') {
-            fontSize = isVertical ? 52 : 40;
-            primary = '&H00FFFFFF';
-            secondary = '&H000045FF'; // Vivid red-orange pop
+        if (styleKey === 'green') {
+            baseFontPx = isVertical ? 54 : 40;
+            baseColor = '&H00FFFFFF';
+            activeColor = '&H0045FF2E'; // Opus Clip / Hormozi Money Green pop
             outlineColor = '&H00000000';
-            outline = 6;
-            shadow = 3;
+            outlinePx = 6;
+            shadowPx = 3;
+        } else if (styleKey === 'mrbeast') {
+            baseFontPx = isVertical ? 58 : 42;
+            baseColor = '&H00FFFFFF';
+            activeColor = '&H000045FF'; // Vivid red-orange pop
+            outlineColor = '&H00000000';
+            outlinePx = 7;
+            shadowPx = 4;
         } else if (styleKey === 'neon') {
-            fontSize = isVertical ? 48 : 38;
-            primary = '&H00FF9BFF'; // Electric neon purple/pink
-            secondary = '&H00FFFFFF';
-            outlineColor = '&H007A1C57';
-            outline = 5;
-            shadow = 4;
+            baseFontPx = isVertical ? 54 : 40;
+            baseColor = '&H00FFFFFF';
+            activeColor = '&H00FF9BFF'; // Electric neon purple/pink
+            outlineColor = '&H00581C87';
+            outlinePx = 6;
+            shadowPx = 4;
         } else if (styleKey === 'minimal') {
-            fontSize = isVertical ? 40 : 34;
-            primary = '&H00FFFFFF';
-            secondary = '&H00D8D8D8';
+            baseFontPx = isVertical ? 42 : 34;
+            baseColor = '&H00FFFFFF';
+            activeColor = '&H00FFFFFF';
             outlineColor = '&H99000000';
             backColor = '&H99000000';
             borderStyle = 3; // Opaque pill box background
-            outline = 10;
-            shadow = 0;
+            outlinePx = 10;
+            shadowPx = 0;
             uppercase = false;
         }
+
+        const fontSize = Math.round(baseFontPx * resScale);
+        const outline = Math.max(2, Math.round(outlinePx * resScale));
+        const shadow = Math.round(shadowPx * resScale);
 
         const header = `[Script Info]
 ScriptType: v4.00+
@@ -1715,28 +1726,44 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Viral,DejaVu Sans,${fontSize},${primary},${secondary},${outlineColor},${backColor},-1,0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${alignment},40,40,${marginV},1
+Style: Viral,DejaVu Sans,${fontSize},${baseColor},${activeColor},${outlineColor},${backColor},-1,0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${alignment},56,56,${marginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
-        // Build word-by-word karaoke highlight (\kf) so each word pops as it is spoken
-        const lines = validCues.map((c) => {
+        // Build Opus-Clip / Submagic style word-by-word active pop-in highlight with snappy entrance bounce
+        const lines = [];
+        for (const c of validCues) {
             const rawText = uppercase ? c.text.toUpperCase() : c.text;
             const words = rawText.split(/\s+/).filter(Boolean);
-            const totalCs = Math.max(15, Math.round((c.end - c.start) * 100));
-            const totalChars = words.reduce((acc, w) => acc + Math.max(2, w.length), 0) || 1;
-            const karaokeText =
-                styleKey === 'minimal' || words.length <= 1
-                    ? rawText
-                    : words
-                          .map((w) => {
-                              const wCs = Math.max(8, Math.round((Math.max(2, w.length) / totalChars) * totalCs));
-                              return `{\\kf${wCs}}${w}`;
-                          })
-                          .join(' ');
-            return `Dialogue: 0,${formatAssTime(c.start)},${formatAssTime(c.end)},Viral,,0,0,0,,${karaokeText}`;
-        });
+            if (styleKey === 'minimal' || words.length <= 1) {
+                const anim = styleKey === 'minimal' ? '{\\fad(60,40)}' : '{\\fscx88\\fscy88\\t(0,85,\\fscx100\\fscy100)}';
+                lines.push(`Dialogue: 0,${formatAssTime(c.start)},${formatAssTime(c.end)},Viral,,0,0,0,,${anim}${rawText}`);
+                continue;
+            }
+
+            const totalDur = Math.max(0.2, c.end - c.start);
+            const totalWeight = words.reduce((acc, w) => acc + Math.max(2, w.length), 0) || 1;
+            let cursor = c.start;
+
+            for (let wi = 0; wi < words.length; wi++) {
+                const wDur = (Math.max(2, words[wi].length) / totalWeight) * totalDur;
+                const wStart = cursor;
+                const wEnd = wi === words.length - 1 ? c.end : Math.min(c.end, cursor + wDur);
+                cursor = wEnd;
+
+                // On the very first word of the cue, add a crisp pop-in scale bounce; highlight ONLY the active word in bold activeColor
+                const cueIntro = wi === 0 ? '{\\fscx90\\fscy90\\t(0,75,\\fscx100\\fscy100)}' : '';
+                const rendered = words
+                    .map((w, idx) =>
+                        idx === wi
+                            ? `{\\1c${activeColor}\\fscx112\\fscy112\\t(0,80,\\fscx104\\fscy104)}${w}{\\1c${baseColor}\\fscx100\\fscy100}`
+                            : w
+                    )
+                    .join(' ');
+                lines.push(`Dialogue: 0,${formatAssTime(wStart)},${formatAssTime(wEnd)},Viral,,0,0,0,,${cueIntro}${rendered}`);
+            }
+        }
         fs.writeFileSync(assPath, header + lines.join('\n') + '\n', 'utf8');
         return assPath;
     } catch (err) {
@@ -2344,6 +2371,18 @@ app.post('/api/video/clip', requireAuth, async (req, res) => {
             filterParts.push(
                 `[top_v][bot_v]vstack=inputs=2,drawbox=x=0:y=${halfH - 2}:w=${outputWidth}:h=4:color=black@0.85:t=fill${postChain}[v]`
             );
+        } else if (normalizedCrop === 'blur_fit' && outputHeight > outputWidth) {
+            // Cinematic Full-Frame Blur Fit: full uncropped 16:9 frame centered over a silky blurred vertical backdrop
+            filterParts.push(`[0:v]split=2[bg_raw][fg_raw]`);
+            filterParts.push(
+                `[bg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight},boxblur=26:5,eq=brightness=-0.12[bg_v]`
+            );
+            filterParts.push(
+                `[fg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:flags=lanczos[fg_v]`
+            );
+            filterParts.push(
+                `[bg_v][fg_v]overlay=(W-w)/2:(H-h)/2${postChain}[v]`
+            );
         } else {
             let cropExpr = `crop=${outputWidth}:${outputHeight}`;
             if (normalizedCrop === 'left') {
@@ -2512,6 +2551,17 @@ async function renderClipToLibraryFile({
             );
             filterParts.push(
                 `[top_v][bot_v]vstack=inputs=2,drawbox=x=0:y=${halfH - 2}:w=${outputWidth}:h=4:color=black@0.85:t=fill${postChain}[v]`
+            );
+        } else if (normalizedCrop === 'blur_fit' && outputHeight > outputWidth) {
+            filterParts.push(`[0:v]split=2[bg_raw][fg_raw]`);
+            filterParts.push(
+                `[bg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight},boxblur=26:5,eq=brightness=-0.12[bg_v]`
+            );
+            filterParts.push(
+                `[fg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:flags=lanczos[fg_v]`
+            );
+            filterParts.push(
+                `[bg_v][fg_v]overlay=(W-w)/2:(H-h)/2${postChain}[v]`
             );
         } else {
             let cropExpr = `crop=${outputWidth}:${outputHeight}`;

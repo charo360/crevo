@@ -160,8 +160,8 @@ export interface RepurposeJob {
     updated_at: string;
 }
 
-export type CropMode = 'center' | 'split_podcast' | 'left' | 'right';
-export type CaptionStyle = 'hormozi' | 'mrbeast' | 'neon' | 'minimal';
+export type CropMode = 'center' | 'split_podcast' | 'blur_fit' | 'left' | 'right';
+export type CaptionStyle = 'hormozi' | 'green' | 'mrbeast' | 'neon' | 'minimal';
 export type CaptionPosition = 'bottom' | 'middle' | 'top';
 
 export interface ClipGenerationOptions {

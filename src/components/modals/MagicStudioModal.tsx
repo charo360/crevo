@@ -16,7 +16,20 @@ export const MagicStudioModal: FC<MagicStudioModalProps> = ({ image, onConfirm, 
 
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const imageRef = useRef<HTMLImageElement>(null);
+    const promptInputRef = useRef<HTMLInputElement>(null);
     const isDrawing = useRef(false);
+
+    const applyQuickPreset = (text: string, focusCursorOffset?: number) => {
+        setPrompt(text);
+        requestAnimationFrame(() => {
+            const el = promptInputRef.current;
+            if (!el) return;
+            el.focus();
+            if (typeof focusCursorOffset === 'number') {
+                el.setSelectionRange(focusCursorOffset, focusCursorOffset);
+            }
+        });
+    };
 
     // History for undo/redo
     const history = useRef<ImageData[]>([]);
@@ -284,11 +297,93 @@ export const MagicStudioModal: FC<MagicStudioModalProps> = ({ image, onConfirm, 
                             <span>Redo</span>
                         </button>
                     </div>
-                    <div className="prompt-input-wrapper">
+                    <div className="prompt-input-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const prefix = 'Keep 100% of the photo, person, lighting, and layout identical — replace ONLY the text cleanly with exact spelling: "';
+                                    applyQuickPreset(`${prefix}"`, prefix.length);
+                                }}
+                                style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '999px',
+                                    border: '1px solid #d8ccf0',
+                                    background: '#faf5ff',
+                                    color: '#571c86',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                ✏️ Fix / Swap Text
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    applyQuickPreset(
+                                        'Boost subject rim lighting, punchy contrast, and clarity while keeping 100% of the exact person, face, and text identical.'
+                                    )
+                                }
+                                style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '999px',
+                                    border: '1px solid #e5e7eb',
+                                    background: '#ffffff',
+                                    color: '#374151',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                ✨ Boost Pop
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    applyQuickPreset(
+                                        'Declutter and clean distractions from the background while keeping 100% of the exact person, outfit, and foreground identical.'
+                                    )
+                                }
+                                style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '999px',
+                                    border: '1px solid #e5e7eb',
+                                    background: '#ffffff',
+                                    color: '#374151',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                🧹 Clean BG
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    applyQuickPreset(
+                                        'Add subtle luminous glass-skin glow and soft editorial beauty polish while keeping 100% of the exact real face, eyes, hair, and background identical.'
+                                    )
+                                }
+                                style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '999px',
+                                    border: '1px solid #e5e7eb',
+                                    background: '#ffffff',
+                                    color: '#374151',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                💎 Glass Skin
+                            </button>
+                        </div>
                         <input
+                            ref={promptInputRef}
                             type="text"
                             className="prompt-input"
-                            placeholder="Describe your edit... e.g., 'add a birthday hat'"
+                            placeholder="Describe your edit... e.g., 'fix text to say STOP DOING THIS'"
                             value={prompt}
                             onChange={(e) => setPrompt(e.target.value)}
                         />
