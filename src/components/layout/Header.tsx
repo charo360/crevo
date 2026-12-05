@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Platform } from '../../types';
 import { PLATFORM_CONFIGS, PLATFORM_ORDER } from '../../constants';
 import { useAuth } from '../../contexts/AuthContext';
-import { isAppShellMode } from '../../lib/capacitor';
+import { isAppShellMode, isNativeApp } from '../../lib/capacitor';
 
 interface HeaderProps {
     platform: Platform;
@@ -635,6 +635,34 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                                         </svg>
                                         <span>Profile Settings</span>
                                     </Link>
+
+                                    {isNativeApp() && (
+                                        <button
+                                            type="button"
+                                            className="user-menu-item-button"
+                                            onClick={() => {
+                                                setUserMenuOpen(false);
+                                                window.location.reload();
+                                            }}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '12px',
+                                                width: '100%',
+                                                padding: '12px 16px',
+                                                background: 'transparent',
+                                                border: 'none',
+                                                color: '#571c86',
+                                                fontSize: '14px',
+                                                fontWeight: 600,
+                                                cursor: 'pointer',
+                                                textAlign: 'left',
+                                            }}
+                                        >
+                                            <span style={{ fontSize: '16px', width: '20px', textAlign: 'center' }}>🔄</span>
+                                            <span>Refresh App</span>
+                                        </button>
+                                    )}
                                     
                                     <div style={{
                                         height: '1px',

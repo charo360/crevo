@@ -5,6 +5,9 @@ const config: CapacitorConfig = {
   appName: 'Crevo AI',
   webDir: 'dist',
   server: {
+    url: 'https://crevo.app',
+    cleartext: false,
+    errorPath: 'offline.html',
     androidScheme: 'https',
     allowNavigation: ['crevo.app', '*.crevo.app'],
   },
