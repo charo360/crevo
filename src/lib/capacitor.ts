@@ -237,7 +237,8 @@ export function initNativeApp(): void {
     if (initialized || !Capacitor.isNativePlatform()) return;
     initialized = true;
 
-    // Use dark status bar icons over the light app header for crisp contrast on Android 15/16 edge-to-edge
+    // Keep WebView below status bar with crisp dark status bar icons over the light app header
+    StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
     StatusBar.setStyle({ style: Style.Light }).catch(() => {});
     StatusBar.setBackgroundColor({ color: '#ffffff' }).catch(() => {});
 

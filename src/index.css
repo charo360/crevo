@@ -2837,15 +2837,20 @@ input[type="color"]::-moz-color-swatch {
 
     /* Header Mobile */
     .app-header {
-        height: 56px;
+        height: auto;
+        min-height: 56px;
+        padding-top: env(safe-area-inset-top, 0px);
         overflow: visible !important;
     }
 
     .header-container {
-        padding: 0 8px;
+        padding: 0 10px;
         gap: 6px;
         overflow: visible !important;
         height: 56px;
+        width: 100%;
+        max-width: 100vw;
+        box-sizing: border-box;
     }
     
     .sidebar-toggle-btn {
@@ -2883,9 +2888,7 @@ input[type="color"]::-moz-color-swatch {
     }
 
     .header-home-link {
-        padding: 6px 10px;
-        font-size: 0.8rem;
-        gap: 6px;
+        display: none;
     }
 
     .header-home-link svg {
@@ -3058,9 +3061,9 @@ input[type="color"]::-moz-color-swatch {
         font-size: 1rem;
     }
 
-    /* Compact Help Guide FAB (above mobile bottom nav) */
+    /* Compact Help Guide FAB (cleanly above mobile bottom nav + safe area) */
     .assistant-fab {
-        bottom: 80px;
+        bottom: calc(88px + env(safe-area-inset-bottom, 0px));
         right: 14px;
         width: 40px;
         height: 40px;
@@ -3188,11 +3191,20 @@ input[type="color"]::-moz-color-swatch {
 @media (max-width: 480px) {
     /* Header */
     .app-header {
-        height: 56px;
+        height: auto;
+        min-height: 56px;
+        padding-top: env(safe-area-inset-top, 0px);
     }
 
     .header-container {
         padding: 0 8px;
+        gap: 5px;
+    }
+
+    .header-full-pack-btn {
+        padding: 6px 10px !important;
+        font-size: 11px !important;
+        margin-right: 4px !important;
     }
 
     .main-content {
@@ -3234,9 +3246,7 @@ input[type="color"]::-moz-color-swatch {
     }
 
     .header-home-link {
-        padding: 6px 8px;
-        font-size: 0.75rem;
-        gap: 5px;
+        display: none;
     }
 
     .header-home-link svg {

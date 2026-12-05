@@ -277,12 +277,13 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                 {onOpenLaunchPack && (
                     <button
                         type="button"
+                        className="header-full-pack-btn"
                         onClick={onOpenLaunchPack}
                         title="Generate 2 Thumbnails + 3 Viral Titles + Shorts Cover + Promo Post in 1 click"
                         style={{
                             marginLeft: 'auto',
-                            marginRight: user ? '8px' : '0',
-                            padding: '7px 13px',
+                            marginRight: user ? '6px' : '0',
+                            padding: '7px 12px',
                             borderRadius: '999px',
                             border: 'none',
                             background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
