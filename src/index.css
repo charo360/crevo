@@ -3426,8 +3426,9 @@ input[type="color"]::-moz-color-swatch {
   }
 
   /* Add comfortable bottom clearance so content never hides behind bottom nav */
-  .app-container {
-    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  .app-container,
+  .profile-page {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
   }
 
   .repurpose-module {

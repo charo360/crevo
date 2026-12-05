@@ -50,102 +50,117 @@ export const LibraryPage: FC = () => {
     const filtered = items.filter((item) => (filter === 'all' ? true : item.type === filter));
 
     return (
-        <div style={{ minHeight: '100vh', background: '#f8f6fc', color: '#111827', fontFamily: 'Inter, sans-serif' }}>
+        <div style={{ minHeight: '100dvh', background: '#f8f6fc', color: '#111827', fontFamily: 'Inter, sans-serif' }}>
             <header
                 style={{
                     background: '#ffffff',
                     borderBottom: '1px solid #e5e7eb',
-                    padding: '14px 24px',
+                    padding: '12px 16px',
                     display: 'flex',
-                    flexWrap: 'wrap',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: '12px',
+                    gap: '10px',
                     position: 'sticky',
                     top: 0,
                     zIndex: 40,
                 }}
             >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                    <h1 style={{ fontSize: '18px', fontWeight: 800, margin: 0, whiteSpace: 'nowrap', color: '#111827' }}>
+                        My Library
+                    </h1>
                     <span
                         style={{
-                            padding: '5px 10px',
-                            borderRadius: '8px',
-                            background: 'linear-gradient(135deg, #571c86, #7e22ce)',
-                            color: '#ffffff',
-                            fontWeight: 800,
-                            fontSize: '13px',
+                            padding: '3px 8px',
+                            borderRadius: '999px',
+                            background: '#f3e8ff',
+                            color: '#571c86',
+                            fontWeight: 700,
+                            fontSize: '11px',
+                            whiteSpace: 'nowrap',
                         }}
                     >
-                        MY LIBRARY
+                        {retentionDays}-day cloud
                     </span>
-                    <h1 style={{ fontSize: '18px', fontWeight: 800, margin: 0 }}>Recent Work ({retentionDays}-Day Storage)</h1>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                     <button
                         type="button"
                         onClick={load}
                         disabled={loading}
+                        aria-label="Refresh library"
                         style={{
-                            padding: '8px 14px',
-                            borderRadius: '10px',
+                            padding: '7px 11px',
+                            borderRadius: '9px',
                             border: '1px solid #d8ccf0',
                             background: '#ffffff',
                             color: '#571c86',
-                            fontWeight: 600,
-                            fontSize: '13px',
-                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '12.5px',
+                            cursor: loading ? 'wait' : 'pointer',
+                            whiteSpace: 'nowrap',
                         }}
                     >
-                        {loading ? 'Loading...' : '↻ Refresh'}
+                        {loading ? '…' : '↻ Refresh'}
                     </button>
                     <Link
                         to="/dashboard"
                         style={{
-                            padding: '8px 16px',
-                            borderRadius: '10px',
+                            padding: '7px 12px',
+                            borderRadius: '9px',
                             background: '#571c86',
                             color: '#ffffff',
-                            fontWeight: 600,
-                            fontSize: '13px',
+                            fontWeight: 700,
+                            fontSize: '12.5px',
                             textDecoration: 'none',
+                            whiteSpace: 'nowrap',
                         }}
                     >
-                        ← Back to Studio
+                        ← Studio
                     </Link>
                 </div>
             </header>
 
-            <main style={{ maxWidth: '1220px', margin: '0 auto', padding: '24px' }}>
-                {/* Auto-expiry notice */}
+            <main
+                style={{
+                    maxWidth: '1220px',
+                    margin: '0 auto',
+                    padding: '14px 14px calc(104px + env(safe-area-inset-bottom, 0px))',
+                }}
+            >
+                {/* Compact Auto-expiry notice */}
                 <div
                     style={{
                         background: '#f5eeff',
-                        border: '1px solid #d8ccf0',
-                        borderRadius: '14px',
-                        padding: '14px 18px',
-                        marginBottom: '20px',
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '10px',
-                        fontSize: '14px',
-                        color: '#3b0764',
+                        border: '1px solid #e2d4f8',
+                        borderRadius: '11px',
+                        padding: '9px 12px',
+                        marginBottom: '12px',
+                        fontSize: '12px',
+                        lineHeight: 1.4,
+                        color: '#4c1d95',
                     }}
                 >
-                    <span>
-                        ⏳ <strong>Temporary Cloud Storage:</strong> Your generated thumbnails, resized images, and viral clips are automatically saved here for <strong>{retentionDays} days</strong>, then permanently deleted. Download anything you want to keep!
-                    </span>
+                    ⏳ <strong>Auto-saved for {retentionDays} days</strong> — download anything you want to keep permanently.
                 </div>
 
-                {/* Filter Tabs */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '20px' }}>
+                {/* Single-Row Segmented Filter Control */}
+                <div
+                    style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                        gap: '4px',
+                        background: '#ece6f7',
+                        padding: '4px',
+                        borderRadius: '12px',
+                        marginBottom: '14px',
+                    }}
+                >
                     {[
-                        { id: 'all', label: `All (${items.length})` },
-                        { id: 'thumbnail', label: `Thumbnails (${items.filter((i) => i.type === 'thumbnail').length})` },
-                        { id: 'resize', label: `Resized (${items.filter((i) => i.type === 'resize').length})` },
-                        { id: 'clip', label: `Viral Clips (${items.filter((i) => i.type === 'clip').length})` },
+                        { id: 'all', label: 'All', count: items.length },
+                        { id: 'thumbnail', label: 'Thumbs', count: items.filter((i) => i.type === 'thumbnail').length },
+                        { id: 'resize', label: 'Resized', count: items.filter((i) => i.type === 'resize').length },
+                        { id: 'clip', label: 'Clips', count: items.filter((i) => i.type === 'clip').length },
                     ].map((t) => {
                         const active = filter === t.id;
                         return (
@@ -154,49 +169,61 @@ export const LibraryPage: FC = () => {
                                 type="button"
                                 onClick={() => setFilter(t.id as any)}
                                 style={{
-                                    padding: '8px 15px',
-                                    borderRadius: '10px',
-                                    border: active ? 'none' : '1px solid #e5e7eb',
-                                    background: active ? '#571c86' : '#ffffff',
-                                    color: active ? '#ffffff' : '#374151',
+                                    padding: '8px 4px',
+                                    borderRadius: '9px',
+                                    border: 'none',
+                                    background: active ? '#571c86' : 'transparent',
+                                    color: active ? '#ffffff' : '#4b5563',
                                     fontWeight: 700,
-                                    fontSize: '13px',
+                                    fontSize: '12px',
                                     cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    boxShadow: active ? '0 2px 6px rgba(87, 28, 134, 0.25)' : 'none',
+                                    transition: 'all 0.15s ease',
                                 }}
                             >
-                                {t.label}
+                                {t.label} ({t.count})
                             </button>
                         );
                     })}
                 </div>
 
                 {loading && items.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '4rem', color: '#6b7280' }}>Loading your saved work...</div>
+                    <div style={{ textAlign: 'center', padding: '3rem 1rem', color: '#6b7280', fontSize: '14px' }}>
+                        Loading your saved work...
+                    </div>
                 ) : filtered.length === 0 ? (
                     <div
                         style={{
                             background: '#ffffff',
                             border: '1px solid #e5e7eb',
                             borderRadius: '16px',
-                            padding: '3.5rem 1.5rem',
+                            padding: '28px 18px',
                             textAlign: 'center',
+                            boxShadow: '0 4px 16px rgba(87, 28, 134, 0.04)',
                         }}
                     >
-                        <div style={{ fontSize: '36px', marginBottom: '10px' }}>🗂️</div>
-                        <h2 style={{ margin: '0 0 8px', fontSize: '20px', fontWeight: 800 }}>No saved items yet</h2>
-                        <p style={{ margin: '0 0 20px', color: '#6b7280', fontSize: '14px' }}>
-                            Generate a YouTube thumbnail, smart resize an image, or create viral clips in Crevo Studio — they'll appear here automatically for {retentionDays} days.
+                        <div style={{ fontSize: '36px', marginBottom: '8px' }}>🗂️</div>
+                        <h2 style={{ margin: '0 0 6px', fontSize: '18px', fontWeight: 800, color: '#111827' }}>
+                            No saved items yet
+                        </h2>
+                        <p style={{ margin: '0 auto 18px', maxWidth: '340px', color: '#6b7280', fontSize: '13.5px', lineHeight: 1.5 }}>
+                            Your thumbnails, carousels, resized images, and viral clips appear here automatically for {retentionDays} days.
                         </p>
                         <Link
                             to="/dashboard"
                             style={{
                                 display: 'inline-block',
                                 padding: '11px 20px',
-                                borderRadius: '10px',
-                                background: '#571c86',
+                                borderRadius: '11px',
+                                background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
                                 color: '#ffffff',
-                                fontWeight: 700,
+                                fontWeight: 800,
+                                fontSize: '14px',
                                 textDecoration: 'none',
+                                boxShadow: '0 6px 16px rgba(87, 28, 134, 0.25)',
                             }}
                         >
                             Open Crevo Studio →
@@ -206,8 +233,8 @@ export const LibraryPage: FC = () => {
                     <div
                         style={{
                             display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-                            gap: '18px',
+                            gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+                            gap: '14px',
                         }}
                     >
                         {filtered.map((item) => {
