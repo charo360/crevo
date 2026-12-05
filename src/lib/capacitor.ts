@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -8,6 +9,32 @@ import { createZipBlob, imageUrlToUint8Array, ZipEntryInput } from '../shared/ut
 
 const DEFAULT_NATIVE_API_URL = 'https://crevo.app';
 const SHARED_TEXT_STORAGE_KEY = 'crevo.sharedText';
+const NATIVE_AUTH_TOKEN_STORAGE_KEY = 'crevo.pendingNativeAuthToken';
+
+export async function openNativeGoogleSignIn(referralCode?: string | null): Promise<void> {
+    const baseUrl = getApiBaseUrl() || DEFAULT_NATIVE_API_URL;
+    const qs = referralCode ? `?ref=${encodeURIComponent(referralCode)}` : '';
+    await Browser.open({
+        url: `${baseUrl}/api/auth/google/mobile-start${qs}`,
+        presentationStyle: 'popover',
+    });
+}
+
+export function consumePendingNativeAuthToken(): { token: string; isNewUser: boolean } | null {
+    if (typeof window === 'undefined') return null;
+    try {
+        const raw = window.localStorage.getItem(NATIVE_AUTH_TOKEN_STORAGE_KEY);
+        if (!raw) return null;
+        window.localStorage.removeItem(NATIVE_AUTH_TOKEN_STORAGE_KEY);
+        const parsed = JSON.parse(raw);
+        if (parsed?.token) {
+            return { token: String(parsed.token), isNewUser: Boolean(parsed.isNewUser) };
+        }
+    } catch {
+        // Ignore storage errors
+    }
+    return null;
+}
 
 export function isNativeApp(): boolean {
     return Capacitor.isNativePlatform();
@@ -213,6 +240,34 @@ export function initNativeApp(): void {
     // Use dark status bar icons over the light app header for crisp contrast on Android 15/16 edge-to-edge
     StatusBar.setStyle({ style: Style.Light }).catch(() => {});
     StatusBar.setBackgroundColor({ color: '#ffffff' }).catch(() => {});
+
+    // Handle deep-link callback from Chrome Custom Tab Google Sign-In (crevo://auth?token=...)
+    CapApp.addListener('appUrlOpen', ({ url }) => {
+        if (!url || !url.startsWith('crevo://auth')) return;
+        try {
+            const parsed = new URL(url);
+            const token = parsed.searchParams.get('token') || '';
+            const isNewUser = parsed.searchParams.get('new') === '1';
+            if (token) {
+                Browser.close().catch(() => {});
+                try {
+                    window.localStorage.setItem(
+                        NATIVE_AUTH_TOKEN_STORAGE_KEY,
+                        JSON.stringify({ token, isNewUser })
+                    );
+                } catch {
+                    // ignore
+                }
+                window.dispatchEvent(
+                    new CustomEvent('crevo:native-auth', {
+                        detail: { token, isNewUser },
+                    })
+                );
+            }
+        } catch (err) {
+            console.warn('Could not parse native auth deep link:', err);
+        }
+    }).catch(() => {});
 
     // Handle Android hardware back button cleanly
     CapApp.addListener('backButton', ({ canGoBack }) => {

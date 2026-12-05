@@ -480,6 +480,152 @@ app.get('/api/auth/google/config', (_req, res) => {
     });
 });
 
+// Mobile Native App Google Sign-In Bridge (runs in Chrome Custom Tab on authorized https://crevo.app origin,
+// then hands our signed Crevo JWT back to the Android app via crevo://auth?token=...)
+app.get('/api/auth/google/mobile-start', (req, res) => {
+    const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+    const referralCode = String(req.query?.ref || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+    if (!clientId) {
+        return res.status(503).send('Google Sign-In is not configured.');
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign in to Crevo AI</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: linear-gradient(160deg, #1b092e 0%, #42126b 55%, #6d28d9 100%);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 380px;
+      background: #ffffff;
+      color: #111827;
+      border-radius: 22px;
+      padding: 30px 24px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
+    .logo {
+      width: 64px;
+      height: 64px;
+      border-radius: 16px;
+      margin: 0 auto 14px;
+      display: block;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 800; color: #111827; }
+    p { margin: 0 0 22px; font-size: 13.5px; color: #6b7280; line-height: 1.45; }
+    #gbtn { display: flex; justify-content: center; min-height: 46px; }
+    #status { margin-top: 16px; font-size: 13px; font-weight: 600; color: #571c86; min-height: 20px; }
+    #err { margin-top: 12px; font-size: 13px; font-weight: 600; color: #dc2626; display: none; }
+    .return-btn {
+      display: none;
+      margin-top: 16px;
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 12px;
+      background: #571c86;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 800;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img src="/icon-192.png" alt="Crevo AI" class="logo" />
+    <h1>Continue to Crevo AI</h1>
+    <p>Choose your Google account below to sign right into the Crevo AI app.</p>
+    <div id="gbtn"></div>
+    <div id="status">Loading Google Sign-In...</div>
+    <div id="err"></div>
+    <a id="returnBtn" class="return-btn" href="#">Open Crevo AI App</a>
+  </div>
+  <script>
+    var CLIENT_ID = ${JSON.stringify(clientId)};
+    var REF_CODE = ${JSON.stringify(referralCode)};
+    var statusEl = document.getElementById('status');
+    var errEl = document.getElementById('err');
+    var returnBtn = document.getElementById('returnBtn');
+
+    function showError(msg) {
+      statusEl.textContent = '';
+      errEl.textContent = msg;
+      errEl.style.display = 'block';
+    }
+
+    async function handleCredential(response) {
+      if (!response || !response.credential) {
+        showError('Google did not return a sign-in token. Please tap the button again.');
+        return;
+      }
+      errEl.style.display = 'none';
+      statusEl.textContent = 'Signing you in...';
+      try {
+        var payload = { credential: response.credential };
+        if (REF_CODE) payload.referralCode = REF_CODE;
+        var res = await fetch('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        var data = await res.json();
+        if (!res.ok || !data.token) {
+          throw new Error(data.error || 'Could not complete Google Sign-In.');
+        }
+        var deepLink = 'crevo://auth?token=' + encodeURIComponent(data.token) + '&new=' + (data.isNewUser ? '1' : '0');
+        statusEl.textContent = 'Signed in! Returning to Crevo AI...';
+        returnBtn.href = deepLink;
+        returnBtn.style.display = 'block';
+        window.location.href = deepLink;
+      } catch (e) {
+        showError(e.message || 'Sign-in failed. Please try again.');
+      }
+    }
+
+    function initGoogle() {
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+        setTimeout(initGoogle, 120);
+        return;
+      }
+      statusEl.textContent = '';
+      window.google.accounts.id.initialize({
+        client_id: CLIENT_ID,
+        callback: handleCredential,
+        auto_select: false
+      });
+      window.google.accounts.id.renderButton(document.getElementById('gbtn'), {
+        type: 'standard',
+        theme: 'filled_blue',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'pill',
+        width: 280
+      });
+      try { window.google.accounts.id.prompt(); } catch (_) {}
+    }
+
+    window.addEventListener('load', initGoogle);
+  </script>
+</body>
+</html>`);
+});
+
 app.post('/api/auth/google', async (req, res) => {
     try {
         const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();

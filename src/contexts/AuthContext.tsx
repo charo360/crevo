@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, FC, useCallback 
 import { apiRequest, getAuthToken, setAuthToken } from '../lib/api';
 import { getStoredReferralCode, clearStoredReferralCode } from '../lib/affiliate';
 import { getUserCredits, CreditBalance } from '../services/payments/creditService';
+import { consumePendingNativeAuthToken } from '../lib/capacitor';
 
 export interface AuthUser {
     id: string;
@@ -59,30 +60,51 @@ export const AuthProvider: FC<{ children: React.ReactNode }> = ({ children }) =>
         }
     }, [user?.id]);
 
+    const applySessionToken = useCallback(async (token: string) => {
+        setAuthToken(token);
+        try {
+            const data = await apiRequest<{ user: AuthUser }>('/api/auth/me');
+            setUser(data.user);
+            setSession({ access_token: token, user: data.user });
+            clearStoredReferralCode();
+            return true;
+        } catch (err) {
+            console.warn('Session token invalid or expired:', err);
+            setAuthToken(null);
+            setSession(null);
+            setUser(null);
+            return false;
+        }
+    }, []);
+
     useEffect(() => {
         const initializeAuth = async () => {
-            const token = getAuthToken();
+            const pendingNative = consumePendingNativeAuthToken();
+            const token = pendingNative?.token || getAuthToken();
             if (!token) {
                 setLoading(false);
                 return;
             }
-
-            try {
-                const data = await apiRequest<{ user: AuthUser }>('/api/auth/me');
-                setUser(data.user);
-                setSession({ access_token: token, user: data.user });
-            } catch (err) {
-                console.warn('Stored session invalid or expired:', err);
-                setAuthToken(null);
-                setSession(null);
-                setUser(null);
-            } finally {
-                setLoading(false);
-            }
+            await applySessionToken(token);
+            setLoading(false);
         };
 
         initializeAuth();
-    }, []);
+
+        const handleNativeAuth = (event: Event) => {
+            const detail = (event as CustomEvent<{ token?: string; isNewUser?: boolean }>).detail;
+            const pending = consumePendingNativeAuthToken();
+            const token = detail?.token || pending?.token;
+            if (token) {
+                applySessionToken(token);
+            }
+        };
+
+        window.addEventListener('crevo:native-auth', handleNativeAuth);
+        return () => {
+            window.removeEventListener('crevo:native-auth', handleNativeAuth);
+        };
+    }, [applySessionToken]);
 
     useEffect(() => {
         if (user?.id) {
