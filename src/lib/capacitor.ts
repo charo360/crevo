@@ -13,6 +13,23 @@ export function isNativeApp(): boolean {
     return Capacitor.isNativePlatform();
 }
 
+/**
+ * True when running inside the Capacitor native Android/iOS app OR an installed standalone PWA
+ * (where users expect a real mobile app experience rather than a marketing website landing page).
+ */
+export function isAppShellMode(): boolean {
+    if (Capacitor.isNativePlatform()) return true;
+    if (typeof window === 'undefined') return false;
+    try {
+        return (
+            window.matchMedia?.('(display-mode: standalone)')?.matches === true ||
+            (window.navigator as any)?.standalone === true
+        );
+    } catch {
+        return false;
+    }
+}
+
 export function getApiBaseUrl(): string {
     const envUrl = (import.meta.env.VITE_API_URL || '').trim();
     if (envUrl) return envUrl.replace(/\/$/, '');

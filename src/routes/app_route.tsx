@@ -9,6 +9,8 @@ import { ProtectedRoute } from '../components/ProtectedRoute';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { RouteSEO } from '../components/SEO';
 import { AppRoutePaths } from './paths';
+import { isAppShellMode } from '../lib/capacitor';
+import { NativeWelcomePage } from '../pages/NativeWelcomePage';
 
 // ==================== Lazy Loading Components ====================
 // Public Pages
@@ -122,13 +124,15 @@ const LoadingFallback: FC = () => (
 
 // ==================== App Routes Component ====================
 export const AppRoutes: FC = () => {
+  const isAppMode = isAppShellMode();
+
   return (
     <ErrorBoundary>
       <RouteSEO />
       <Suspense fallback={<LoadingFallback />}>
         <Routes>
-          {/* Public Routes */}
-          <Route path={AppRoutePaths.home} element={<LandingPage />} />
+          {/* Root Entry: Native Android / Installed PWA opens straight into App Welcome / Studio, Web opens Landing Page */}
+          <Route path={AppRoutePaths.home} element={isAppMode ? <NativeWelcomePage /> : <LandingPage />} />
           <Route path="/privacy" element={<PrivacyPolicyPage />} />
           <Route path="/terms" element={<TermsPage />} />
           <Route path="/contact" element={<ContactPage />} />

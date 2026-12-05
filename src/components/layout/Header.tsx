@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Platform } from '../../types';
 import { PLATFORM_CONFIGS, PLATFORM_ORDER } from '../../constants';
 import { useAuth } from '../../contexts/AuthContext';
+import { isAppShellMode } from '../../lib/capacitor';
 
 interface HeaderProps {
     platform: Platform;
@@ -120,12 +121,12 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                     </button>
                 )}
                 <div className="header-left">
-                    {/* Home Link */}
+                    {/* Home Link (stays inside Studio in native app / PWA) */}
                     <Link 
-                        to="/?home=1" 
+                        to={isAppShellMode() ? '/dashboard' : '/?home=1'} 
                         className="header-home-link"
-                        title="Go to Home"
-                        aria-label="Go to Home"
+                        title={isAppShellMode() ? 'Studio Home' : 'Go to Home'}
+                        aria-label={isAppShellMode() ? 'Studio Home' : 'Go to Home'}
                     >
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
