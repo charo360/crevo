@@ -4,6 +4,7 @@ import { toast } from 'react-toastify';
 import { Navbar } from '../../components/landing/Navbar';
 import { Footer } from '../../components/landing/Footer';
 import { useAuth } from '../../contexts/AuthContext';
+import { exportOrShareFile } from '../../lib/capacitor';
 
 interface TranscriptSegment {
     seconds: number;
@@ -165,13 +166,20 @@ export const YouTubeTranscriptToolPage: FC = () => {
 
     const handleDownloadTxt = () => {
         if (!activeText || !videoId) return;
-        requireFreeGateOrRun('You used your free trial download. Create a free Crevo AI account for unlimited transcript downloads and AI summaries.', () => {
-            const blob = new Blob([activeText], { type: 'text/plain;charset=utf-8' });
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(blob);
-            link.download = `crevo-transcript-${videoId}.txt`;
-            link.click();
-            URL.revokeObjectURL(link.href);
+        requireFreeGateOrRun('You used your free trial download. Create a free Crevo AI account for unlimited transcript downloads and AI summaries.', async () => {
+            try {
+                const mode = await exportOrShareFile({
+                    textContent: activeText,
+                    filename: `crevo-transcript-${videoId}.txt`,
+                    mimeType: 'text/plain;charset=utf-8',
+                    dialogTitle: 'Save or Share Transcript',
+                });
+                if (mode === 'saved') {
+                    toast.success('Transcript saved to Documents/Crevo AI!');
+                }
+            } catch {
+                toast.error('Failed to download transcript.');
+            }
         });
     };
 
@@ -181,12 +189,22 @@ export const YouTubeTranscriptToolPage: FC = () => {
             try {
                 const target = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
                 const res = await fetch(`/api/proxy?url=${encodeURIComponent(target)}`);
+                if (!res.ok) throw new Error('Download failed');
                 const blob = await res.blob();
-                const link = document.createElement('a');
-                link.href = URL.createObjectURL(blob);
-                link.download = `youtube-thumbnail-${videoId}.jpg`;
-                link.click();
-                URL.revokeObjectURL(link.href);
+                const blobUrl = URL.createObjectURL(blob);
+                try {
+                    const mode = await exportOrShareFile({
+                        fileUrl: blobUrl,
+                        filename: `youtube-thumbnail-${videoId}.jpg`,
+                        mimeType: 'image/jpeg',
+                        dialogTitle: 'Save or Share Thumbnail',
+                    });
+                    if (mode === 'saved') {
+                        toast.success('Thumbnail saved to Documents/Crevo AI!');
+                    }
+                } finally {
+                    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+                }
             } catch {
                 toast.error('Failed to download thumbnail.');
             }

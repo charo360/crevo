@@ -23,6 +23,7 @@ import { isSupportedVideoFile, extractFramesFromVideo } from '../../../shared/ut
 import { RepurposeResult, ClipGenerationOptions, CropMode, CaptionStyle, CaptionPosition, ViralClip } from '../../../types/repurpose';
 import { useAuth } from '../../../contexts/AuthContext';
 import { triggerOutOfCreditsModal } from '../../../components/modals/OutOfCreditsModal';
+import { exportOrShareFile } from '../../../lib/capacitor';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
@@ -61,6 +62,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
     const [recuttingClipId, setRecuttingClipId] = useState<string | null>(null);
     const [recutCounts, setRecutCounts] = useState<Record<string, number>>({});
     const [analyzingThumbClipId, setAnalyzingThumbClipId] = useState<string | null>(null);
+    const [downloadingClipId, setDownloadingClipId] = useState<string | null>(null);
     const [clipTrims, setClipTrims] = useState<Record<string, { start: number; end: number }>>({});
     const MAX_FREE_RECUTS_PER_CLIP = 3;
     
@@ -77,6 +79,28 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
         virality_threshold: 65,
         overlap_prevention: true,
     });
+
+    const handleDownloadClip = async (clip: ViralClip) => {
+        if (!clip.clip_url || downloadingClipId === clip.id) return;
+        setDownloadingClipId(clip.id);
+        try {
+            const mode = await exportOrShareFile({
+                fileUrl: clip.clip_url,
+                filename: `viral-clip-${clip.platform_format}-${clip.virality_score}.mp4`,
+                mimeType: 'video/mp4',
+                dialogTitle: 'Save or Share Viral Clip',
+            });
+            if (mode === 'saved') {
+                toast.success('Clip saved to Documents/Crevo AI (check Gallery / My Files)!');
+            } else if (mode === 'downloaded') {
+                toast.success('Clip download started!');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not download clip.');
+        } finally {
+            setDownloadingClipId(null);
+        }
+    };
 
     const handleCopySocialPack = async (clip: ViralClip) => {
         const title = clip.hook_title || clip.title || 'Viral Short';
@@ -1292,13 +1316,15 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                                     )}
 
                                     <div className="clip-actions" style={{ flexWrap: 'wrap', gap: '6px' }}>
-                                        <a 
-                                            href={clip.clip_url} 
-                                            download={`viral-clip-${clip.platform_format}-${clip.virality_score}.mp4`}
+                                        <button
+                                            type="button"
+                                            disabled={downloadingClipId === clip.id}
+                                            onClick={() => handleDownloadClip(clip)}
                                             className="clip-download-btn"
+                                            style={{ border: 'none', cursor: downloadingClipId === clip.id ? 'wait' : 'pointer', opacity: downloadingClipId === clip.id ? 0.72 : 1 }}
                                         >
-                                            Download
-                                        </a>
+                                            {downloadingClipId === clip.id ? 'Saving…' : '⬇️ Download'}
+                                        </button>
                                         <button 
                                             className="clip-preview-btn"
                                             onClick={() => {

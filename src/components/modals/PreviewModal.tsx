@@ -116,10 +116,13 @@ export const PreviewModal: FC<PreviewModalProps> = ({ image, onCancel, defaultTi
 
     const handleDownload = async () => {
         try {
-            await exportOrShareImage({
+            const mode = await exportOrShareImage({
                 imageUrl: image.url,
                 filename: `crevo-thumbnail-${Date.now()}.png`,
             });
+            if (mode === 'saved') {
+                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+            }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export thumbnail.');
         }

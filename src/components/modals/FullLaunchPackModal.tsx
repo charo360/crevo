@@ -9,7 +9,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from './OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
-import { exportOrShareImage, exportOrShareImages, getApiBaseUrl, isNativeApp } from '../../lib/capacitor';
+import { exportOrShareFile, exportOrShareImage, exportOrShareImages, getApiBaseUrl, isNativeApp } from '../../lib/capacitor';
 
 const resolveApiUrl = (p: string) => `${getApiBaseUrl()}${p}`;
 import { imageUrlToBase64 } from '../../shared/utils/image-utils';
@@ -1035,7 +1035,9 @@ Return STRICT JSON only (no markdown fences):
                 shareText: pack.socialPosts.instagram || pack.videoTopic,
                 captionText: fullCopyText,
             });
-            if (mode === 'shared') {
+            if (mode === 'saved') {
+                toast.success(`Saved all ${images.length} pack visuals to Documents/Crevo AI!`);
+            } else if (mode === 'shared') {
                 toast.success(`Opened share sheet with all ${images.length} pack visuals!`);
             } else {
                 toast.success(`Downloaded entire Full Pack (${images.length} visuals + all captions & scripts)!`);
@@ -1049,14 +1051,36 @@ Return STRICT JSON only (no markdown fences):
 
     const handleExportAsset = async (imageUrl: string, filename: string, shareText?: string) => {
         try {
-            await exportOrShareImage({
+            const mode = await exportOrShareImage({
                 imageUrl,
                 filename,
                 shareText,
                 preferNativeShare: Boolean(shareText),
             });
+            if (mode === 'saved') {
+                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+            }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export image.');
+        }
+    };
+
+    const handleDownloadPackClip = async (fileUrl: string, idx: number) => {
+        try {
+            toast.info('Saving MP4 clip…');
+            const mode = await exportOrShareFile({
+                fileUrl,
+                filename: `crevo-viral-clip-${idx + 1}.mp4`,
+                mimeType: 'video/mp4',
+                dialogTitle: 'Save or Share Viral Clip',
+            });
+            if (mode === 'saved') {
+                toast.success('Clip saved to Documents/Crevo AI (check Gallery / My Files)!');
+            } else if (mode === 'downloaded') {
+                toast.success('Clip download started!');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not download MP4 clip.');
         }
     };
 
@@ -1950,13 +1974,13 @@ Return STRICT JSON only (no markdown fences):
                                                                     <span style={{ fontSize: '12px', fontWeight: 700, color: '#111827' }}>
                                                                         {c.title || `Viral Clip ${idx + 1}`}
                                                                     </span>
-                                                                    <a
-                                                                        href={fileUrl}
-                                                                        download={`crevo-viral-clip-${idx + 1}.mp4`}
-                                                                        style={{ padding: '4px 10px', borderRadius: '6px', background: '#571c86', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, textDecoration: 'none' }}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleDownloadPackClip(fileUrl, idx)}
+                                                                        style={{ padding: '6px 10px', borderRadius: '6px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
                                                                     >
-                                                                        Download MP4
-                                                                    </a>
+                                                                        ⬇️ Download MP4
+                                                                    </button>
                                                                 </div>
                                                             </div>
                                                         );

@@ -729,12 +729,15 @@ Render ONLY the exact wording above cleanly and legibly.`;
         setIsExporting(true);
         try {
             const fullCaption = [caption, hashtags.join(' ')].filter(Boolean).join('\n\n');
-            await exportOrShareImage({
+            const mode = await exportOrShareImage({
                 imageUrl: currentSlide.image.url,
                 filename: `crevo-carousel-slide-${activeSlideIdx + 1}-${Date.now()}.png`,
                 shareText: preferShare ? fullCaption : undefined,
                 preferNativeShare: preferShare,
             });
+            if (mode === 'saved') {
+                toast.success('Slide saved to Documents/Crevo AI (check Gallery / My Files)!');
+            }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export slide.');
         } finally {
@@ -757,7 +760,9 @@ Render ONLY the exact wording above cleanly and legibly.`;
                 shareText: fullCaption || undefined,
                 captionText: fullCaption || undefined,
             });
-            if (mode === 'shared') {
+            if (mode === 'saved') {
+                toast.success(`Saved all ${ready.length} slides to Documents/Crevo AI!`);
+            } else if (mode === 'shared') {
                 toast.success(`Opened share sheet with all ${ready.length} slides!`);
             } else {
                 toast.success(

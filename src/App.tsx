@@ -876,10 +876,13 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
 
     const handleDownloadImage = async (imageToDownload: ImageAsset) => {
         try {
-            await exportOrShareImage({
+            const mode = await exportOrShareImage({
                 imageUrl: imageToDownload.url,
                 filename: `crevo-design-${Date.now()}.png`,
             });
+            if (mode === 'saved') {
+                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+            }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export image.');
         }

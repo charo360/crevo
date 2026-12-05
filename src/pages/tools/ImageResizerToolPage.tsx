@@ -5,6 +5,7 @@ import { Navbar } from '../../components/landing/Navbar';
 import { Footer } from '../../components/landing/Footer';
 import { useAuth } from '../../contexts/AuthContext';
 import { getDeviceFingerprint } from '../../lib/deviceFingerprint';
+import { exportOrShareFile } from '../../lib/capacitor';
 
 interface SizePreset {
     id: string;
@@ -219,12 +220,21 @@ export const ImageResizerToolPage: FC<ImageResizerToolPageProps> = ({
         }
     };
 
-    const handleDownloadResult = () => {
+    const handleDownloadResult = async () => {
         if (!aiResultUrl) return;
-        const link = document.createElement('a');
-        link.href = aiResultUrl;
-        link.download = `crevo-ai-${sourceName}-${selectedPreset.ratio.replace(':', 'x')}.png`;
-        link.click();
+        try {
+            const mode = await exportOrShareFile({
+                fileUrl: aiResultUrl,
+                filename: `crevo-ai-${sourceName}-${selectedPreset.ratio.replace(':', 'x')}.png`,
+                mimeType: 'image/png',
+                dialogTitle: 'Save or Share Resized Image',
+            });
+            if (mode === 'saved') {
+                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not download resized image.');
+        }
     };
 
     return (

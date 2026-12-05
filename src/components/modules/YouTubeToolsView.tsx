@@ -3,6 +3,7 @@ import { toast } from 'react-toastify';
 import { Platform } from '../../types';
 import { apiRequest } from '../../lib/api';
 import { getModelWithFallback } from '../../core/services/ai-providers/gemini/config';
+import { exportOrShareFile } from '../../lib/capacitor';
 
 interface YouTubeToolsViewProps {
     onSwitchPlatform: (platform: Platform) => void;
@@ -138,13 +139,19 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
             }
             const blob = await res.blob();
             const blobUrl = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = blobUrl;
-            link.download = `youtube-thumbnail-${videoId}-${quality.id}.jpg`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(blobUrl);
+            try {
+                const mode = await exportOrShareFile({
+                    fileUrl: blobUrl,
+                    filename: `youtube-thumbnail-${videoId}-${quality.id}.jpg`,
+                    mimeType: 'image/jpeg',
+                    dialogTitle: 'Save or Share YouTube Thumbnail',
+                });
+                if (mode === 'saved') {
+                    toast.success('Thumbnail saved to Documents/Crevo AI!');
+                }
+            } finally {
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+            }
         } catch (err: any) {
             toast.error(err.message || 'Download failed');
         } finally {
@@ -164,19 +171,21 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
         }
     };
 
-    const handleDownloadTranscript = () => {
+    const handleDownloadTranscript = async () => {
         if (!activeTranscriptText || !videoId) return;
-        const blob = new Blob([`${title ? `${title}\n\n` : ''}${activeTranscriptText}`], {
-            type: 'text/plain;charset=utf-8',
-        });
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = `youtube-transcript-${videoId}${showTimestamps ? '-timestamped' : ''}.txt`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(blobUrl);
+        try {
+            const mode = await exportOrShareFile({
+                textContent: `${title ? `${title}\n\n` : ''}${activeTranscriptText}`,
+                filename: `youtube-transcript-${videoId}${showTimestamps ? '-timestamped' : ''}.txt`,
+                mimeType: 'text/plain;charset=utf-8',
+                dialogTitle: 'Save or Share Transcript',
+            });
+            if (mode === 'saved') {
+                toast.success('Transcript saved to Documents/Crevo AI!');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Transcript download failed');
+        }
     };
 
     const handleGenerateInsights = async () => {

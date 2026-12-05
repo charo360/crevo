@@ -3,7 +3,7 @@ import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
-import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { createZipBlob, imageUrlToUint8Array, ZipEntryInput } from '../shared/utils/zip-utils';
 
@@ -78,12 +78,59 @@ export function consumeSharedText(): string | null {
     return null;
 }
 
-async function urlToBase64Data(imageUrl: string): Promise<string> {
-    if (imageUrl.startsWith('data:')) {
-        const commaIdx = imageUrl.indexOf(',');
-        return commaIdx >= 0 ? imageUrl.slice(commaIdx + 1) : imageUrl;
+function sanitizeFilename(filename: string): string {
+    const cleaned = (filename || 'crevo-file.png').replace(/[^a-zA-Z0-9._-]/g, '_');
+    return cleaned.length > 0 ? cleaned : `crevo-file-${Date.now()}.png`;
+}
+
+function makeUniqueFilename(filename: string): string {
+    const safe = sanitizeFilename(filename);
+    const dotIdx = safe.lastIndexOf('.');
+    const stamp = Date.now().toString(36);
+    if (dotIdx > 0 && dotIdx < safe.length - 1) {
+        const base = safe.slice(0, dotIdx).slice(0, 48);
+        const ext = safe.slice(dotIdx);
+        return `${base}-${stamp}${ext}`;
     }
-    const resp = await fetch(imageUrl);
+    return `${safe.slice(0, 48)}-${stamp}`;
+}
+
+function resolveAbsoluteUrl(url: string): string {
+    if (!url) return url;
+    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:') || url.startsWith('blob:')) {
+        return url;
+    }
+    if (url.startsWith('/')) {
+        const origin =
+            typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+                ? window.location.origin
+                : DEFAULT_NATIVE_API_URL;
+        return `${origin}${url}`;
+    }
+    return url;
+}
+
+function isRemoteHttpUrl(url: string): boolean {
+    const abs = resolveAbsoluteUrl(url);
+    return abs.startsWith('http://') || abs.startsWith('https://');
+}
+
+function isShareCanceledError(err: any): boolean {
+    if (!err) return false;
+    if (err.name === 'AbortError') return true;
+    const msg = String(err.message || err).toLowerCase();
+    return msg.includes('cancel') || msg.includes('dismiss');
+}
+
+async function urlToBase64Data(fileUrl: string): Promise<string> {
+    if (fileUrl.startsWith('data:')) {
+        const commaIdx = fileUrl.indexOf(',');
+        return commaIdx >= 0 ? fileUrl.slice(commaIdx + 1) : fileUrl;
+    }
+    const resp = await fetch(resolveAbsoluteUrl(fileUrl));
+    if (!resp.ok) {
+        throw new Error(`Could not fetch file (HTTP ${resp.status})`);
+    }
     const blob = await resp.blob();
     return await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -97,60 +144,211 @@ async function urlToBase64Data(imageUrl: string): Promise<string> {
     });
 }
 
+async function writeNativeFile(params: {
+    fileUrl?: string;
+    textContent?: string;
+    path: string;
+    directory: Directory;
+}): Promise<string> {
+    const { fileUrl, textContent, path, directory } = params;
+
+    if (typeof textContent === 'string') {
+        const written = await Filesystem.writeFile({
+            path,
+            data: textContent,
+            directory,
+            encoding: Encoding.UTF8,
+            recursive: true,
+        });
+        return written.uri;
+    }
+
+    if (!fileUrl) {
+        throw new Error('No file data provided to save.');
+    }
+
+    // For remote HTTP/HTTPS URLs (e.g. Library images & large MP4 clips), stream directly in Java first
+    // so large videos don't bloat WebView memory with base64 strings.
+    if (isRemoteHttpUrl(fileUrl)) {
+        const absUrl = resolveAbsoluteUrl(fileUrl);
+        if (path.includes('/')) {
+            const parentDir = path.slice(0, path.lastIndexOf('/'));
+            await Filesystem.mkdir({ path: parentDir, directory, recursive: true }).catch(() => {});
+        }
+        try {
+            await Filesystem.downloadFile({
+                url: absUrl,
+                path,
+                directory,
+            });
+            const { uri } = await Filesystem.getUri({ path, directory });
+            return uri;
+        } catch (dlErr) {
+            console.warn('Native downloadFile failed, falling back to fetch+writeFile:', dlErr);
+        }
+    }
+
+    const base64Data = await urlToBase64Data(fileUrl);
+    const written = await Filesystem.writeFile({
+        path,
+        data: base64Data,
+        directory,
+        recursive: true,
+    });
+    return written.uri;
+}
+
+export type ExportResultMode = 'saved' | 'shared' | 'downloaded';
+
 /**
- * Exports a generated image cleanly on both Android native (writes to cache & opens native Share Sheet
- * so users can post directly to Instagram/TikTok/YouTube or save to Photos) and web (<a download>).
+ * Universal download / share helper for images, MP4 videos, and text files across Web and Android Native:
+ * - Android Native (Download): Saves directly into Documents/Crevo AI (auto-indexed by Android MediaScanner
+ *   so images & videos appear in Gallery & My Files immediately). Falls back cleanly to native Share Sheet
+ *   if device storage blocks direct write.
+ * - Android Native (Share): Writes to Cache and opens Android Share Sheet.
+ * - Web: Triggers a reliable browser file download (or Web Share API when preferNativeShare=true).
  */
-export async function exportOrShareImage(params: {
-    imageUrl: string;
+export async function exportOrShareFile(params: {
+    fileUrl?: string;
+    textContent?: string;
+    mimeType?: string;
     filename: string;
     shareText?: string;
+    dialogTitle?: string;
     preferNativeShare?: boolean;
-}): Promise<'shared' | 'downloaded'> {
-    const { imageUrl, filename, shareText, preferNativeShare = false } = params;
+}): Promise<ExportResultMode> {
+    const {
+        fileUrl,
+        textContent,
+        mimeType,
+        filename,
+        shareText,
+        dialogTitle,
+        preferNativeShare = false,
+    } = params;
+
+    const safeName = sanitizeFilename(filename);
 
     if (Capacitor.isNativePlatform()) {
-        const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const base64Data = await urlToBase64Data(imageUrl);
-        const written = await Filesystem.writeFile({
-            path: safeName,
-            data: base64Data,
-            directory: Directory.Cache,
-        });
+        if (preferNativeShare) {
+            const cachePath = `${Date.now()}_${safeName}`;
+            const uri = await writeNativeFile({
+                fileUrl,
+                textContent,
+                path: cachePath,
+                directory: Directory.Cache,
+            });
+            try {
+                await Share.share({
+                    title: 'Crevo AI',
+                    text: shareText?.trim() || undefined,
+                    files: [uri],
+                    dialogTitle: dialogTitle || 'Share or Save Crevo AI File',
+                });
+            } catch (err) {
+                if (!isShareCanceledError(err)) throw err;
+            }
+            return 'shared';
+        }
 
-        await Share.share({
-            title: 'Crevo AI',
-            text: shareText?.trim() || undefined,
-            files: [written.uri],
-            dialogTitle: 'Share or Save Crevo AI Design',
-        });
-        return 'shared';
+        // Direct device download into public Documents/Crevo AI (auto-scanned into Gallery / My Files)
+        const uniqueName = makeUniqueFilename(safeName);
+        try {
+            await writeNativeFile({
+                fileUrl,
+                textContent,
+                path: `Crevo AI/${uniqueName}`,
+                directory: Directory.Documents,
+            });
+            return 'saved';
+        } catch (docErr) {
+            console.warn('Direct save to Documents/Crevo AI failed, opening Share Sheet instead:', docErr);
+            const cachePath = `${Date.now()}_${safeName}`;
+            const uri = await writeNativeFile({
+                fileUrl,
+                textContent,
+                path: cachePath,
+                directory: Directory.Cache,
+            });
+            try {
+                await Share.share({
+                    title: 'Crevo AI',
+                    text: shareText?.trim() || undefined,
+                    files: [uri],
+                    dialogTitle: dialogTitle || 'Save or Share Crevo AI File',
+                });
+            } catch (err) {
+                if (!isShareCanceledError(err)) throw err;
+            }
+            return 'shared';
+        }
     }
 
     // Web Share API when explicitly tapping "Share" on supported mobile browsers
-    if (preferNativeShare && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    if (preferNativeShare && fileUrl && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
         try {
-            const resp = await fetch(imageUrl);
-            const blob = await resp.blob();
-            const file = new File([blob], filename, { type: blob.type || 'image/png' });
-            const sharePayload: ShareData = {
-                title: 'Crevo AI',
-                text: shareText?.trim() || undefined,
-                files: [file],
-            };
-            if (!navigator.canShare || navigator.canShare(sharePayload)) {
-                await navigator.share(sharePayload);
-                return 'shared';
+            const resp = await fetch(resolveAbsoluteUrl(fileUrl));
+            if (resp.ok) {
+                const blob = await resp.blob();
+                const file = new File([blob], safeName, { type: mimeType || blob.type || 'application/octet-stream' });
+                const sharePayload: ShareData = {
+                    title: 'Crevo AI',
+                    text: shareText?.trim() || undefined,
+                    files: [file],
+                };
+                if (!navigator.canShare || navigator.canShare(sharePayload)) {
+                    await navigator.share(sharePayload);
+                    return 'shared';
+                }
             }
         } catch (err: any) {
-            if (err?.name === 'AbortError') return 'shared';
-            // Fall through to standard download
+            if (isShareCanceledError(err)) return 'shared';
+            // Fall through to standard browser download
+        }
+    }
+
+    // Web download: plain text
+    if (typeof textContent === 'string') {
+        const blob = new Blob([textContent], { type: mimeType || 'text/plain;charset=utf-8' });
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = safeName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+        return 'downloaded';
+    }
+
+    if (!fileUrl) {
+        throw new Error('No file URL provided for download.');
+    }
+
+    // Web download: fetch remote/API URLs into a Blob so browser always downloads with the requested filename
+    if (isRemoteHttpUrl(fileUrl)) {
+        try {
+            const resp = await fetch(resolveAbsoluteUrl(fileUrl));
+            if (resp.ok) {
+                const blob = await resp.blob();
+                const objectUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = objectUrl;
+                link.download = safeName;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+                return 'downloaded';
+            }
+        } catch {
+            // Fall through to direct link download
         }
     }
 
     const link = document.createElement('a');
-    link.href = imageUrl;
-    link.download = filename;
+    link.href = fileUrl;
+    link.download = safeName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -158,9 +356,27 @@ export async function exportOrShareImage(params: {
 }
 
 /**
+ * Exports a generated image cleanly on both Android native and web.
+ */
+export async function exportOrShareImage(params: {
+    imageUrl: string;
+    filename: string;
+    shareText?: string;
+    preferNativeShare?: boolean;
+}): Promise<ExportResultMode> {
+    return exportOrShareFile({
+        fileUrl: params.imageUrl,
+        filename: params.filename,
+        shareText: params.shareText,
+        preferNativeShare: params.preferNativeShare,
+        dialogTitle: 'Share or Save Crevo AI Design',
+    });
+}
+
+/**
  * Exports multiple images together cleanly:
- * - On Android native: writes all files to Cache and opens the native Share Sheet ONCE with all files
- *   (so users can save all slides to Photos or post an Instagram/TikTok carousel in one tap).
+ * - On Android native: saves all files directly to Documents/Crevo AI (so they immediately appear in Gallery
+ *   & My Files), and opens the native Share Sheet with all files attached so users can post to IG/TikTok in 1 tap.
  * - On Web: bundles all slides (+ optional caption.txt) into a single .zip download so browsers
  *   never block or drop files after the 1st download.
  */
@@ -169,7 +385,7 @@ export async function exportOrShareImages(params: {
     zipFilename: string;
     shareText?: string;
     captionText?: string;
-}): Promise<'shared' | 'downloaded'> {
+}): Promise<ExportResultMode> {
     const { images, zipFilename, shareText, captionText } = params;
     if (images.length === 0) return 'downloaded';
 
@@ -182,32 +398,51 @@ export async function exportOrShareImages(params: {
     }
 
     if (Capacitor.isNativePlatform()) {
-        const uris: string[] = [];
+        const savedUris: string[] = [];
+        let savedToDocuments = true;
+
         for (let i = 0; i < images.length; i++) {
-            const safeName = images[i].filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const base64Data = await urlToBase64Data(images[i].imageUrl);
-            const written = await Filesystem.writeFile({
-                path: `${Date.now()}_${i}_${safeName}`,
-                data: base64Data,
-                directory: Directory.Cache,
-            });
-            uris.push(written.uri);
+            const uniqueName = makeUniqueFilename(images[i].filename);
+            try {
+                const uri = await writeNativeFile({
+                    fileUrl: images[i].imageUrl,
+                    path: `Crevo AI/${uniqueName}`,
+                    directory: Directory.Documents,
+                });
+                savedUris.push(uri);
+            } catch {
+                savedToDocuments = false;
+                const uri = await writeNativeFile({
+                    fileUrl: images[i].imageUrl,
+                    path: `${Date.now()}_${i}_${sanitizeFilename(images[i].filename)}`,
+                    directory: Directory.Cache,
+                });
+                savedUris.push(uri);
+            }
         }
 
-        await Share.share({
-            title: 'Crevo AI Carousel',
-            text: shareText?.trim() || undefined,
-            files: uris,
-            dialogTitle: `Share or Save All ${uris.length} Slides`,
-        });
-        return 'shared';
+        try {
+            await Share.share({
+                title: 'Crevo AI',
+                text: shareText?.trim() || undefined,
+                files: savedUris,
+                dialogTitle: `Share or Save All ${savedUris.length} Files`,
+            });
+            return savedToDocuments ? 'saved' : 'shared';
+        } catch (err) {
+            if (isShareCanceledError(err)) {
+                return savedToDocuments ? 'saved' : 'shared';
+            }
+            if (savedToDocuments) return 'saved';
+            throw err;
+        }
     }
 
     const entries: ZipEntryInput[] = [];
     for (const img of images) {
         const bytes = await imageUrlToUint8Array(img.imageUrl);
         entries.push({
-            name: img.filename.replace(/[^a-zA-Z0-9._-]/g, '_'),
+            name: sanitizeFilename(img.filename),
             data: bytes,
         });
     }

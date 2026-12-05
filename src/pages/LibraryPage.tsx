@@ -7,6 +7,7 @@ import {
     getAuthedLibraryFileUrl,
     LibraryItem,
 } from '../services/libraryService';
+import { exportOrShareFile } from '../lib/capacitor';
 
 function formatBytes(bytes: number): string {
     if (!bytes) return '';
@@ -19,6 +20,8 @@ export const LibraryPage: FC = () => {
     const [retentionDays, setRetentionDays] = useState(7);
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState<'all' | 'thumbnail' | 'resize' | 'clip'>('all');
+    const [downloadingId, setDownloadingId] = useState<string | null>(null);
+    const [sharingId, setSharingId] = useState<string | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -44,6 +47,53 @@ export const LibraryPage: FC = () => {
             toast.success('Deleted from library');
         } catch (err: any) {
             toast.error(err?.message || 'Failed to delete item');
+        }
+    };
+
+    const getLibraryFilename = (item: LibraryItem, isVideo: boolean) => {
+        const base = (item.title || 'crevo-item').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'crevo-item';
+        const ext = isVideo ? 'mp4' : item.mime_type === 'image/jpeg' ? 'jpg' : 'png';
+        return `${base}.${ext}`;
+    };
+
+    const handleDownloadItem = async (item: LibraryItem, mediaUrl: string, isVideo: boolean) => {
+        if (downloadingId === item.id) return;
+        setDownloadingId(item.id);
+        try {
+            const mode = await exportOrShareFile({
+                fileUrl: mediaUrl,
+                filename: getLibraryFilename(item, isVideo),
+                mimeType: item.mime_type || (isVideo ? 'video/mp4' : 'image/png'),
+                dialogTitle: isVideo ? 'Save or Share Clip' : 'Save or Share Image',
+            });
+            if (mode === 'saved') {
+                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+            } else if (mode === 'downloaded') {
+                toast.success('Download started!');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Download failed. Please try again.');
+        } finally {
+            setDownloadingId(null);
+        }
+    };
+
+    const handleShareItem = async (item: LibraryItem, mediaUrl: string, isVideo: boolean) => {
+        if (sharingId === item.id) return;
+        setSharingId(item.id);
+        try {
+            await exportOrShareFile({
+                fileUrl: mediaUrl,
+                filename: getLibraryFilename(item, isVideo),
+                mimeType: item.mime_type || (isVideo ? 'video/mp4' : 'image/png'),
+                shareText: item.title,
+                preferNativeShare: true,
+                dialogTitle: isVideo ? 'Share Clip' : 'Share Image',
+            });
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not open share sheet.');
+        } finally {
+            setSharingId(null);
         }
     };
 
@@ -291,33 +341,54 @@ export const LibraryPage: FC = () => {
                                             {item.file_size ? ` • ${formatBytes(item.file_size)}` : ''}
                                         </div>
                                         <div style={{ display: 'flex', gap: '8px', marginTop: 'auto', paddingTop: '6px' }}>
-                                            <a
-                                                href={mediaUrl}
-                                                download={`${item.title.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 40)}.${isVideo ? 'mp4' : 'png'}`}
+                                            <button
+                                                type="button"
+                                                disabled={downloadingId === item.id}
+                                                onClick={() => handleDownloadItem(item, mediaUrl, isVideo)}
                                                 style={{
                                                     flex: 1,
                                                     textAlign: 'center',
-                                                    padding: '8px 12px',
-                                                    borderRadius: '8px',
+                                                    padding: '9px 12px',
+                                                    borderRadius: '9px',
+                                                    border: 'none',
                                                     background: '#571c86',
                                                     color: '#ffffff',
-                                                    fontWeight: 600,
+                                                    fontWeight: 700,
                                                     fontSize: '13px',
-                                                    textDecoration: 'none',
+                                                    cursor: downloadingId === item.id ? 'wait' : 'pointer',
+                                                    opacity: downloadingId === item.id ? 0.72 : 1,
                                                 }}
                                             >
-                                                Download
-                                            </a>
+                                                {downloadingId === item.id ? 'Saving…' : '⬇️ Download'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={sharingId === item.id}
+                                                onClick={() => handleShareItem(item, mediaUrl, isVideo)}
+                                                style={{
+                                                    padding: '9px 12px',
+                                                    borderRadius: '9px',
+                                                    border: '1px solid #d8ccf0',
+                                                    background: '#f5eeff',
+                                                    color: '#571c86',
+                                                    fontWeight: 700,
+                                                    fontSize: '13px',
+                                                    cursor: sharingId === item.id ? 'wait' : 'pointer',
+                                                    opacity: sharingId === item.id ? 0.72 : 1,
+                                                }}
+                                            >
+                                                {sharingId === item.id ? '…' : 'Share'}
+                                            </button>
                                             <button
                                                 type="button"
                                                 onClick={() => handleDelete(item.id)}
                                                 style={{
-                                                    padding: '8px 12px',
-                                                    borderRadius: '8px',
+                                                    padding: '9px 12px',
+                                                    borderRadius: '9px',
                                                     border: '1px solid #fecaca',
                                                     background: '#fef2f2',
                                                     color: '#dc2626',
-                                                    fontWeight: 600,
+                                                    fontWeight: 700,
                                                     fontSize: '13px',
                                                     cursor: 'pointer',
                                                 }}
