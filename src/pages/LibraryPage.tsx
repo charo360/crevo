@@ -69,19 +69,6 @@ export const LibraryPage: FC = () => {
                     <h1 style={{ fontSize: '18px', fontWeight: 800, margin: 0, whiteSpace: 'nowrap', color: '#111827' }}>
                         My Library
                     </h1>
-                    <span
-                        style={{
-                            padding: '3px 8px',
-                            borderRadius: '999px',
-                            background: '#f3e8ff',
-                            color: '#571c86',
-                            fontWeight: 700,
-                            fontSize: '11px',
-                            whiteSpace: 'nowrap',
-                        }}
-                    >
-                        {retentionDays}-day cloud
-                    </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                     <button
