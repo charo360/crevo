@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { SplashScreen } from '@capacitor/splash-screen';
@@ -41,28 +41,34 @@ export function isNativeApp(): boolean {
     return Capacitor.isNativePlatform();
 }
 
-interface CrevoNativeInterface {
-    isAvailable?: () => boolean;
-    saveUrl?: (requestId: string, url: string, filename: string, mimeType: string) => void;
-    saveBase64?: (requestId: string, base64Data: string, filename: string, mimeType: string) => void;
-    openSavedFile?: (contentUri: string, mimeType: string) => void;
-    reloadFresh?: () => void;
+interface CrevoNativePlugin {
+    saveUrl(options: { url: string; filename: string; mimeType?: string }): Promise<{ folder: string; uri: string; mime: string }>;
+    saveBase64(options: { base64: string; filename: string; mimeType?: string }): Promise<{ folder: string; uri: string; mime: string }>;
+    openSavedFile(options: { uri?: string; mimeType?: string }): Promise<void>;
+    reloadFresh(): Promise<void>;
 }
+
+const CrevoNative = registerPlugin<CrevoNativePlugin>('CrevoNative');
 
 let lastSavedNativeFile: { uri: string; mime: string; folder: string } | null = null;
 
+function hasCrevoNativePlugin(): boolean {
+    return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('CrevoNative');
+}
+
 export function openLastSavedFile(): boolean {
-    const bridge = getCrevoNativeBridge();
-    if (!bridge || typeof bridge.openSavedFile !== 'function' || !lastSavedNativeFile) {
+    if (!hasCrevoNativePlugin() || !lastSavedNativeFile) {
         return false;
     }
-    bridge.openSavedFile(lastSavedNativeFile.uri || '', lastSavedNativeFile.mime || 'image/*');
+    CrevoNative.openSavedFile({
+        uri: lastSavedNativeFile.uri || '',
+        mimeType: lastSavedNativeFile.mime || 'image/*',
+    }).catch(() => {});
     return true;
 }
 
 export function notifySavedOnDevice(label = 'Saved to Gallery'): void {
-    const bridge = getCrevoNativeBridge();
-    const canOpen = Boolean(bridge && typeof bridge.openSavedFile === 'function' && lastSavedNativeFile);
+    const canOpen = Boolean(hasCrevoNativePlugin() && lastSavedNativeFile);
     const isDownloadFolder = Boolean(lastSavedNativeFile?.folder?.startsWith('Downloads'));
     const cta = isDownloadFolder ? 'Tap to open →' : 'Tap to open Gallery →';
     toast.success(canOpen ? `${label} — ${cta}` : `${label} (check Gallery / My Files)!`, {
@@ -72,19 +78,15 @@ export function notifySavedOnDevice(label = 'Saved to Gallery'): void {
     });
 }
 
-function getCrevoNativeBridge(): CrevoNativeInterface | null {
-    if (typeof window === 'undefined') return null;
-    const bridge = (window as any).CrevoNative as CrevoNativeInterface | undefined;
-    if (bridge && typeof bridge.saveUrl === 'function' && typeof bridge.saveBase64 === 'function') {
-        return bridge;
-    }
-    return null;
+function getCrevoNativeBridge(): CrevoNativePlugin | null {
+    return hasCrevoNativePlugin() ? CrevoNative : null;
 }
 
 export function reloadNativeAppFresh(): void {
-    const bridge = getCrevoNativeBridge();
-    if (bridge && typeof bridge.reloadFresh === 'function') {
-        bridge.reloadFresh();
+    if (hasCrevoNativePlugin()) {
+        CrevoNative.reloadFresh().catch(() => {
+            if (typeof window !== 'undefined') window.location.reload();
+        });
         return;
     }
     if (typeof window !== 'undefined') {
@@ -121,58 +123,43 @@ async function saveViaCrevoNativeBridge(params: {
     filename: string;
     mimeType?: string;
 }): Promise<string> {
-    const bridge = getCrevoNativeBridge();
-    if (!bridge) {
-        throw new Error('Native downloader bridge unavailable');
+    if (!hasCrevoNativePlugin()) {
+        throw new Error('Native downloader plugin unavailable');
     }
-    const requestId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const safeName = makeUniqueFilename(params.filename);
     const mime = inferMimeFromFilename(safeName, params.mimeType);
 
-    const waitForResult = new Promise<string>((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-            window.removeEventListener('crevo:native-download', handler as EventListener);
-            reject(new Error('Download timed out. Please try again.'));
-        }, 90000);
-
-        const handler = (event: CustomEvent) => {
-            const detail = event?.detail;
-            if (!detail || detail.requestId !== requestId) return;
-            window.clearTimeout(timer);
-            window.removeEventListener('crevo:native-download', handler as EventListener);
-            if (detail.ok) {
-                const folder = detail.folder || 'Gallery / Downloads';
-                lastSavedNativeFile = {
-                    uri: typeof detail.uri === 'string' ? detail.uri : '',
-                    mime: typeof detail.mime === 'string' ? detail.mime : mime,
-                    folder,
-                };
-                resolve(folder);
-            } else {
-                reject(new Error(detail.error || 'Could not save file'));
-            }
-        };
-
-        window.addEventListener('crevo:native-download', handler as EventListener);
-    });
-
+    let res: { folder: string; uri: string; mime: string };
     if (typeof params.textContent === 'string') {
-        bridge.saveBase64!(requestId, utf8ToBase64(params.textContent), safeName, mime);
-        return waitForResult;
-    }
-
-    if (!params.fileUrl) {
+        res = await CrevoNative.saveBase64({
+            base64: utf8ToBase64(params.textContent),
+            filename: safeName,
+            mimeType: mime,
+        });
+    } else if (!params.fileUrl) {
         throw new Error('No file data provided to save.');
+    } else if (isRemoteHttpUrl(params.fileUrl)) {
+        res = await CrevoNative.saveUrl({
+            url: resolveAbsoluteUrl(params.fileUrl),
+            filename: safeName,
+            mimeType: mime,
+        });
+    } else {
+        const base64Data = await urlToBase64Data(params.fileUrl);
+        res = await CrevoNative.saveBase64({
+            base64: base64Data,
+            filename: safeName,
+            mimeType: mime,
+        });
     }
 
-    if (isRemoteHttpUrl(params.fileUrl)) {
-        bridge.saveUrl!(requestId, resolveAbsoluteUrl(params.fileUrl), safeName, mime);
-        return waitForResult;
-    }
-
-    const base64Data = await urlToBase64Data(params.fileUrl);
-    bridge.saveBase64!(requestId, base64Data, safeName, mime);
-    return waitForResult;
+    const folder = res?.folder || 'Gallery / Downloads';
+    lastSavedNativeFile = {
+        uri: typeof res?.uri === 'string' ? res.uri : '',
+        mime: typeof res?.mime === 'string' ? res.mime : mime,
+        folder,
+    };
+    return folder;
 }
 
 /**
