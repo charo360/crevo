@@ -5,16 +5,16 @@
  */
 
 export const GEMINI_MODELS = {
-    // Primary models via OpenRouter (Google Nano Banana 2.1 for image, Gemini 3.5 Flash for text)
+    // Primary models: Nano Banana 2.1 for thumbnails/posts, fal.ai MAI-Image-2.7 Edit (#1) for Pro Retouch, Gemini 3.5 Flash for text
     PRIMARY: {
         IMAGE: 'google/gemini-nano-banana-2.1',
-        RETOUCH_IMAGE: 'google/gemini-3-pro-image',
+        RETOUCH_IMAGE: 'fal:microsoft/mai-image-2.7/edit',
         TEXT: 'google/gemini-3.5-flash',
     },
-    // Fallback models via OpenRouter (Nano Banana 2 / Gemini 3.1 Flash Image + 3.5 Flash Lite)
+    // Fallback models via OpenRouter (Nano Banana Pro for retouch, Nano Banana 2 / Gemini 3.1 Flash Image + 3.5 Flash Lite)
     FALLBACK: {
         IMAGE: 'google/gemini-3.1-flash-image',
-        RETOUCH_IMAGE: 'google/gemini-nano-banana-2.1',
+        RETOUCH_IMAGE: 'google/gemini-3-pro-image',
         TEXT: 'google/gemini-3.5-flash-lite',
     }
 } as const;

@@ -32,6 +32,7 @@ import {
 import { signToken, requireAuth } from './authMiddleware.js';
 import jwt from 'jsonwebtoken';
 import { generateWithOpenRouter } from './openrouter.js';
+import { generateWithFal, isFalModel } from './fal.js';
 import {
     sendWelcomeEmail,
     sendOnboardingDay2Email,
@@ -1268,6 +1269,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
             : [];
         const isImageCall =
             modalities.includes('IMAGE') ||
+            isFalModel(model) ||
             String(model || '').toLowerCase().includes('image') ||
             String(model || '').toLowerCase().includes('banana');
 
@@ -1277,6 +1279,23 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                 return res.status(402).json({
                     error: 'Insufficient credits. Please add credits to generate images.',
                 });
+            }
+        }
+
+        if (isFalModel(model)) {
+            try {
+                const falResult = await generateWithFal({ model, contents, config });
+                return res.json(falResult);
+            } catch (falErr) {
+                console.warn(
+                    `fal.ai (${model}) failed (${falErr.message}); falling back to OpenRouter Nano Banana Pro...`
+                );
+                const fallbackResult = await generateWithOpenRouter({
+                    model: 'google/gemini-3-pro-image',
+                    contents,
+                    config,
+                });
+                return res.json(fallbackResult);
             }
         }
 
