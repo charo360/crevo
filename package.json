@@ -36,6 +36,7 @@
     "cors": "^2.8.6",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
+    "heic2any": "^0.0.4",
     "http-proxy-middleware": "^3.0.5",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.0",
@@ -43,6 +44,7 @@
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.5",
     "react-toastify": "^11.0.5",
+    "sharp": "^0.35.6",
     "stripe": "^20.0.0",
     "sweetalert2": "^11.26.3"
   },

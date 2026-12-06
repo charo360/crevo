@@ -1,11 +1,49 @@
-export const fileToBase64 = (file: File): Promise<{ base64: string, mimeType: string }> => {
+const isHeicFile = (file: File): boolean => {
+    const type = (file.type || '').toLowerCase();
+    const name = (file.name || '').toLowerCase();
+    return (
+        type === 'image/heic' ||
+        type === 'image/heif' ||
+        type === 'image/heic-sequence' ||
+        type === 'image/heif-sequence' ||
+        name.endsWith('.heic') ||
+        name.endsWith('.heif')
+    );
+};
+
+/**
+ * Convert iPhone / Samsung HEIC-HEIF photos into high-quality JPEG so every browser,
+ * Android WebView and AI model can read them (canvas cannot decode HEIC natively).
+ */
+const convertHeicToJpeg = async (file: File): Promise<Blob> => {
+    const { default: heic2any } = await import('heic2any');
+    const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.95 });
+    return Array.isArray(converted) ? converted[0] : converted;
+};
+
+export const fileToBase64 = async (file: File): Promise<{ base64: string, mimeType: string }> => {
+    let source: Blob = file;
+    if (isHeicFile(file)) {
+        try {
+            source = await convertHeicToJpeg(file);
+        } catch (err) {
+            console.warn('HEIC conversion failed:', err);
+            throw new Error(
+                'This HEIC photo could not be read. Please export it as JPG (or set your camera to "Most Compatible") and try again.'
+            );
+        }
+    }
+    return blobToBase64(source, file.type);
+};
+
+const blobToBase64 = (file: Blob, fallbackType = ''): Promise<{ base64: string, mimeType: string }> => {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.readAsDataURL(file);
         reader.onload = () => {
             const result = reader.result as string;
             const match = result.match(/^data:([^;]+);base64,(.+)$/);
-            const detectedMime = (match?.[1] || file.type || 'image/jpeg').toLowerCase();
+            const detectedMime = (match?.[1] || file.type || fallbackType || 'image/jpeg').toLowerCase();
             const safeMime =
                 detectedMime === 'image/png' || detectedMime === 'image/webp' || detectedMime === 'image/jpeg'
                     ? detectedMime

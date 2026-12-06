@@ -2,7 +2,7 @@ import { GoogleGenAI, Part, Modality } from "@google/genai";
 import { ImageAsset, ImagenAspectRatio } from '../../../../../types';
 import { imageGenRateLimiter } from '../../../../infrastructure/rate-limiting';
 import { retryWithBackoff } from '../../../../infrastructure/retry-handlers';
-import { optimizeImageForAI } from '../../../../processors/image';
+import { optimizeImageForAI, optimizeImageForRetouch } from '../../../../processors/image';
 import { errorTracker } from '../../../../infrastructure/error-tracking';
 import { performanceMonitor } from '../../../../infrastructure/performance-monitoring';
 import { getModelWithFallback, callWithFallback } from '../config';
@@ -90,10 +90,10 @@ export const editImage = async (
             // Rate limiting
             await imageGenRateLimiter.acquire('edit-image');
 
-            // Optimize images before sending
+            // Optimize images at high fidelity for MAI-Image-2.7 editing
             let optimizedOriginal = originalImage;
             try {
-                const optimized = await optimizeImageForAI(originalImage.base64, originalImage.mimeType);
+                const optimized = await optimizeImageForRetouch(originalImage.base64, originalImage.mimeType);
                 optimizedOriginal = { ...originalImage, base64: optimized.base64, mimeType: optimized.mimeType };
             } catch (error) {
                 console.warn('Failed to optimize original image, using original:', error);
@@ -106,10 +106,10 @@ export const editImage = async (
             let finalPrompt = prompt;
 
             if (mask) {
-                // Optimize mask
+                // Optimize mask at matching fidelity so dimensions align cleanly
                 let optimizedMask = mask;
                 try {
-                    const optimized = await optimizeImageForAI(mask.base64, mask.mimeType);
+                    const optimized = await optimizeImageForRetouch(mask.base64, mask.mimeType);
                     optimizedMask = { ...mask, base64: optimized.base64, mimeType: optimized.mimeType };
                 } catch (error) {
                     console.warn('Failed to optimize mask, using original:', error);
@@ -121,27 +121,27 @@ export const editImage = async (
             parts.push({ text: finalPrompt });
 
             const response = await callWithFallback(
-                // Primary: Try Gemini 3 Pro first
+                // Primary: fal.ai MAI-Image-2.7 Edit (server also falls back to Nano Banana Pro if needed)
                 () => retryWithBackoff(
                     () => ai.models.generateContent({
-                        model: getModelWithFallback('IMAGE', false),
+                        model: getModelWithFallback('RETOUCH_IMAGE', false),
                         contents: { parts },
                         config: {
                             responseModalities: [Modality.IMAGE],
                         },
                     }),
                     {
-                        maxRetries: 2,
+                        maxRetries: 1,
                         initialDelayMs: 2000,
                         retryableErrors: (error: any) => {
                             return error.status === 429 || (error.status >= 500 && error.status < 600);
                         },
                     }
                 ),
-                // Fallback: Use Gemini 2.5 Flash if primary fails
+                // Fallback: Nano Banana 2.1 via OpenRouter
                 () => retryWithBackoff(
                     () => ai.models.generateContent({
-                        model: getModelWithFallback('IMAGE', true),
+                        model: getModelWithFallback('IMAGE', false),
                         contents: { parts },
                         config: {
                             responseModalities: [Modality.IMAGE],
@@ -182,7 +182,7 @@ export const upscaleImage = async (ai: GoogleGenAI, image: ImageAsset): Promise<
 
             let optimizedOriginal = image;
             try {
-                const optimized = await optimizeImageForAI(image.base64, image.mimeType);
+                const optimized = await optimizeImageForRetouch(image.base64, image.mimeType);
                 optimizedOriginal = { ...image, base64: optimized.base64, mimeType: optimized.mimeType };
             } catch (error) {
                 console.warn('Failed to optimize image before upscale, using original:', error);
@@ -201,12 +201,12 @@ export const upscaleImage = async (ai: GoogleGenAI, image: ImageAsset): Promise<
                     retryWithBackoff(
                         () =>
                             ai.models.generateContent({
-                                model: getModelWithFallback('IMAGE', false),
+                                model: 'fal:upscale',
                                 contents: { parts },
-                                config: { responseModalities: [Modality.IMAGE] } as any,
+                                config: { responseModalities: [Modality.IMAGE], upscaleFactor: 2 } as any,
                             }),
                         {
-                            maxRetries: 2,
+                            maxRetries: 1,
                             initialDelayMs: 2000,
                             retryableErrors: (error: any) =>
                                 error.status === 429 || (error.status >= 500 && error.status < 600),
@@ -216,7 +216,7 @@ export const upscaleImage = async (ai: GoogleGenAI, image: ImageAsset): Promise<
                     retryWithBackoff(
                         () =>
                             ai.models.generateContent({
-                                model: getModelWithFallback('IMAGE', true),
+                                model: getModelWithFallback('IMAGE', false),
                                 contents: { parts },
                                 config: { responseModalities: [Modality.IMAGE] } as any,
                             }),

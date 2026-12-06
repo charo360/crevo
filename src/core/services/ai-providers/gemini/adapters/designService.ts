@@ -6,7 +6,7 @@ import {
 import { PLATFORM_CONFIGS } from '../../../../../constants';
 import { imageGenRateLimiter } from '../../../../infrastructure/rate-limiting';
 import { retryWithBackoff } from '../../../../infrastructure/retry-handlers';
-import { optimizeImageForAI } from '../../../../processors/image';
+import { optimizeImageForAI, optimizeImageForRetouch } from '../../../../processors/image';
 import { errorTracker } from '../../../../infrastructure/error-tracking';
 import { performanceMonitor } from '../../../../infrastructure/performance-monitoring';
 import { getModelWithFallback, callWithFallback } from '../config';
@@ -311,14 +311,20 @@ export const generateDesign = async (
 
             const allImageParts: Part[] = [];
 
-            // Optimize images before sending to API (skip re-compressing saved Brand Kit character photos to preserve crisp facial & body details)
+            const isRetouchRequest =
+                platform === 'daily_post' && Boolean(currentText.body && currentText.body.startsWith('[RETOUCH_MY_PHOTO]'));
+
+            // Optimize images before sending to API (skip re-compressing saved Brand Kit character photos to preserve crisp facial & body details).
+            // Retouch keeps ~4MP near-lossless detail so the edit model polishes real skin/hair, not JPEG artifacts.
             const optimizedImages = await Promise.all(
                 userImages.map(async (img) => {
                     if (img.characterId) {
                         return img;
                     }
                     try {
-                        const optimized = await optimizeImageForAI(img.base64, img.mimeType);
+                        const optimized = isRetouchRequest
+                            ? await optimizeImageForRetouch(img.base64, img.mimeType)
+                            : await optimizeImageForAI(img.base64, img.mimeType);
                         return { ...img, base64: optimized.base64, mimeType: optimized.mimeType };
                     } catch (error) {
                         console.warn('Failed to optimize image, using original:', error);
@@ -653,23 +659,14 @@ ${weaknessesList}
                     const wantsGlassGlow = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
                     const mandatoryTouchesSection =
                         extraTouchesList.length > 0
-                            ? `\n\nEXTRA TOUCHES (APPLY NATURALLY):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
+                            ? `\nExtra Touches:\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
                             : '';
-                    finalPrompt = `EDIT THIS EXACT UPLOADED PHOTOGRAPH IN-PLACE like a master Lightroom + Photoshop retoucher (${effectiveAspectRatio}).
-
-STRICT 1:1 PIXEL-ALIGNMENT & IDENTITY LOCK (NON-NEGOTIABLE):
-- Keep the EXACT same camera framing, zoom level, head size, body position, and composition 1:1 with the input photo — DO NOT zoom in, DO NOT re-crop, DO NOT re-pose, and DO NOT replace or invent background objects.
-- Keep the EXACT same person's real face, bone structure, eye shape, nose, lips, authentic skin tone, braids/hair, jewelry, and exact clothing logos/prints completely faithful.
-- EYES MUST STAY 100% NATURAL: NEVER draw artificial stars, sparkles, starbursts, bright glints, or glossy marble dots inside the eyes or pupils.
-
-WHAT TO UPGRADE LIKE A PRO PHOTO EDITOR:
-- Skin & Lighting: Gently remove harsh white oily glare on forehead/nose, minor blemishes, and tired under-eye shadows while keeping realistic natural skin texture and rich authentic skin tone${wantsGlassGlow ? ' with subtle healthy hydrated skin sheen on the cheekbones' : ''}.
-- Depth & Color: Smoothly apply natural optical background blur to the EXISTING background (keeping the same real background elements, just softly out of focus) and apply rich, flattering editorial lighting and color grading per the chosen look below.
-
-CHOSEN RETOUCH LOOK:
+                    finalPrompt = `Edit this exact photograph in-place like a senior celebrity retoucher.
+Identity & Framing Lock: Keep the exact same camera framing, zoom, head/body position, facial structure, authentic skin tone, hair, jewelry, and clothing prints/logos. Keep eyes 100% natural (never add artificial star sparkles or white dots in pupils).
+Retouch Direction:
 ${cleanBody}${mandatoryTouchesSection}
-
-${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'STRICTLY ZERO TEXT: Do NOT add any text, labels, borders, or watermarks.'}`;
+${wantsGlassGlow ? 'Skin Finish: Visible healthy hydrated dewy skincare sheen on cheekbones, nose bridge, and forehead while keeping real skin pores.' : 'Skin Finish: Remove harsh oily glare and minor blemishes while preserving real human skin pores and natural texture.'}
+${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos, borders, or watermarks.'}`;
                 } else {
                     finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
@@ -845,7 +842,7 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                                         config: imageConfig as any,
                                     }),
                                 {
-                                    maxRetries: 2,
+                                    maxRetries: isRetouchDirect ? 1 : 2,
                                     initialDelayMs: 2000,
                                     retryableErrors: (error: any) =>
                                         !error?.status || error.status === 429 || (error.status >= 500 && error.status < 600),

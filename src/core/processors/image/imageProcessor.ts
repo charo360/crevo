@@ -73,11 +73,11 @@ export async function optimizeImage(
                         const reader = new FileReader();
                         reader.onload = async () => {
                             try {
-                                const result = await optimizeImage(
-                                    (reader.result as string).split(',')[1],
-                                    outputFormat,
-                                    { ...opts, quality: outputQuality - 0.1 }
-                                );
+                                // Re-encode from the ORIGINAL source (not the already-compressed blob) to avoid stacking JPEG generation loss
+                                const result = await optimizeImage(base64, mimeType, {
+                                    ...opts,
+                                    quality: Math.round((outputQuality - 0.1) * 100) / 100,
+                                });
                                 resolve(result);
                             } catch (error) {
                                 reject(error);
@@ -122,6 +122,24 @@ export async function optimizeImageForAI(
         maxHeight: 1024,
         quality: 0.8,
         maxSizeKB: 300,
+        format: 'image/jpeg',
+    });
+}
+
+/**
+ * High-fidelity optimization for photo retouching / editing / upscaling.
+ * Keeps ~4MP detail (2048px long side) at near-lossless JPEG so skin pores, lashes,
+ * hair strands and fabric survive into the edit model instead of compression artifacts.
+ */
+export async function optimizeImageForRetouch(
+    base64: string,
+    mimeType: string
+): Promise<{ base64: string; mimeType: string; sizeKB: number }> {
+    return optimizeImage(base64, mimeType, {
+        maxWidth: 2048,
+        maxHeight: 2048,
+        quality: 0.93,
+        maxSizeKB: 2600,
         format: 'image/jpeg',
     });
 }

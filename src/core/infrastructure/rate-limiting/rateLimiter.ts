@@ -127,9 +127,9 @@ export const aiRateLimiter = new RateLimiter({
     windowMs: 10000,
 });
 
-// Image generation rate limiter: 2 requests per 30 seconds (very restrictive)
+// Image generation rate limiter: allows Best-of-2 parallel retouch + quick re-roll without artificial 30s stalls
 export const imageGenRateLimiter = new RateLimiter({
-    maxRequests: 2,
+    maxRequests: 6,
     windowMs: 30000,
 });
 

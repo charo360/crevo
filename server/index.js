@@ -32,7 +32,8 @@ import {
 import { signToken, requireAuth } from './authMiddleware.js';
 import jwt from 'jsonwebtoken';
 import { generateWithOpenRouter } from './openrouter.js';
-import { generateWithFal, isFalModel } from './fal.js';
+import { generateWithFal, isFalModel, isFalUpscaleModel } from './fal.js';
+import { scoreRetouchCandidates } from './retouchMetrics.js';
 import {
     sendWelcomeEmail,
     sendOnboardingDay2Email,
@@ -1287,11 +1288,14 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                 const falResult = await generateWithFal({ model, contents, config });
                 return res.json(falResult);
             } catch (falErr) {
+                const fallbackModel = isFalUpscaleModel(model)
+                    ? 'google/gemini-nano-banana-2.1'
+                    : 'google/gemini-3-pro-image';
                 console.warn(
-                    `fal.ai (${model}) failed (${falErr.message}); falling back to OpenRouter Nano Banana Pro...`
+                    `fal.ai (${model}) failed (${falErr.message}); falling back to OpenRouter ${fallbackModel}...`
                 );
                 const fallbackResult = await generateWithOpenRouter({
-                    model: 'google/gemini-3-pro-image',
+                    model: fallbackModel,
                     contents,
                     config,
                 });
@@ -1305,6 +1309,24 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
         const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
         console.error('OpenRouter AI error:', err.message);
         return res.status(status).json({ error: err.message || 'AI generation failed' });
+    }
+});
+
+// ==================== OBJECTIVE RETOUCH LIKENESS VERIFICATION ====================
+
+app.post('/api/ai/verify-retouch', requireAuth, async (req, res) => {
+    try {
+        const { originalDataUrl, candidates, allowBgChange } = req.body || {};
+        if (!originalDataUrl || !Array.isArray(candidates) || candidates.length === 0) {
+            return res.status(400).json({ error: 'originalDataUrl and candidates array are required' });
+        }
+        const metrics = await scoreRetouchCandidates(originalDataUrl, candidates.slice(0, 4), {
+            allowBgChange: Boolean(allowBgChange),
+        });
+        return res.json(metrics);
+    } catch (err) {
+        console.warn('verify-retouch error:', err?.message || err);
+        return res.json({ available: false, results: [] });
     }
 });
 

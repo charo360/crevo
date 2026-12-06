@@ -1,10 +1,18 @@
 const FAL_RUN_BASE_URL = 'https://fal.run';
 const DEFAULT_FAL_RETOUCH_ENDPOINT = 'microsoft/mai-image-2.7/edit';
+const DEFAULT_FAL_UPSCALE_PRIMARY = 'fal-ai/seedvr/upscale/image';
+const DEFAULT_FAL_UPSCALE_FALLBACK = 'fal-ai/recraft/upscale/crisp';
 
 export function isFalModel(model) {
     if (!model || typeof model !== 'string') return false;
     const trimmed = model.trim().toLowerCase();
     return trimmed.startsWith('fal:') || trimmed.startsWith('fal/');
+}
+
+export function isFalUpscaleModel(model) {
+    if (!isFalModel(model)) return false;
+    const lower = model.trim().toLowerCase();
+    return lower === 'fal:upscale' || lower === 'fal/upscale' || lower.includes('upscale');
 }
 
 function resolveFalEndpoint(model) {
@@ -92,39 +100,9 @@ async function resolveOutputImage(imageEntry) {
     return null;
 }
 
-export async function generateWithFal({ model, contents, config = {} }) {
-    const apiKey = (process.env.FAL_KEY || '').trim();
-    if (!apiKey) {
-        const err = new Error('FAL_KEY is not configured on the server.');
-        err.status = 500;
-        throw err;
-    }
-
-    const endpoint = resolveFalEndpoint(model);
-    const { prompt, imageUrls } = extractPromptAndImages(contents, config?.systemInstruction);
-
-    if (!prompt) {
-        const err = new Error('A retouch prompt is required for fal.ai.');
-        err.status = 400;
-        throw err;
-    }
-    if (imageUrls.length === 0) {
-        const err = new Error('At least one input image is required for fal.ai image editing.');
-        err.status = 400;
-        throw err;
-    }
-
-    const payload = {
-        prompt,
-        image_urls: imageUrls,
-        resolution: process.env.FAL_RETOUCH_RESOLUTION || '1K',
-        output_format: 'png',
-        sync_mode: true,
-    };
-
+async function postFalJson(endpoint, payload, apiKey, timeoutMs = 95000) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 95000);
-
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     let response;
     let rawText = '';
     try {
@@ -161,6 +139,115 @@ export async function generateWithFal({ model, contents, config = {} }) {
         throw err;
     }
 
+    return data;
+}
+
+export async function upscaleWithFal({ contents, config = {} }) {
+    const apiKey = (process.env.FAL_KEY || '').trim();
+    if (!apiKey) {
+        const err = new Error('FAL_KEY is not configured on the server.');
+        err.status = 500;
+        throw err;
+    }
+
+    const { imageUrls } = extractPromptAndImages(contents, config?.systemInstruction);
+    const sourceUrl = imageUrls[0];
+    if (!sourceUrl) {
+        const err = new Error('An input image is required for super-resolution upscaling.');
+        err.status = 400;
+        throw err;
+    }
+
+    const factor = Math.max(1.5, Math.min(4, Number(config?.upscaleFactor) || 2));
+    const primaryEndpoint = process.env.FAL_UPSCALE_MODEL || DEFAULT_FAL_UPSCALE_PRIMARY;
+
+    let data = null;
+    let usedEndpoint = primaryEndpoint;
+    try {
+        data = await postFalJson(
+            primaryEndpoint,
+            {
+                image_url: sourceUrl,
+                upscale_mode: 'factor',
+                upscale_factor: factor,
+                noise_scale: 0.08,
+                output_format: 'jpg',
+                sync_mode: true,
+            },
+            apiKey,
+            95000
+        );
+    } catch (primaryErr) {
+        console.warn(`fal.ai upscaler (${primaryEndpoint}) failed (${primaryErr.message}); trying Recraft Crisp...`);
+        usedEndpoint = DEFAULT_FAL_UPSCALE_FALLBACK;
+        data = await postFalJson(
+            usedEndpoint,
+            {
+                image_url: sourceUrl,
+                sync_mode: true,
+            },
+            apiKey,
+            95000
+        );
+    }
+
+    const firstImage = data?.image || (Array.isArray(data?.images) ? data.images[0] : null);
+    const inlineData = await resolveOutputImage(firstImage);
+    if (!inlineData) {
+        const err = new Error(`fal.ai (${usedEndpoint}) did not return a valid upscaled image.`);
+        err.status = 502;
+        throw err;
+    }
+
+    return {
+        text: '',
+        model: `fal:${usedEndpoint}`,
+        candidates: [
+            {
+                content: {
+                    role: 'model',
+                    parts: [{ inlineData }],
+                },
+            },
+        ],
+    };
+}
+
+export async function generateWithFal({ model, contents, config = {} }) {
+    if (isFalUpscaleModel(model)) {
+        return upscaleWithFal({ contents, config });
+    }
+
+    const apiKey = (process.env.FAL_KEY || '').trim();
+    if (!apiKey) {
+        const err = new Error('FAL_KEY is not configured on the server.');
+        err.status = 500;
+        throw err;
+    }
+
+    const endpoint = resolveFalEndpoint(model);
+    const { prompt, imageUrls } = extractPromptAndImages(contents, config?.systemInstruction);
+
+    if (!prompt) {
+        const err = new Error('A retouch prompt is required for fal.ai.');
+        err.status = 400;
+        throw err;
+    }
+    if (imageUrls.length === 0) {
+        const err = new Error('At least one input image is required for fal.ai image editing.');
+        err.status = 400;
+        throw err;
+    }
+
+    const payload = {
+        prompt,
+        image_urls: imageUrls,
+        resolution: process.env.FAL_RETOUCH_RESOLUTION || '1K',
+        output_format: 'png',
+        sync_mode: true,
+    };
+
+    const data = await postFalJson(endpoint, payload, apiKey, 95000);
     const firstImage = Array.isArray(data?.images) ? data.images[0] : data?.image;
     const inlineData = await resolveOutputImage(firstImage);
     if (!inlineData) {

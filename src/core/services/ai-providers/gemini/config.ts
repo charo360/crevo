@@ -11,10 +11,10 @@ export const GEMINI_MODELS = {
         RETOUCH_IMAGE: 'fal:microsoft/mai-image-2.7/edit',
         TEXT: 'google/gemini-3.5-flash',
     },
-    // Fallback models via OpenRouter (Nano Banana Pro for retouch, Nano Banana 2 / Gemini 3.1 Flash Image + 3.5 Flash Lite)
+    // Fallback models via OpenRouter (server already tries Nano Banana Pro when fal fails, so client falls back to Nano Banana 2.1)
     FALLBACK: {
         IMAGE: 'google/gemini-3.1-flash-image',
-        RETOUCH_IMAGE: 'google/gemini-3-pro-image',
+        RETOUCH_IMAGE: 'google/gemini-nano-banana-2.1',
         TEXT: 'google/gemini-3.5-flash-lite',
     }
 } as const;

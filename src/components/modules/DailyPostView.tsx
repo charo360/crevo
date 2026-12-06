@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { generateDesign, editImage, upscaleImage } from '../../core/services/ai-providers/gemini';
 import { fileToBase64 } from '../../shared/utils/image-utils';
+import { optimizeImage } from '../../core/processors/image';
 import { apiRequest } from '../../lib/api';
 import { OutfitSelector } from './OutfitSelector';
 import { MagicStudioModal } from '../modals/MagicStudioModal';
@@ -210,42 +211,42 @@ const RETOUCH_PRO_PRESETS: RetouchProPreset[] = [
         label: '✨ Soft Glam Glow',
         subtitle: 'IG beauty & smooth glow',
         directive:
-            'IN-PLACE SOFT-GLAM BEAUTY RETOUCH: remove harsh oily forehead/nose glare, minor spots, and tired under-eye shadows into smooth, even, radiant skin with realistic pores; tasteful soft clean-girl polish (neatly groomed brows, subtly defined lashes, soft hydrated natural lip tint, gentle warm cheek glow); soft flattering portrait lighting with 100% natural dark eyes (zero fake sparkles); softly blur the existing background with smooth depth-of-field and rich warm colors.',
+            'Soft-glam beauty retouch: remove oily forehead/nose glare, minor spots, and under-eye shadows into smooth radiant skin with realistic pores; neatly groomed brows, defined lashes, soft hydrated lip tint, subtle warm cheek glow, flattering portrait light, and creamy bokeh on the existing background.',
     },
     {
         id: 'sunset_golden',
         label: '🌅 Sunset Golden',
         subtitle: 'Warm golden-hour sun',
         directive:
-            'IN-PLACE GOLDEN-HOUR COLOR & RELIGHTING: shift the scene lighting to warm late-afternoon honey-gold sunlight gently warming the cheekbones, hair edge, and shoulders with a subtle golden rim light; warm golden sky tones and rich warm glowing skin; keep exact background elements and framing 1:1 while softly blurring the background with natural lens bokeh; keep eyes 100% natural (zero sparkles).',
+            'Golden-hour relighting: warm late-afternoon honey-gold sunlight gently warming cheekbones, hair edge, and shoulders with subtle golden rim light, rich warm glowing skin, and soft optical bokeh on the existing background.',
     },
     {
         id: 'studio_portrait',
         label: '📸 Studio Portrait',
         subtitle: 'Pro softbox & bokeh',
         directive:
-            'IN-PLACE PRO PORTRAIT RETOUCH: replace harsh flat daylight with soft directional portrait lighting and gentle cheekbone/jawline contour; smooth balanced satin-matte skin eliminating oily hotspots while keeping real texture; crisp focus on lashes, hair strands, and clothing; smoothly blur the existing background for strong subject separation; rich deep blacks and balanced editorial color grade; keep eyes 100% natural (zero sparkles).',
+            'Pro studio portrait retouch: soft directional key light with subtle cheekbone contour, balanced satin-matte skin eliminating oily hotspots, crisp eyelashes/hair/fabric detail, rich deep blacks, and smooth optical bokeh on the existing background.',
     },
     {
         id: 'vogue_glam',
         label: '💎 Full Vogue Glam',
         subtitle: 'Editorial makeup glow',
         directive:
-            'IN-PLACE EDITORIAL GLAM MAKEUP: keep 100% exact face, framing, hair, and clothing logos while adding polished celebrity glam makeup (neatly sculpted brows, defined dark lash line and fuller lashes, soft warm bronze cheek contour, subtle cheekbone highlight, rich glossy satin lips); even smooth magazine skin removing oily forehead shine; rich luxury contrast and soft background blur; keep eyes 100% natural with zero artificial sparkles or white dots.',
+            'Editorial glam makeup retouch: sculpted brows, defined dark lash line and fuller lashes, warm bronze cheek contour, subtle cheekbone highlight, rich glossy satin lips, smooth even magazine skin, and luxury contrast with soft background blur.',
     },
     {
         id: 'digicam_film',
         label: '🎞️ G7X / 35mm Film',
         subtitle: 'Viral IG flash & film',
         directive:
-            'IN-PLACE KODAK PORTRA 400 / CANON G7X FILM GRADE: crisp warm luminous subject lighting against slightly richer, deeper filmic shadows; creamy highlight roll-off, warm true-to-life skin tones (removing harsh white forehead glare), subtle organic 35mm analog film grain, and soft background separation while keeping exact framing, face, and clothing logos 1:1.',
+            'Kodak Portra 400 / Canon G7X film grade: crisp luminous subject against deeper filmic shadows, creamy highlight roll-off, warm true skin tones without white glare, subtle 35mm grain, and soft background separation.',
     },
     {
         id: 'clean_hd',
         label: '🧼 Clean HD Restore',
         subtitle: 'Remini sharp, no makeup',
         directive:
-            'IN-PLACE ULTRA-HD NATURAL RESTORATION (ZERO MAKEUP): eliminate phone camera noise, blur, oily forehead/nose glare, and under-eye fatigue while preserving 100% authentic natural face, real pores, and exact clothing logos; sharpen natural hair strands, eyelashes, and fabric weave; clean bright daylight balance and gentle background blur; keep eyes 100% natural (zero fake sparkles).',
+            'Natural ultra-HD restoration (zero added makeup): clear camera noise, blur, oily glare, and under-eye fatigue while sharpening natural hair strands, lashes, and fabric weave with clean balanced light and subtle background bokeh.',
     },
 ];
 
@@ -255,20 +256,17 @@ const RETOUCH_INTENSITY_OPTIONS: { id: RetouchIntensityId; label: string; direct
     {
         id: 'natural',
         label: 'Natural',
-        directive:
-            'STRENGTH — NATURAL LIGHTROOM POLISH: gentle glare removal, subtle skin evening, mild background softness, rich true-to-life color balance — 100% faithful 1:1 framing.',
+        directive: 'Strength: Natural Lightroom polish — gentle glare removal, subtle skin evening, mild background softness.',
     },
     {
         id: 'balanced',
         label: 'Pro Editorial',
-        directive:
-            'STRENGTH — PRO EDITORIAL POLISH: clearly remove oily forehead/nose glare and blemishes into smooth radiant skin, apply flattering warm directional portrait lighting, rich editorial color grading, and smooth creamy blur on the EXISTING background while keeping 1:1 framing, exact face, exact logos, and 100% natural eyes.',
+        directive: 'Strength: Pro editorial — clear glare/blemish removal into smooth radiant skin, flattering portrait light, rich color, creamy background blur.',
     },
     {
         id: 'bold',
         label: 'Bold Studio',
-        directive:
-            'STRENGTH — BOLD MAGAZINE FINISH: maximum skin smoothness & radiance (still real pores, zero grease), sculpted lighting depth, rich high-contrast luxury color grade, and strong creamy blur on the EXISTING background while strictly preserving 1:1 framing, exact face, exact clothing logos, and 100% natural eyes (zero sparkles).',
+        directive: 'Strength: Bold magazine finish — sculpted lighting depth, high-clarity skin radiance with real pores, high-contrast color, strong background bokeh.',
     },
 ];
 
@@ -489,6 +487,9 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [retouchCustomNote, setRetouchCustomNote] = useState<string>('');
     const [showOriginalBefore, setShowOriginalBefore] = useState<boolean>(false);
     const [comparePercent, setComparePercent] = useState<number>(50);
+    const [retouchCandidates, setRetouchCandidates] = useState<ImageAsset[]>([]);
+    const [activeCandidateIdx, setActiveCandidateIdx] = useState<number>(0);
+    const [candidateScores, setCandidateScores] = useState<number[]>([]);
     const autoSelectedRef = useRef<boolean>(false);
     const recentIdeasRef = useRef<string[]>([]);
     const recentCaptionsRef = useRef<string[]>([]);
@@ -663,7 +664,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         }
     };
 
-    const generateSocialCaption = async (postTopic: string, onImageText: string) => {
+    const generateSocialCaption = async (postTopic: string, onImageText: string, visualAsset?: ImageAsset | null) => {
         captionToneCursorRef.current =
             (captionToneCursorRef.current + 1 + Math.floor(Math.random() * 2)) % CAPTION_TONE_STYLES.length;
         const toneDirection = CAPTION_TONE_STYLES[captionToneCursorRef.current];
@@ -672,11 +673,29 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
                 ? `\n- DO NOT repeat wording or themes from these previous captions:\n  ${recentCaptionsRef.current.map((c, i) => `${i + 1}. ${c}`).join('\n  ')}`
                 : '';
 
+        const parts: any[] = [];
+        let hasVisual = false;
+        if (visualAsset?.base64 && visualAsset?.mimeType) {
+            try {
+                const tiny = await optimizeImage(visualAsset.base64, visualAsset.mimeType, {
+                    maxWidth: 512,
+                    maxHeight: 512,
+                    quality: 0.72,
+                    maxSizeKB: 120,
+                    format: 'image/jpeg',
+                });
+                parts.push({ inlineData: { data: tiny.base64, mimeType: tiny.mimeType } });
+                hasVisual = true;
+            } catch {
+                // Continue text-only if preview thumbnail compression fails
+            }
+        }
+
         const prompt = `Write a genuine, real-human, ready-to-paste social media caption for ${selectedTarget.label}.
 - Caption Tone for THIS post: ${toneDirection}
 - About the Person / What They Do: ${nicheText.trim() || '(everyday personal social media user)'}
 - Context of the photo/post: ${postTopic}
-- Text on image (if any): ${onImageText || '(none — clean real photo)'}
+- Text on image (if any): ${onImageText || '(none — clean real photo)'}${hasVisual ? '\n- Attached Image: Look closely at the finished photo (outfit, setting, expression, mood, and vibe) and write a caption that naturally fits THIS exact moment without describing camera lighting.' : ''}
 - Platform style: ${selectedTarget.captionStyle}${avoidCaptions}
 
 CRITICAL ANTI-CLICHÉ RULES:
@@ -687,11 +706,13 @@ CRITICAL ANTI-CLICHÉ RULES:
 Return STRICT JSON only (no markdown fences) with this exact shape:
 {"caption":"...","hashtags":["#tag1","#tag2"]}`;
 
+        parts.push({ text: prompt });
+
         const res = await apiRequest<any>('/api/ai/generate', {
             method: 'POST',
             body: JSON.stringify({
                 model: 'google/gemini-3.5-flash',
-                contents: { parts: [{ text: prompt }] },
+                contents: { parts },
             }),
         });
         const raw = extractTextFromAiResponse(res);
@@ -1007,6 +1028,143 @@ or if failed:
         }
     };
 
+    const rankRetouchCandidates = async (
+        originalPhoto: ImageAsset,
+        candidates: ImageAsset[],
+        opts: {
+            allowBgChange: boolean;
+            sceneSummary: string;
+            requestedOutfit: string;
+            requestedTouches: string[];
+        }
+    ): Promise<{
+        winnerIndex: number;
+        combinedScores: number[];
+        passed: boolean;
+        fixInstructions: string;
+    }> => {
+        if (candidates.length === 0) {
+            return { winnerIndex: 0, combinedScores: [], passed: true, fixInstructions: '' };
+        }
+
+        const metricsPromise = apiRequest<{
+            available?: boolean;
+            results?: Array<{
+                index: number;
+                objectiveScore: number;
+                alignmentScore: number;
+                aspectDelta: number;
+                toneShift: number;
+                passedGate: boolean;
+            }>;
+        }>('/api/ai/verify-retouch', {
+            method: 'POST',
+            body: JSON.stringify({
+                originalDataUrl: originalPhoto.url,
+                candidates: candidates.map((c) => c.url),
+                allowBgChange: opts.allowBgChange,
+            }),
+        }).catch(() => ({ available: false, results: [] }));
+
+        const visionPromise = (async () => {
+            try {
+                const origTiny = await optimizeImage(originalPhoto.base64, originalPhoto.mimeType, {
+                    maxWidth: 768,
+                    maxHeight: 768,
+                    quality: 0.85,
+                    maxSizeKB: 350,
+                    format: 'image/jpeg',
+                });
+                const candTinies = await Promise.all(
+                    candidates.map((c) =>
+                        optimizeImage(c.base64, c.mimeType, {
+                            maxWidth: 768,
+                            maxHeight: 768,
+                            quality: 0.85,
+                            maxSizeKB: 350,
+                            format: 'image/jpeg',
+                        }).catch(() => ({ base64: c.base64, mimeType: c.mimeType }))
+                    )
+                );
+
+                const parts: any[] = [
+                    { text: 'ORIGINAL PHOTO (Ground Truth Face, Identity & Framing):' },
+                    { inlineData: { data: origTiny.base64, mimeType: origTiny.mimeType } },
+                ];
+                candTinies.forEach((c, idx) => {
+                    parts.push({ text: `CANDIDATE ${idx}:` });
+                    parts.push({ inlineData: { data: c.base64, mimeType: c.mimeType } });
+                });
+
+                const touchesStr = opts.requestedTouches.filter(Boolean).join(', ') || 'Pro polish';
+                parts.push({
+                    text: `Compare ${candidates.length} retouched candidate(s) against ORIGINAL PHOTO.
+Brief: ${opts.sceneSummary} | Outfit: ${opts.requestedOutfit} | Look & Touches: ${touchesStr} | Background mode: ${opts.allowBgChange ? 'New background requested' : 'In-place 1:1 framing & background lock'}.
+
+Score each candidate strictly (0-100):
+- identityScore: 100 = identical bone structure, eye shape, skin tone, hair & clothing logos (${opts.allowBgChange ? 'exact person fidelity' : 'zero zoom/crop/background swap'}).
+- qualityScore: 100 = clean glare/blemish removal with natural pores, rich lighting, zero waxy plastic look, and all requested look/touches visibly applied.
+- hasEyeSparkles: true ONLY if fake stars, starbursts, or marble white dots were painted inside the eyes/pupils.
+
+Pick the best candidate as winnerIndex (0${candidates.length > 1 ? ` or ${candidates.length - 1}` : ''}).
+If ALL candidates have serious defects or weak identity, write concise fixInstructions; otherwise "".
+Return STRICT JSON only:
+{"winnerIndex":0,"scores":[{"index":0,"identityScore":90,"qualityScore":90,"hasEyeSparkles":false,"defects":""}],"fixInstructions":""}`,
+                });
+
+                const res = await apiRequest<any>('/api/ai/generate', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        model: 'google/gemini-3.5-flash',
+                        contents: { parts },
+                    }),
+                });
+                const raw = extractTextFromAiResponse(res);
+                const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+                const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+                const sanitized = (jsonMatch ? jsonMatch[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1');
+                return JSON.parse(sanitized);
+            } catch (err) {
+                console.warn('Best-of-2 vision scorer skipped:', err);
+                return null;
+            }
+        })();
+
+        const [metricsRes, visionRes] = await Promise.all([metricsPromise, visionPromise]);
+        const combinedScores: number[] = candidates.map((_, idx) => {
+            const metric = metricsRes?.results?.find((r) => r.index === idx);
+            const vScore = Array.isArray(visionRes?.scores)
+                ? visionRes.scores.find((s: any) => s.index === idx) || visionRes.scores[idx]
+                : null;
+
+            const objectiveScore = metric ? metric.objectiveScore : 82;
+            const identityScore = typeof vScore?.identityScore === 'number' ? vScore.identityScore : 85;
+            const qualityScore = typeof vScore?.qualityScore === 'number' ? vScore.qualityScore : 85;
+            const visionAvg = identityScore * 0.55 + qualityScore * 0.45;
+            let total = Math.round(visionAvg * 0.65 + objectiveScore * 0.35);
+
+            if (vScore?.hasEyeSparkles) total -= 35;
+            if (metric && !metric.passedGate) total -= 20;
+            return Math.max(0, Math.min(100, total));
+        });
+
+        let winnerIndex = 0;
+        let bestScore = -1;
+        combinedScores.forEach((sc, idx) => {
+            if (sc > bestScore) {
+                bestScore = sc;
+                winnerIndex = idx;
+            }
+        });
+
+        return {
+            winnerIndex,
+            combinedScores,
+            passed: bestScore >= 72,
+            fixInstructions: typeof visionRes?.fixInstructions === 'string' ? visionRes.fixInstructions.trim() : '',
+        };
+    };
+
     const handleGenerateDailyPost = async () => {
         if (isGenerating) return;
         const cleanTopic = topic.trim();
@@ -1041,6 +1199,9 @@ or if failed:
 
         setIsGenerating(true);
         setShowOriginalBefore(false);
+        setRetouchCandidates([]);
+        setActiveCandidateIdx(0);
+        setCandidateScores([]);
         setPhotoFinish(DEFAULT_PHOTO_FINISH);
         scrollToPreview();
         setGenerationStage(
@@ -1084,15 +1245,15 @@ or if failed:
                 const skinFinishMarker = retouchTouches.includes('glowing_skin') ? ' [SKIN_FINISH:GLOW]' : '';
                 const extraTouchesBlock =
                     selectedTouchPrompts.length > 0
-                        ? ` [EXTRA_TOUCHES: ${selectedTouchPrompts.join(' || ')}]${skinFinishMarker}`
+                        ? `\nRequested Touches: [EXTRA_TOUCHES: ${selectedTouchPrompts.join(' || ')}]`
                         : '';
                 const diagnosisBlock = visionDiagnosis
-                    ? `\n[PHOTO-SPECIFIC VISION DIAGNOSIS — EXECUTE EVERY FIX]: ${visionDiagnosis}`
+                    ? `\nPhoto Diagnosis Fixes: ${visionDiagnosis}`
                     : '';
                 bodyPrompt =
                     retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person seamlessly in a realistic, gorgeous "${loc}" setting while keeping their exact face, clothing logos, and natural sparkle-free eyes.\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`
-                        : `[RETOUCH_MY_PHOTO] Edit this exact photo 1:1 in-place — keep the exact same camera framing, zoom, face, clothing logos, and background elements (only apply smooth soft lens blur to the existing background, NEVER swap or invent background objects).\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`;
+                        ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person seamlessly in a realistic, gorgeous "${loc}" setting.\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`
+                        : `[RETOUCH_MY_PHOTO] In-place retouch keeping the exact same camera framing and existing background objects (apply smooth optical bokeh to the existing background).\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`;
                 captionContext =
                     retouchStyle === 'change_bg'
                         ? `Personal social photo at ${loc}`
@@ -1169,9 +1330,138 @@ or if failed:
                 variations: 1,
             };
 
-            // Generate visual + caption in parallel
-            const [designResults] = await Promise.all([
-                generateDesign(
+            const requestedOutfitSummary =
+                preferences.outfitMode === 'custom' && preferences.customOutfit?.trim()
+                    ? `Custom: ${preferences.customOutfit.trim()}`
+                    : preferences.outfitMode === 'ai_auto'
+                      ? 'Fresh AI-designed outfit different from reference photo'
+                      : 'Keep outfit from user’s own photo';
+
+            const wantsGlowingSkinPass =
+                (dailyMode === 'retouch' && retouchTouches.includes('glowing_skin')) ||
+                (dailyMode === 'create' && createTouches.includes('glowing_skin'));
+
+            let finalImage: ImageAsset;
+
+            if (dailyMode === 'retouch' && retouchPhoto) {
+                setGenerationStage('Creating 2 MAI-Image-2.7 studio retouches to pick the sharpest...');
+                const settled = await Promise.allSettled([
+                    generateDesign(
+                        ai,
+                        imagesForGen,
+                        effectiveLogo,
+                        effectiveColors,
+                        dailyPrefs,
+                        'daily_post',
+                        null,
+                        '',
+                        postTextState,
+                        'improve',
+                        null,
+                        selectedTarget.aspectRatio
+                    ),
+                    generateDesign(
+                        ai,
+                        imagesForGen,
+                        effectiveLogo,
+                        effectiveColors,
+                        dailyPrefs,
+                        'daily_post',
+                        null,
+                        '',
+                        postTextState,
+                        'improve',
+                        null,
+                        selectedTarget.aspectRatio
+                    ),
+                ]);
+
+                const validCandidates: ImageAsset[] = [];
+                settled.forEach((outcome, idx) => {
+                    if (outcome.status === 'fulfilled') {
+                        const img = outcome.value?.[0]?.image;
+                        if (img?.url) {
+                            validCandidates.push({
+                                ...img,
+                                id: `${img.id || 'retouch'}_c${idx}_${Date.now()}`,
+                            });
+                        }
+                    }
+                });
+
+                if (validCandidates.length === 0) {
+                    const firstRejected = settled.find((s) => s.status === 'rejected') as
+                        | PromiseRejectedResult
+                        | undefined;
+                    throw new Error(firstRejected?.reason?.message || 'No retouched image was returned. Please try again.');
+                }
+
+                setGenerationStage('Scoring face identity, framing & studio polish...');
+                const ranked = await rankRetouchCandidates(retouchPhoto, validCandidates, {
+                    allowBgChange: retouchStyle === 'change_bg',
+                    sceneSummary: captionContext,
+                    requestedOutfit: requestedOutfitSummary,
+                    requestedTouches: requestedTouchLabels,
+                });
+
+                let winnerIndex = ranked.winnerIndex;
+                let scoresList = [...ranked.combinedScores];
+                let winner = validCandidates[winnerIndex];
+
+                // Targeted retry only if BOTH candidates fail quality/identity gates
+                if (!ranked.passed && ranked.fixInstructions) {
+                    setGenerationStage('Refining details for stronger face lock & polish...');
+                    try {
+                        const retryTextState: TextState = {
+                            ...postTextState,
+                            body: `${postTextState.body}\n[AUDIT FIX]: ${ranked.fixInstructions}`,
+                        };
+                        const retryResults = await generateDesign(
+                            ai,
+                            imagesForGen,
+                            effectiveLogo,
+                            effectiveColors,
+                            dailyPrefs,
+                            'daily_post',
+                            null,
+                            '',
+                            retryTextState,
+                            'improve',
+                            null,
+                            selectedTarget.aspectRatio
+                        );
+                        const retryImg = retryResults?.[0]?.image;
+                        if (retryImg?.url) {
+                            const retryCheck = await apiRequest<{
+                                available?: boolean;
+                                results?: Array<{ index: number; objectiveScore: number }>;
+                            }>('/api/ai/verify-retouch', {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                    originalDataUrl: retouchPhoto.url,
+                                    candidates: [winner.url, retryImg.url],
+                                    allowBgChange: retouchStyle === 'change_bg',
+                                }),
+                            }).catch(() => ({ available: false, results: [] }));
+                            const curObj = retryCheck?.results?.find((r) => r.index === 0)?.objectiveScore ?? 0;
+                            const retryObj = retryCheck?.results?.find((r) => r.index === 1)?.objectiveScore ?? 0;
+                            if (!retryCheck?.available || retryObj >= curObj - 3) {
+                                winner = { ...retryImg, id: `retouch_fix_${Date.now()}` };
+                                validCandidates[winnerIndex] = winner;
+                                scoresList[winnerIndex] = Math.max(scoresList[winnerIndex] || 75, retryObj);
+                            }
+                        }
+                    } catch (retryErr) {
+                        console.warn('Retouch audit auto-retry skipped, keeping best candidate:', retryErr);
+                    }
+                }
+
+                finalImage = winner;
+                setRetouchCandidates(validCandidates);
+                setActiveCandidateIdx(winnerIndex);
+                setCandidateScores(scoresList);
+            } else {
+                const designResults = await generateDesign(
                     ai,
                     imagesForGen,
                     effectiveLogo,
@@ -1184,87 +1474,58 @@ or if failed:
                     'improve',
                     null,
                     selectedTarget.aspectRatio
-                ),
-                generateSocialCaption(captionContext, cleanHeadline).catch(() => {}),
-            ]);
+                );
 
-            const first = designResults?.[0];
-            if (!first?.image?.url) {
-                throw new Error('No image was returned. Please try again.');
-            }
-
-            // Pre-delivery Vision Quality Audit (works for both Create & Retouch, max 1 silent auto-fix retry)
-            let finalImage: ImageAsset = first.image;
-            setGenerationStage('Auditing face likeness, outfit & photo quality...');
-            const requestedOutfitSummary =
-                preferences.outfitMode === 'custom' && preferences.customOutfit?.trim()
-                    ? `Custom: ${preferences.customOutfit.trim()}`
-                    : preferences.outfitMode === 'ai_auto'
-                      ? 'Fresh AI-designed outfit different from reference photo'
-                      : 'Keep outfit from user’s own photo';
-
-            const wantsGlowingSkinPass =
-                (dailyMode === 'retouch' && retouchTouches.includes('glowing_skin')) ||
-                (dailyMode === 'create' && createTouches.includes('glowing_skin'));
-
-            const audit = await auditGeneratedDailyPost(finalImage, imagesForGen, {
-                mode: dailyMode,
-                requestedHeadline: cleanHeadline,
-                requestedOutfit: requestedOutfitSummary,
-                sceneSummary: captionContext,
-                requestedTouches: requestedTouchLabels,
-                wantsGlowingSkin: wantsGlowingSkinPass,
-            });
-
-            if (!audit.passed && audit.fixInstructions) {
-                setGenerationStage('Refining details to pass quality check...');
-                try {
-                    const retryTextState: TextState = {
-                        ...postTextState,
-                        body: `${postTextState.body}\n\n[MANDATORY QUALITY AUDIT FIX — CORRECT THESE ISSUES]: ${audit.fixInstructions}`,
-                    };
-                    const retryResults = await generateDesign(
-                        ai,
-                        imagesForGen,
-                        effectiveLogo,
-                        effectiveColors,
-                        dailyPrefs,
-                        'daily_post',
-                        null,
-                        '',
-                        retryTextState,
-                        'improve',
-                        null,
-                        selectedTarget.aspectRatio
-                    );
-                    if (retryResults?.[0]?.image?.url) {
-                        finalImage = retryResults[0].image;
-                    }
-                } catch (retryErr) {
-                    console.warn('Quality audit auto-retry skipped, keeping initial image:', retryErr);
+                const first = designResults?.[0];
+                if (!first?.image?.url) {
+                    throw new Error('No image was returned. Please try again.');
                 }
-            }
 
-            // Dedicated Pass-2 Skincare Glow Polish (mirrors the focused AI Edit pass so Shining / Glass Skin hits 10/10 in 1 click)
-            if (wantsGlowingSkinPass) {
-                setGenerationStage('Applying radiant skincare glass-skin finish...');
-                try {
-                    const polished = await editImage(
-                        ai,
-                        finalImage,
-                        'Give the person a radiant shining skincare face glow with luminous hydrated dewy light reflections on the cheekbones, nose bridge, and forehead — keep 100% of their exact face, eyes, hair, outfit, and background identical.',
-                        null
-                    );
-                    if (polished?.url) {
-                        finalImage = polished;
+                finalImage = first.image;
+                setGenerationStage('Auditing face likeness, outfit & photo quality...');
+                const audit = await auditGeneratedDailyPost(finalImage, imagesForGen, {
+                    mode: dailyMode,
+                    requestedHeadline: cleanHeadline,
+                    requestedOutfit: requestedOutfitSummary,
+                    sceneSummary: captionContext,
+                    requestedTouches: requestedTouchLabels,
+                    wantsGlowingSkin: wantsGlowingSkinPass,
+                });
+
+                if (!audit.passed && audit.fixInstructions) {
+                    setGenerationStage('Refining details to pass quality check...');
+                    try {
+                        const retryTextState: TextState = {
+                            ...postTextState,
+                            body: `${postTextState.body}\n\n[MANDATORY QUALITY AUDIT FIX — CORRECT THESE ISSUES]: ${audit.fixInstructions}`,
+                        };
+                        const retryResults = await generateDesign(
+                            ai,
+                            imagesForGen,
+                            effectiveLogo,
+                            effectiveColors,
+                            dailyPrefs,
+                            'daily_post',
+                            null,
+                            '',
+                            retryTextState,
+                            'improve',
+                            null,
+                            selectedTarget.aspectRatio
+                        );
+                        if (retryResults?.[0]?.image?.url) {
+                            finalImage = retryResults[0].image;
+                        }
+                    } catch (retryErr) {
+                        console.warn('Quality audit auto-retry skipped, keeping initial image:', retryErr);
                     }
-                } catch (polishErr) {
-                    console.warn('Pass-2 skincare glow polish skipped:', polishErr);
                 }
             }
 
             setGeneratedImage(finalImage);
             scrollToPreview();
+            setGenerationStage('Writing caption matched to your finished photo...');
+            await generateSocialCaption(captionContext, cleanHeadline, finalImage).catch(() => {});
 
             if (user) {
                 const actionTitle =
@@ -1311,7 +1572,7 @@ or if failed:
         if (!captionCtx) return;
         setIsRegeneratingCaption(true);
         try {
-            await generateSocialCaption(captionCtx, headlineOnImage.trim());
+            await generateSocialCaption(captionCtx, headlineOnImage.trim(), generatedImage);
             toast.success('Fresh caption ready!');
         } catch {
             toast.error('Could not refresh caption.');
@@ -2599,7 +2860,7 @@ or if failed:
                                         </button>
                                     </div>
                                     {/* Secondary Tools equal grid */}
-                                    <div style={{ display: 'grid', gridTemplateColumns: dailyMode === 'retouch' && retouchPhoto ? 'repeat(3, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: dailyMode === 'retouch' && retouchPhoto ? 'repeat(4, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
                                         <button
                                             type="button"
                                             disabled={isEditing || isUpscaling}
@@ -2637,26 +2898,46 @@ or if failed:
                                             {isUpscaling ? 'Upscaling...' : '⬆️ Upscale'}
                                         </button>
                                         {dailyMode === 'retouch' && retouchPhoto && (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setComparePercent(50);
-                                                    setShowOriginalBefore((prev) => !prev);
-                                                }}
-                                                style={{
-                                                    padding: '7px 6px',
-                                                    borderRadius: '9px',
-                                                    border: '1px solid #d8ccf0',
-                                                    background: showOriginalBefore ? '#f3e8ff' : '#ffffff',
-                                                    color: '#571c86',
-                                                    fontSize: '11.5px',
-                                                    fontWeight: 700,
-                                                    cursor: 'pointer',
-                                                    whiteSpace: 'nowrap',
-                                                }}
-                                            >
-                                                {showOriginalBefore ? '↔️ Hide' : '↔️ Compare'}
-                                            </button>
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setComparePercent(50);
+                                                        setShowOriginalBefore((prev) => !prev);
+                                                    }}
+                                                    style={{
+                                                        padding: '7px 6px',
+                                                        borderRadius: '9px',
+                                                        border: '1px solid #d8ccf0',
+                                                        background: showOriginalBefore ? '#f3e8ff' : '#ffffff',
+                                                        color: '#571c86',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {showOriginalBefore ? '↔️ Hide' : '↔️ Compare'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={isGenerating || isEditing || isUpscaling}
+                                                    onClick={handleGenerateDailyPost}
+                                                    style={{
+                                                        padding: '7px 6px',
+                                                        borderRadius: '9px',
+                                                        border: '1px solid #d8ccf0',
+                                                        background: '#ffffff',
+                                                        color: '#571c86',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: isGenerating || isEditing || isUpscaling ? 'wait' : 'pointer',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    🔄 Re-roll
+                                                </button>
+                                            </>
                                         )}
                                     </div>
                                 </div>
@@ -2864,6 +3145,47 @@ or if failed:
                                         </div>
                                     )}
                                 </div>
+
+                                {dailyMode === 'retouch' && retouchCandidates.length > 1 && (
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            gap: '6px',
+                                            marginTop: '8px',
+                                            marginBottom: '2px',
+                                        }}
+                                    >
+                                        {retouchCandidates.map((cand, idx) => {
+                                            const active = idx === activeCandidateIdx;
+                                            const score = candidateScores[idx];
+                                            const topScore = candidateScores.length ? Math.max(...candidateScores) : null;
+                                            const isBest = topScore !== null && score === topScore && candidateScores.indexOf(topScore) === idx;
+                                            return (
+                                                <button
+                                                    key={cand.id || idx}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setActiveCandidateIdx(idx);
+                                                        setGeneratedImage(cand);
+                                                    }}
+                                                    style={{
+                                                        flex: 1,
+                                                        padding: '7px 10px',
+                                                        borderRadius: '9px',
+                                                        border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                        background: active ? '#f3e8ff' : '#ffffff',
+                                                        color: active ? '#4c1d95' : '#4b5563',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    {isBest ? `✨ Best Pick · ${score ?? ''}` : `Option ${idx + 1}${score ? ` · ${score}` : ''}`}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
 
                                 <PhotoFinishBar value={photoFinish} onChange={setPhotoFinish} />
 
