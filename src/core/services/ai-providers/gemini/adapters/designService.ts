@@ -653,19 +653,22 @@ ${weaknessesList}
                     const wantsGlassGlow = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
                     const mandatoryTouchesSection =
                         extraTouchesList.length > 0
-                            ? `\n\nEXTRA TOUCHES (VISIBLY APPLY EVERY ONE):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
+                            ? `\n\nEXTRA TOUCHES (APPLY NATURALLY):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
                             : '';
-                    finalPrompt = `Transform this uploaded portrait into an immediately stunning, social-media-ready professional photograph for ${effectiveAspectRatio} following the exact Creative Look below.
+                    finalPrompt = `EDIT THIS EXACT UPLOADED PHOTOGRAPH IN-PLACE like a master Lightroom + Photoshop retoucher (${effectiveAspectRatio}).
 
-IDENTITY RULE (THE ONLY CONSTRAINT):
-- Keep this person 100% unmistakably recognizable as themselves (exact facial structure, eyes, nose, lips, authentic skin tone richness, and pose). Everything else — lighting, skin polish, makeup/grooming, lens depth-of-field, background cleanliness, and color grade — MUST be transformed boldly according to the chosen look below so the user immediately loves the upgrade!
+STRICT 1:1 PIXEL-ALIGNMENT & IDENTITY LOCK (NON-NEGOTIABLE):
+- Keep the EXACT same camera framing, zoom level, head size, body position, and composition 1:1 with the input photo — DO NOT zoom in, DO NOT re-crop, DO NOT re-pose, and DO NOT replace or invent background objects.
+- Keep the EXACT same person's real face, bone structure, eye shape, nose, lips, authentic skin tone, braids/hair, jewelry, and exact clothing logos/prints completely faithful.
+- EYES MUST STAY 100% NATURAL: NEVER draw artificial stars, sparkles, starbursts, bright glints, or glossy marble dots inside the eyes or pupils.
 
-CHOSEN CREATIVE LOOK & RETOUCH INSTRUCTIONS (FOLLOW THIS EXACT VIBE — MAKE IT VISIBLY DISTINCT):
-${cleanBody}${wantsGlassGlow ? '\n- Extra Skin Finish: Add a clearly visible luminous hydrated glass-skin radiance along the cheekbones, nose bridge, and forehead.' : ''}${mandatoryTouchesSection}
+WHAT TO UPGRADE LIKE A PRO PHOTO EDITOR:
+- Skin & Lighting: Gently remove harsh white oily glare on forehead/nose, minor blemishes, and tired under-eye shadows while keeping realistic natural skin texture and rich authentic skin tone${wantsGlassGlow ? ' with subtle healthy hydrated skin sheen on the cheekbones' : ''}.
+- Depth & Color: Smoothly apply natural optical background blur to the EXISTING background (keeping the same real background elements, just softly out of focus) and apply rich, flattering editorial lighting and color grading per the chosen look below.
 
-UNIVERSAL PRO POLISH:
-- Remove harsh sweaty/oily white glare patches, temporary blemishes, and tired dark under-eye shadows while keeping authentic natural skin warmth (never pale/ashy).
-- Add crisp, bright catchlights in the eyes and sharp focus on lashes, hair strands, and jewelry.
+CHOSEN RETOUCH LOOK:
+${cleanBody}${mandatoryTouchesSection}
+
 ${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'STRICTLY ZERO TEXT: Do NOT add any text, labels, borders, or watermarks.'}`;
                 } else {
                     finalPrompt = `

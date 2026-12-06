@@ -210,42 +210,42 @@ const RETOUCH_PRO_PRESETS: RetouchProPreset[] = [
         label: '✨ Soft Glam Glow',
         subtitle: 'IG beauty & smooth glow',
         directive:
-            'INSTAGRAM / FACETUNE SOFT-GLAM BEAUTY PORTRAIT: completely remove harsh oily white glare on forehead/nose, spots, and tired under-eye shadows; create a smooth, even, radiant velvet-satin complexion in their authentic rich skin tone; apply tasteful soft clean-girl beauty polish (neatly groomed brows, softly defined lashes, warm cheek glow, subtle hydrated lip sheen); soft flattering beauty-ring lighting with bright sparkling eye catchlights; heavily melt background clutter (cars, strangers, signs, poles) into lush dreamy creamy bokeh.',
+            'IN-PLACE SOFT-GLAM BEAUTY RETOUCH: remove harsh oily forehead/nose glare, minor spots, and tired under-eye shadows into smooth, even, radiant skin with realistic pores; tasteful soft clean-girl polish (neatly groomed brows, subtly defined lashes, soft hydrated natural lip tint, gentle warm cheek glow); soft flattering portrait lighting with 100% natural dark eyes (zero fake sparkles); softly blur the existing background with smooth depth-of-field and rich warm colors.',
     },
     {
         id: 'sunset_golden',
         label: '🌅 Sunset Golden',
         subtitle: 'Warm golden-hour sun',
         directive:
-            'GOLDEN-HOUR SUNSET RELIGHTING TRANSFORMATION: visibly transform the lighting across the entire photo into rich, warm, late-afternoon honey-gold sunlight wrapping across the cheekbones, hair edge, and shoulders; add a glowing warm golden rim light separating hair and shoulders from the background; warm amber-golden sky tint, dreamy creamy sunlit bokeh erasing street distractions, rich warm radiant skin, zero harsh midday glare.',
+            'IN-PLACE GOLDEN-HOUR COLOR & RELIGHTING: shift the scene lighting to warm late-afternoon honey-gold sunlight gently warming the cheekbones, hair edge, and shoulders with a subtle golden rim light; warm golden sky tones and rich warm glowing skin; keep exact background elements and framing 1:1 while softly blurring the background with natural lens bokeh; keep eyes 100% natural (zero sparkles).',
     },
     {
         id: 'studio_portrait',
         label: '📸 Studio Portrait',
-        subtitle: 'Canon R5 85mm f/1.2',
+        subtitle: 'Pro softbox & bokeh',
         directive:
-            'CANON EOS R5 85mm f/1.2 COMMERCIAL STUDIO PORTRAIT: sculpted 3-point Octabox softbox lighting with flattering dimensional shadow contour along cheekbones and jawline; smooth satin-matte luxury skin with zero greasy hotspots; ultra-sharp crystal-clear eyes with crisp catchlights, sharp hair strands and clothing textures; dramatic f/1.2 shallow depth-of-field completely melting the background into smooth painterly editorial blur; rich deep blacks and magazine color depth.',
+            'IN-PLACE PRO PORTRAIT RETOUCH: replace harsh flat daylight with soft directional portrait lighting and gentle cheekbone/jawline contour; smooth balanced satin-matte skin eliminating oily hotspots while keeping real texture; crisp focus on lashes, hair strands, and clothing; smoothly blur the existing background for strong subject separation; rich deep blacks and balanced editorial color grade; keep eyes 100% natural (zero sparkles).',
     },
     {
         id: 'vogue_glam',
         label: '💎 Full Vogue Glam',
-        subtitle: 'Celebrity glam makeover',
+        subtitle: 'Editorial makeup glow',
         directive:
-            'CELEBRITY RED-CARPET VOGUE EDITORIAL GLAM: keep their exact recognizable face and bone structure while applying unmistakable luxury editorial glam makeup (cleanly sculpted eyebrows, defined dark lash line & lifted lashes, subtle warm bronze cheek contour with luminous cheekbone highlight, rich glossy polished lips); flawless even radiant magazine skin (zero oily forehead glare); dramatic luxury editorial contrast, sparkling eyes, and ultra-creamy blurred background.',
+            'IN-PLACE EDITORIAL GLAM MAKEUP: keep 100% exact face, framing, hair, and clothing logos while adding polished celebrity glam makeup (neatly sculpted brows, defined dark lash line and fuller lashes, soft warm bronze cheek contour, subtle cheekbone highlight, rich glossy satin lips); even smooth magazine skin removing oily forehead shine; rich luxury contrast and soft background blur; keep eyes 100% natural with zero artificial sparkles or white dots.',
     },
     {
         id: 'digicam_film',
         label: '🎞️ G7X / 35mm Film',
         subtitle: 'Viral IG flash & film',
         directive:
-            'VIRAL CANON G7X FLASH + KODAK PORTRA 400 EDITORIAL FILM LOOK: crisp luminous on-camera beauty flash pop brightening the subject with rich warm glowing skin tones against a slightly deeper, moodier cinematic background; creamy warm highlight roll-off, rich editorial shadow contrast, subtle authentic 35mm analog film grain, effortless viral Instagram night/evening candid aesthetic.',
+            'IN-PLACE KODAK PORTRA 400 / CANON G7X FILM GRADE: crisp warm luminous subject lighting against slightly richer, deeper filmic shadows; creamy highlight roll-off, warm true-to-life skin tones (removing harsh white forehead glare), subtle organic 35mm analog film grain, and soft background separation while keeping exact framing, face, and clothing logos 1:1.',
     },
     {
         id: 'clean_hd',
         label: '🧼 Clean HD Restore',
         subtitle: 'Remini sharp, no makeup',
         directive:
-            'REMINI / CODEFORMER ULTRA-HD NATURAL RESTORATION (NO MAKEUP ADDED): rescue phone camera softness, noise, and compression mud into crystal-clear high-definition clarity; completely remove greasy forehead/nose hotspots, minor blemishes, and under-eye fatigue while preserving 100% natural un-made-up look and real skin texture; razor-sharp eyes, lashes, hair strands, and crisp fabric weave; bright clean daylight balance and smooth natural background separation.',
+            'IN-PLACE ULTRA-HD NATURAL RESTORATION (ZERO MAKEUP): eliminate phone camera noise, blur, oily forehead/nose glare, and under-eye fatigue while preserving 100% authentic natural face, real pores, and exact clothing logos; sharpen natural hair strands, eyelashes, and fabric weave; clean bright daylight balance and gentle background blur; keep eyes 100% natural (zero fake sparkles).',
     },
 ];
 
@@ -256,19 +256,19 @@ const RETOUCH_INTENSITY_OPTIONS: { id: RetouchIntensityId; label: string; direct
         id: 'natural',
         label: 'Natural',
         directive:
-            'STRENGTH — NATURAL LIGHTROOM POLISH: visibly remove harsh oily glare and under-eye shadows, gently soften the background (f/2.8), add crisp eye catchlights, and enrich warm natural color depth while keeping the edit effortlessly candid.',
+            'STRENGTH — NATURAL LIGHTROOM POLISH: gentle glare removal, subtle skin evening, mild background softness, rich true-to-life color balance — 100% faithful 1:1 framing.',
     },
     {
         id: 'balanced',
         label: 'Pro Editorial',
         directive:
-            'STRENGTH — PRO EDITORIAL WOW-FACTOR (UNMISTAKABLY TRANSFORMED): deliver a dramatic, instantly noticeable jump from raw phone selfie to Canon R5 85mm f/1.4 magazine portrait — completely eliminate oily forehead/nose hotspots and blemishes into smooth radiant luxury skin, strongly melt background clutter (cars, strangers, signs, poles) into creamy dreamy bokeh, add bright eye catchlights and rich warm cinematic relighting.',
+            'STRENGTH — PRO EDITORIAL POLISH: clearly remove oily forehead/nose glare and blemishes into smooth radiant skin, apply flattering warm directional portrait lighting, rich editorial color grading, and smooth creamy blur on the EXISTING background while keeping 1:1 framing, exact face, exact logos, and 100% natural eyes.',
     },
     {
         id: 'bold',
         label: 'Bold Studio',
         directive:
-            'STRENGTH — MAXIMUM CELEBRITY MAGAZINE COVER TRANSFORMATION: go ALL-IN on luxury editorial impact — dramatic sculpted 3-point golden/studio relighting with luminous hair rim glow, flawless smooth radiant red-carpet skin finish (zero glare, zero blemishes), ultra-creamy 85mm f/1.2 painterly background bokeh erasing all street clutter, vibrant rich hair & wardrobe contrast, and sparkling crystal-clear eyes.',
+            'STRENGTH — BOLD MAGAZINE FINISH: maximum skin smoothness & radiance (still real pores, zero grease), sculpted lighting depth, rich high-contrast luxury color grade, and strong creamy blur on the EXISTING background while strictly preserving 1:1 framing, exact face, exact clothing logos, and 100% natural eyes (zero sparkles).',
     },
 ];
 
@@ -972,10 +972,10 @@ Compare IMAGE B against ${primaryRef ? 'IMAGE A (the real person) and ' : ''}the
 - Requested Text on Image: ${opts.requestedHeadline ? `"${opts.requestedHeadline}" (must be spelled 100% accurately and NOT cover the face)` : 'STRICTLY ZERO TEXT (must have no stray words, watermarks, or gibberish)'}${touchesPromptLine}
 
 Check these critical integrity gates:
-1. Face & Body Match${primaryRef ? ' (does IMAGE B clearly look like the same recognizable person from IMAGE A — face, eyes, authentic skin tone without bleaching/graying, hair, body build?)' : ' (natural human anatomy?)'}
-2. Real-Camera Integrity (looks like an expensive full-frame photograph — no warped hands/fingers, extra limbs, or distorted eyes)
+1. Face, Framing & Logo Lock${primaryRef ? ' (does IMAGE B match IMAGE A 1:1 in face identity, authentic skin tone, head size/camera framing, clothing prints/logos, and same background location without zooming in or swapping background vehicles/objects?)' : ' (natural human anatomy?)'}
+2. Natural Eyes & Real-Camera Integrity (eyes MUST look 100% natural — FAIL immediately if artificial star sparkles, white starbursts, or glowing marble dots were drawn in the eyes; no warped hands/fingers or distorted features)
 3. Outfit & Scene Compliance (follows the requested outfit and scene/location)
-4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. UNMISTAKABLE WOW-FACTOR RETOUCH UPGRADE (CRITICAL!): Compare IMAGE A (raw phone photo) and IMAGE B side-by-side. Would a normal user IMMEDIATELY be impressed and love the dramatic before-vs-after upgrade? FAIL (passed: false) if IMAGE B looks nearly identical or barely different from IMAGE A, if harsh oily forehead/nose glare is still present, if under-eye shadows and lighting still look flat/harsh like a phone camera, OR if distracting background objects (cars, pedestrians, billboards, poles) are still sharp instead of melted into creamy bokeh. When failing, write bold concrete fix instructions telling the generator to DRAMATICALLY remove the glare, smooth & illuminate the skin, apply lush directional studio/golden lighting + eye catchlights, and heavily blur the background into creamy f/1.2 bokeh.' : ''}${touchesGateLine}
+4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. Pro In-Place Retouch Polish (check that oily forehead/nose glare is reduced, skin looks cleaner and more radiant, and lighting/color/soft background blur visibly improved over raw IMAGE A — while strictly preserving 1:1 framing, exact face, exact logos, and natural sparkle-free eyes)' : ''}${touchesGateLine}
 
 Only fail (passed: false) if there is a clear, noticeable defect or a missed requested touch in the gates above.
 Return STRICT JSON only (no markdown fences):
@@ -1091,8 +1091,8 @@ or if failed:
                     : '';
                 bodyPrompt =
                     retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person seamlessly in a realistic, gorgeous "${loc}" setting.\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`
-                        : `[RETOUCH_MY_PHOTO] Keep the same general setting while melting distracting clutter (cars, strangers, signs, poles) into creamy lens bokeh.\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`;
+                        ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person seamlessly in a realistic, gorgeous "${loc}" setting while keeping their exact face, clothing logos, and natural sparkle-free eyes.\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`
+                        : `[RETOUCH_MY_PHOTO] Edit this exact photo 1:1 in-place — keep the exact same camera framing, zoom, face, clothing logos, and background elements (only apply smooth soft lens blur to the existing background, NEVER swap or invent background objects).\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`;
                 captionContext =
                     retouchStyle === 'change_bg'
                         ? `Personal social photo at ${loc}`
