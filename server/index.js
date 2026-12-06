@@ -1291,8 +1291,9 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                 const fallbackModel = isFalUpscaleModel(model)
                     ? 'google/gemini-nano-banana-2.1'
                     : 'google/gemini-3-pro-image';
+                const safeErrMsg = String(falErr?.message || 'unknown error').replace(/fal_sk_[A-Za-z0-9:_-]+/g, '[REDACTED_FAL_KEY]');
                 console.warn(
-                    `fal.ai (${model}) failed (${falErr.message}); falling back to OpenRouter ${fallbackModel}...`
+                    `fal.ai (${model}) failed (${safeErrMsg}); falling back to OpenRouter ${fallbackModel}...`
                 );
                 const fallbackResult = await generateWithOpenRouter({
                     model: fallbackModel,

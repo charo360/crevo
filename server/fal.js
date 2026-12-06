@@ -142,8 +142,12 @@ async function postFalJson(endpoint, payload, apiKey, timeoutMs = 95000) {
     return data;
 }
 
+function getCleanFalKey() {
+    return (process.env.FAL_KEY || '').replace(/[\r\n\s]+/g, '');
+}
+
 export async function upscaleWithFal({ contents, config = {} }) {
-    const apiKey = (process.env.FAL_KEY || '').trim();
+    const apiKey = getCleanFalKey();
     if (!apiKey) {
         const err = new Error('FAL_KEY is not configured on the server.');
         err.status = 500;
@@ -218,7 +222,7 @@ export async function generateWithFal({ model, contents, config = {} }) {
         return upscaleWithFal({ contents, config });
     }
 
-    const apiKey = (process.env.FAL_KEY || '').trim();
+    const apiKey = getCleanFalKey();
     if (!apiKey) {
         const err = new Error('FAL_KEY is not configured on the server.');
         err.status = 500;
