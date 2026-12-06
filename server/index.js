@@ -863,6 +863,32 @@ app.patch('/api/auth/profile', requireAuth, async (req, res) => {
     }
 });
 
+// Permanent account deletion (required by Google Play Store user data policy)
+app.delete('/api/auth/account', requireAuth, async (req, res) => {
+    try {
+        const userId = String(req.user.id);
+        const works = await UserWork.find({ user_id: userId }).lean();
+        for (const w of works) {
+            if (w.file_name) {
+                const fullPath = path.join(LIBRARY_DIR, path.basename(w.file_name));
+                fs.promises.unlink(fullPath).catch(() => {});
+            }
+        }
+        await Promise.all([
+            UserWork.deleteMany({ user_id: userId }),
+            UserCredits.deleteMany({ user_id: userId }),
+            CreditTransaction.deleteMany({ user_id: userId }),
+            CreditUsage.deleteMany({ user_id: userId }),
+            RepurposeJob.deleteMany({ user_id: userId }),
+            User.deleteOne({ _id: userId }),
+        ]);
+        return res.json({ ok: true, message: 'Account permanently deleted.' });
+    } catch (err) {
+        console.error('Delete account error:', err);
+        return res.status(500).json({ error: 'Failed to delete account' });
+    }
+});
+
 // ==================== CREDITS & PAYMENTS ROUTES ====================
 
 app.get('/api/credits', requireAuth, async (req, res) => {
@@ -3748,6 +3774,10 @@ app.get('/api/library/file/:id', async (req, res) => {
 
         res.setHeader('Content-Type', item.mime_type || 'application/octet-stream');
         res.setHeader('Cache-Control', 'private, max-age=3600');
+        if (req.query.download === '1') {
+            const safeDownloadName = path.basename(item.file_name || 'crevo-file').replace(/[^a-zA-Z0-9._-]/g, '_');
+            res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
+        }
         return res.sendFile(fullPath);
     } catch (err) {
         console.error('Library stream error:', err);

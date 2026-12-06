@@ -40,6 +40,110 @@ export function isNativeApp(): boolean {
     return Capacitor.isNativePlatform();
 }
 
+interface CrevoNativeInterface {
+    isAvailable?: () => boolean;
+    saveUrl?: (requestId: string, url: string, filename: string, mimeType: string) => void;
+    saveBase64?: (requestId: string, base64Data: string, filename: string, mimeType: string) => void;
+    reloadFresh?: () => void;
+}
+
+function getCrevoNativeBridge(): CrevoNativeInterface | null {
+    if (typeof window === 'undefined') return null;
+    const bridge = (window as any).CrevoNative as CrevoNativeInterface | undefined;
+    if (bridge && typeof bridge.saveUrl === 'function' && typeof bridge.saveBase64 === 'function') {
+        return bridge;
+    }
+    return null;
+}
+
+export function reloadNativeAppFresh(): void {
+    const bridge = getCrevoNativeBridge();
+    if (bridge && typeof bridge.reloadFresh === 'function') {
+        bridge.reloadFresh();
+        return;
+    }
+    if (typeof window !== 'undefined') {
+        window.location.reload();
+    }
+}
+
+function utf8ToBase64(text: string): string {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+}
+
+function inferMimeFromFilename(filename: string, provided?: string): string {
+    if (provided && provided.trim() && provided !== 'application/octet-stream') {
+        return provided.split(';')[0].trim();
+    }
+    const lower = (filename || '').toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.mp4')) return 'video/mp4';
+    if (lower.endsWith('.txt')) return 'text/plain';
+    if (lower.endsWith('.zip')) return 'application/zip';
+    return 'image/png';
+}
+
+async function saveViaCrevoNativeBridge(params: {
+    fileUrl?: string;
+    textContent?: string;
+    filename: string;
+    mimeType?: string;
+}): Promise<string> {
+    const bridge = getCrevoNativeBridge();
+    if (!bridge) {
+        throw new Error('Native downloader bridge unavailable');
+    }
+    const requestId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const safeName = makeUniqueFilename(params.filename);
+    const mime = inferMimeFromFilename(safeName, params.mimeType);
+
+    const waitForResult = new Promise<string>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+            window.removeEventListener('crevo:native-download', handler as EventListener);
+            reject(new Error('Download timed out. Please try again.'));
+        }, 90000);
+
+        const handler = (event: CustomEvent) => {
+            const detail = event?.detail;
+            if (!detail || detail.requestId !== requestId) return;
+            window.clearTimeout(timer);
+            window.removeEventListener('crevo:native-download', handler as EventListener);
+            if (detail.ok) {
+                resolve(detail.folder || 'Gallery / Downloads');
+            } else {
+                reject(new Error(detail.error || 'Could not save file'));
+            }
+        };
+
+        window.addEventListener('crevo:native-download', handler as EventListener);
+    });
+
+    if (typeof params.textContent === 'string') {
+        bridge.saveBase64!(requestId, utf8ToBase64(params.textContent), safeName, mime);
+        return waitForResult;
+    }
+
+    if (!params.fileUrl) {
+        throw new Error('No file data provided to save.');
+    }
+
+    if (isRemoteHttpUrl(params.fileUrl)) {
+        bridge.saveUrl!(requestId, resolveAbsoluteUrl(params.fileUrl), safeName, mime);
+        return waitForResult;
+    }
+
+    const base64Data = await urlToBase64Data(params.fileUrl);
+    bridge.saveBase64!(requestId, base64Data, safeName, mime);
+    return waitForResult;
+}
+
 /**
  * True when running inside the Capacitor native Android/iOS app OR an installed standalone PWA
  * (where users expect a real mobile app experience rather than a marketing website landing page).
@@ -167,27 +271,6 @@ async function writeNativeFile(params: {
         throw new Error('No file data provided to save.');
     }
 
-    // For remote HTTP/HTTPS URLs (e.g. Library images & large MP4 clips), stream directly in Java first
-    // so large videos don't bloat WebView memory with base64 strings.
-    if (isRemoteHttpUrl(fileUrl)) {
-        const absUrl = resolveAbsoluteUrl(fileUrl);
-        if (path.includes('/')) {
-            const parentDir = path.slice(0, path.lastIndexOf('/'));
-            await Filesystem.mkdir({ path: parentDir, directory, recursive: true }).catch(() => {});
-        }
-        try {
-            await Filesystem.downloadFile({
-                url: absUrl,
-                path,
-                directory,
-            });
-            const { uri } = await Filesystem.getUri({ path, directory });
-            return uri;
-        } catch (dlErr) {
-            console.warn('Native downloadFile failed, falling back to fetch+writeFile:', dlErr);
-        }
-    }
-
     const base64Data = await urlToBase64Data(fileUrl);
     const written = await Filesystem.writeFile({
         path,
@@ -202,9 +285,9 @@ export type ExportResultMode = 'saved' | 'shared' | 'downloaded';
 
 /**
  * Universal download / share helper for images, MP4 videos, and text files across Web and Android Native:
- * - Android Native (Download): Saves directly into Documents/Crevo AI (auto-indexed by Android MediaScanner
- *   so images & videos appear in Gallery & My Files immediately). Falls back cleanly to native Share Sheet
- *   if device storage blocks direct write.
+ * - Android Native (Download): Uses CrevoNative MediaStore bridge (v1.1.6+) to save images straight to
+ *   Gallery (Pictures/Crevo AI), videos straight to Gallery (Movies/Crevo AI), and text/ZIPs to
+ *   Downloads/Crevo AI with zero permissions. Falls back cleanly to Filesystem / Share Sheet on older APKs.
  * - Android Native (Share): Writes to Cache and opens Android Share Sheet.
  * - Web: Triggers a reliable browser file download (or Web Share API when preferNativeShare=true).
  */
@@ -251,7 +334,18 @@ export async function exportOrShareFile(params: {
             return 'shared';
         }
 
-        // Direct device download into public Documents/Crevo AI (auto-scanned into Gallery / My Files)
+        // Primary path (v1.1.6+): Native Android MediaStore saver -> Pictures/Crevo AI, Movies/Crevo AI, or Downloads/Crevo AI
+        if (getCrevoNativeBridge()) {
+            await saveViaCrevoNativeBridge({
+                fileUrl,
+                textContent,
+                filename: safeName,
+                mimeType,
+            });
+            return 'saved';
+        }
+
+        // Fallback for older v1.1.5 APK: Direct save into Documents/Crevo AI or Cache + Share Sheet
         const uniqueName = makeUniqueFilename(safeName);
         try {
             await writeNativeFile({
@@ -398,6 +492,16 @@ export async function exportOrShareImages(params: {
     }
 
     if (Capacitor.isNativePlatform()) {
+        if (getCrevoNativeBridge()) {
+            for (const img of images) {
+                await saveViaCrevoNativeBridge({
+                    fileUrl: img.imageUrl,
+                    filename: img.filename,
+                });
+            }
+            return 'saved';
+        }
+
         const savedUris: string[] = [];
         let savedToDocuments = true;
 

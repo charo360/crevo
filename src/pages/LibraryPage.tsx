@@ -67,7 +67,7 @@ export const LibraryPage: FC = () => {
                 dialogTitle: isVideo ? 'Save or Share Clip' : 'Save or Share Image',
             });
             if (mode === 'saved') {
-                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+                toast.success('Saved to Gallery / Downloads (Crevo AI folder)!');
             } else if (mode === 'downloaded') {
                 toast.success('Download started!');
             }

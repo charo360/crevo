@@ -2,7 +2,8 @@ import React, { FC, useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { useAuth } from '../contexts/AuthContext';
-import { isNativeApp } from '../lib/capacitor';
+import { isNativeApp, reloadNativeAppFresh } from '../lib/capacitor';
+import { apiRequest } from '../lib/api';
 
 export const ProfilePage: FC = () => {
     const { user, signOut, updateProfile, loading: authLoading, credits, refreshCredits } = useAuth();
@@ -11,7 +12,9 @@ export const ProfilePage: FC = () => {
     const [email, setEmail] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
-    const [openSection, setOpenSection] = useState<'none' | 'email' | 'password'>('none');
+    const [openSection, setOpenSection] = useState<'none' | 'email' | 'password' | 'delete'>('none');
+    const [deleteConfirmText, setDeleteConfirmText] = useState('');
+    const [deletingAccount, setDeletingAccount] = useState(false);
 
     useEffect(() => {
         if (user?.email) {
@@ -76,6 +79,25 @@ export const ProfilePage: FC = () => {
         await signOut();
         toast.success('Signed out successfully');
         navigate('/');
+    };
+
+    const handleDeleteAccount = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+            toast.error('Please type DELETE to confirm.');
+            return;
+        }
+        setDeletingAccount(true);
+        try {
+            await apiRequest('/api/auth/account', { method: 'DELETE' });
+            await signOut();
+            toast.success('Your account and data have been permanently deleted.');
+            navigate('/');
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not delete account.');
+        } finally {
+            setDeletingAccount(false);
+        }
     };
 
     if (authLoading) {
@@ -439,7 +461,7 @@ export const ProfilePage: FC = () => {
                     {isNativeApp() && (
                         <button
                             type="button"
-                            onClick={() => window.location.reload()}
+                            onClick={reloadNativeAppFresh}
                             style={{
                                 width: '100%',
                                 padding: '13px 14px',
@@ -460,6 +482,73 @@ export const ProfilePage: FC = () => {
                             <span style={{ fontSize: '12px', color: '#7e22ce', fontWeight: 700 }}>Get latest</span>
                         </button>
                     )}
+
+                    {/* Delete Account Row (Google Play policy compliant) */}
+                    <div style={{ borderBottom: '1px solid #f3f0fa' }}>
+                        <button
+                            type="button"
+                            onClick={() => setOpenSection(openSection === 'delete' ? 'none' : 'delete')}
+                            style={{
+                                width: '100%',
+                                padding: '13px 14px',
+                                background: 'transparent',
+                                border: 'none',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <span style={{ fontSize: '16px' }}>🗑️</span>
+                                <span style={{ fontSize: '14px', fontWeight: 700, color: '#b91c1c' }}>Delete Account</span>
+                            </div>
+                            <span style={{ fontSize: '14px', color: '#9ca3af', fontWeight: 700 }}>
+                                {openSection === 'delete' ? '▾' : '›'}
+                            </span>
+                        </button>
+                        {openSection === 'delete' && (
+                            <form onSubmit={handleDeleteAccount} style={{ padding: '0 14px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                <p style={{ margin: 0, fontSize: '12.5px', color: '#6b7280', lineHeight: 1.45 }}>
+                                    This permanently deletes your Crevo AI account, credits, and saved library items. Type <strong>DELETE</strong> to confirm.
+                                </p>
+                                <input
+                                    type="text"
+                                    value={deleteConfirmText}
+                                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                                    placeholder="Type DELETE"
+                                    required
+                                    style={{
+                                        width: '100%',
+                                        boxSizing: 'border-box',
+                                        padding: '10px 12px',
+                                        borderRadius: '10px',
+                                        border: '1.5px solid #fecaca',
+                                        fontSize: '14px',
+                                        color: '#111827',
+                                    }}
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                                    style={{
+                                        padding: '10px 14px',
+                                        borderRadius: '10px',
+                                        border: 'none',
+                                        background: '#dc2626',
+                                        color: '#ffffff',
+                                        fontSize: '13.5px',
+                                        fontWeight: 700,
+                                        cursor: deletingAccount ? 'wait' : 'pointer',
+                                        opacity: deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE' ? 0.55 : 1,
+                                    }}
+                                >
+                                    {deletingAccount ? 'Deleting...' : 'Permanently Delete Account'}
+                                </button>
+                            </form>
+                        )}
+                    </div>
 
                     {/* Privacy & Terms */}
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: 'none' }}>

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Platform } from '../../types';
 import { PLATFORM_CONFIGS, PLATFORM_ORDER } from '../../constants';
 import { useAuth } from '../../contexts/AuthContext';
-import { isAppShellMode, isNativeApp } from '../../lib/capacitor';
+import { isAppShellMode, isNativeApp, reloadNativeAppFresh } from '../../lib/capacitor';
 
 interface HeaderProps {
     platform: Platform;
@@ -642,7 +642,7 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                                             className="user-menu-item-button"
                                             onClick={() => {
                                                 setUserMenuOpen(false);
-                                                window.location.reload();
+                                                reloadNativeAppFresh();
                                             }}
                                             style={{
                                                 display: 'flex',
