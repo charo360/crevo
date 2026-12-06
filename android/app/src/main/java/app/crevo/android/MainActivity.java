@@ -94,6 +94,31 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void openSavedFile(String contentUri, String mimeType) {
+            runOnUiThread(() -> {
+                try {
+                    if (contentUri != null && !contentUri.trim().isEmpty()) {
+                        Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                        String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType : "image/*";
+                        viewIntent.setDataAndType(Uri.parse(contentUri), resolvedMime);
+                        viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(viewIntent);
+                        return;
+                    }
+                } catch (Exception ignored) {
+                    // Fall through to opening Gallery directly
+                }
+                try {
+                    Intent galleryIntent = new Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                    galleryIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(galleryIntent);
+                } catch (Exception ignored) {
+                    Toast.makeText(MainActivity.this, "Open Gallery → Crevo AI album", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void reloadFresh() {
             if (getBridge() == null || getBridge().getWebView() == null) return;
             WebView webView = getBridge().getWebView();
@@ -124,19 +149,19 @@ public class MainActivity extends BridgeActivity {
                         ? mimeType
                         : conn.getContentType();
                 try (InputStream in = conn.getInputStream()) {
-                    String folder = saveStreamToMediaStore(in, filename, resolvedMime);
-                    dispatchDownloadResult(requestId, true, folder, null);
+                    SavedMediaResult saved = saveStreamToMediaStore(in, filename, resolvedMime);
+                    dispatchDownloadResult(requestId, true, saved.folder, saved.uri, saved.mime, null);
                     if (showToast) {
                         runOnUiThread(() -> Toast.makeText(
                                 MainActivity.this,
-                                "Saved to " + folder,
+                                "Saved to " + saved.folder,
                                 Toast.LENGTH_SHORT
                         ).show());
                     }
                 }
             } catch (Exception ex) {
                 String msg = ex.getMessage() != null ? ex.getMessage() : "Download failed";
-                dispatchDownloadResult(requestId, false, null, msg);
+                dispatchDownloadResult(requestId, false, null, null, null, msg);
                 if (showToast) {
                     runOnUiThread(() -> Toast.makeText(
                             MainActivity.this,
@@ -158,14 +183,26 @@ public class MainActivity extends BridgeActivity {
                 }
                 byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
                 try (InputStream in = new ByteArrayInputStream(bytes)) {
-                    String folder = saveStreamToMediaStore(in, filename, mimeType);
-                    dispatchDownloadResult(requestId, true, folder, null);
+                    SavedMediaResult saved = saveStreamToMediaStore(in, filename, mimeType);
+                    dispatchDownloadResult(requestId, true, saved.folder, saved.uri, saved.mime, null);
                 }
             } catch (Exception ex) {
                 String msg = ex.getMessage() != null ? ex.getMessage() : "Save failed";
-                dispatchDownloadResult(requestId, false, null, msg);
+                dispatchDownloadResult(requestId, false, null, null, null, msg);
             }
         }).start();
+    }
+
+    private static class SavedMediaResult {
+        final String folder;
+        final String uri;
+        final String mime;
+
+        SavedMediaResult(String folder, String uri, String mime) {
+            this.folder = folder;
+            this.uri = uri;
+            this.mime = mime;
+        }
     }
 
     private String sanitizeFileName(String rawName, String mime) {
@@ -193,7 +230,7 @@ public class MainActivity extends BridgeActivity {
         return "image/png";
     }
 
-    private String saveStreamToMediaStore(InputStream in, String rawFilename, String rawMime) throws IOException {
+    private SavedMediaResult saveStreamToMediaStore(InputStream in, String rawFilename, String rawMime) throws IOException {
         String mime = inferMimeType(rawMime, rawFilename);
         String safeName = sanitizeFileName(rawFilename, mime);
 
@@ -246,7 +283,7 @@ public class MainActivity extends BridgeActivity {
             ContentValues doneValues = new ContentValues();
             doneValues.put(MediaStore.MediaColumns.IS_PENDING, 0);
             resolver.update(itemUri, doneValues, null, null);
-            return displayFolder;
+            return new SavedMediaResult(displayFolder, itemUri.toString(), mime);
         }
 
         // Legacy Android 7-9 fallback (app-scoped external Downloads folder, zero permissions required)
@@ -262,16 +299,18 @@ public class MainActivity extends BridgeActivity {
             out.flush();
         }
         MediaScannerConnection.scanFile(this, new String[]{outFile.getAbsolutePath()}, new String[]{mime}, null);
-        return "Crevo AI Downloads";
+        return new SavedMediaResult("Crevo AI Downloads", "", mime);
     }
 
-    private void dispatchDownloadResult(String requestId, boolean ok, String folder, String error) {
+    private void dispatchDownloadResult(String requestId, boolean ok, String folder, String uri, String mime, String error) {
         if (getBridge() == null || getBridge().getWebView() == null) return;
         try {
             JSONObject payload = new JSONObject();
             payload.put("requestId", requestId);
             payload.put("ok", ok);
             if (folder != null) payload.put("folder", folder);
+            if (uri != null) payload.put("uri", uri);
+            if (mime != null) payload.put("mime", mime);
             if (error != null) payload.put("error", error);
             final String js = "try { window.dispatchEvent(new CustomEvent('crevo:native-download', { detail: "
                     + payload.toString() + " })); } catch(e) {}";

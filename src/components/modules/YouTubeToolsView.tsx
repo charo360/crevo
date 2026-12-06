@@ -3,7 +3,7 @@ import { toast } from 'react-toastify';
 import { Platform } from '../../types';
 import { apiRequest } from '../../lib/api';
 import { getModelWithFallback } from '../../core/services/ai-providers/gemini/config';
-import { exportOrShareFile } from '../../lib/capacitor';
+import { exportOrShareFile, notifySavedOnDevice } from '../../lib/capacitor';
 
 interface YouTubeToolsViewProps {
     onSwitchPlatform: (platform: Platform) => void;
@@ -147,7 +147,7 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
                     dialogTitle: 'Save or Share YouTube Thumbnail',
                 });
                 if (mode === 'saved') {
-                    toast.success('Thumbnail saved to Documents/Crevo AI!');
+                    notifySavedOnDevice('Thumbnail saved to Gallery');
                 }
             } finally {
                 setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
@@ -181,7 +181,7 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
                 dialogTitle: 'Save or Share Transcript',
             });
             if (mode === 'saved') {
-                toast.success('Transcript saved to Documents/Crevo AI!');
+                notifySavedOnDevice('Transcript saved to Downloads');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Transcript download failed');

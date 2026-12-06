@@ -23,7 +23,7 @@ import { isSupportedVideoFile, extractFramesFromVideo } from '../../../shared/ut
 import { RepurposeResult, ClipGenerationOptions, CropMode, CaptionStyle, CaptionPosition, ViralClip } from '../../../types/repurpose';
 import { useAuth } from '../../../contexts/AuthContext';
 import { triggerOutOfCreditsModal } from '../../../components/modals/OutOfCreditsModal';
-import { exportOrShareFile } from '../../../lib/capacitor';
+import { exportOrShareFile, notifySavedOnDevice } from '../../../lib/capacitor';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
@@ -91,7 +91,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                 dialogTitle: 'Save or Share Viral Clip',
             });
             if (mode === 'saved') {
-                toast.success('Clip saved to Documents/Crevo AI (check Gallery / My Files)!');
+                notifySavedOnDevice('Clip saved to Gallery');
             } else if (mode === 'downloaded') {
                 toast.success('Clip download started!');
             }

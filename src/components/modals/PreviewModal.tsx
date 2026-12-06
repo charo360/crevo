@@ -2,7 +2,7 @@ import React, { FC, useState } from 'react';
 import { toast } from 'react-toastify';
 import { ImageAsset } from '../../types';
 import { apiRequest } from '../../lib/api';
-import { exportOrShareImage } from '../../lib/capacitor';
+import { exportOrShareImage, notifySavedOnDevice } from '../../lib/capacitor';
 
 interface CtrAuditResult {
     score: number;
@@ -121,7 +121,7 @@ export const PreviewModal: FC<PreviewModalProps> = ({ image, onCancel, defaultTi
                 filename: `crevo-thumbnail-${Date.now()}.png`,
             });
             if (mode === 'saved') {
-                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+                notifySavedOnDevice('Saved to Gallery');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export thumbnail.');

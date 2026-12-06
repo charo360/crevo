@@ -33,7 +33,7 @@ import { apiRequest } from './lib/api';
 import { triggerOutOfCreditsModal } from './components/modals/OutOfCreditsModal';
 import { hasEnoughCredits, deductCredits, CREDIT_COSTS } from './services/payments/creditService';
 import { saveImageToLibrary } from './services/libraryService';
-import { exportOrShareImage } from './lib/capacitor';
+import { exportOrShareImage, notifySavedOnDevice } from './lib/capacitor';
 
 declare global {
     interface AIStudio {
@@ -881,7 +881,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 filename: `crevo-design-${Date.now()}.png`,
             });
             if (mode === 'saved') {
-                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+                notifySavedOnDevice('Saved to Gallery');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export image.');

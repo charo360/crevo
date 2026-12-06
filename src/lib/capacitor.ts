@@ -5,6 +5,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { toast } from 'react-toastify';
 import { createZipBlob, imageUrlToUint8Array, ZipEntryInput } from '../shared/utils/zip-utils';
 
 const DEFAULT_NATIVE_API_URL = 'https://crevo.app';
@@ -44,7 +45,31 @@ interface CrevoNativeInterface {
     isAvailable?: () => boolean;
     saveUrl?: (requestId: string, url: string, filename: string, mimeType: string) => void;
     saveBase64?: (requestId: string, base64Data: string, filename: string, mimeType: string) => void;
+    openSavedFile?: (contentUri: string, mimeType: string) => void;
     reloadFresh?: () => void;
+}
+
+let lastSavedNativeFile: { uri: string; mime: string; folder: string } | null = null;
+
+export function openLastSavedFile(): boolean {
+    const bridge = getCrevoNativeBridge();
+    if (!bridge || typeof bridge.openSavedFile !== 'function' || !lastSavedNativeFile) {
+        return false;
+    }
+    bridge.openSavedFile(lastSavedNativeFile.uri || '', lastSavedNativeFile.mime || 'image/*');
+    return true;
+}
+
+export function notifySavedOnDevice(label = 'Saved to Gallery'): void {
+    const bridge = getCrevoNativeBridge();
+    const canOpen = Boolean(bridge && typeof bridge.openSavedFile === 'function' && lastSavedNativeFile);
+    const isDownloadFolder = Boolean(lastSavedNativeFile?.folder?.startsWith('Downloads'));
+    const cta = isDownloadFolder ? 'Tap to open →' : 'Tap to open Gallery →';
+    toast.success(canOpen ? `${label} — ${cta}` : `${label} (check Gallery / My Files)!`, {
+        autoClose: 5500,
+        onClick: canOpen ? () => openLastSavedFile() : undefined,
+        style: canOpen ? { cursor: 'pointer' } : undefined,
+    });
 }
 
 function getCrevoNativeBridge(): CrevoNativeInterface | null {
@@ -116,7 +141,13 @@ async function saveViaCrevoNativeBridge(params: {
             window.clearTimeout(timer);
             window.removeEventListener('crevo:native-download', handler as EventListener);
             if (detail.ok) {
-                resolve(detail.folder || 'Gallery / Downloads');
+                const folder = detail.folder || 'Gallery / Downloads';
+                lastSavedNativeFile = {
+                    uri: typeof detail.uri === 'string' ? detail.uri : '',
+                    mime: typeof detail.mime === 'string' ? detail.mime : mime,
+                    folder,
+                };
+                resolve(folder);
             } else {
                 reject(new Error(detail.error || 'Could not save file'));
             }

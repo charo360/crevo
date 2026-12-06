@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { Navbar } from '../../components/landing/Navbar';
 import { Footer } from '../../components/landing/Footer';
 import { useAuth } from '../../contexts/AuthContext';
-import { exportOrShareFile } from '../../lib/capacitor';
+import { exportOrShareFile, notifySavedOnDevice } from '../../lib/capacitor';
 
 interface TranscriptSegment {
     seconds: number;
@@ -175,7 +175,7 @@ export const YouTubeTranscriptToolPage: FC = () => {
                     dialogTitle: 'Save or Share Transcript',
                 });
                 if (mode === 'saved') {
-                    toast.success('Transcript saved to Documents/Crevo AI!');
+                    notifySavedOnDevice('Transcript saved to Downloads');
                 }
             } catch {
                 toast.error('Failed to download transcript.');
@@ -200,7 +200,7 @@ export const YouTubeTranscriptToolPage: FC = () => {
                         dialogTitle: 'Save or Share Thumbnail',
                     });
                     if (mode === 'saved') {
-                        toast.success('Thumbnail saved to Documents/Crevo AI!');
+                        notifySavedOnDevice('Thumbnail saved to Gallery');
                     }
                 } finally {
                     setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);

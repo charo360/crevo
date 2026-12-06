@@ -7,7 +7,7 @@ import {
     getAuthedLibraryFileUrl,
     LibraryItem,
 } from '../services/libraryService';
-import { exportOrShareFile } from '../lib/capacitor';
+import { exportOrShareFile, notifySavedOnDevice } from '../lib/capacitor';
 
 function formatBytes(bytes: number): string {
     if (!bytes) return '';
@@ -67,7 +67,7 @@ export const LibraryPage: FC = () => {
                 dialogTitle: isVideo ? 'Save or Share Clip' : 'Save or Share Image',
             });
             if (mode === 'saved') {
-                toast.success('Saved to Gallery / Downloads (Crevo AI folder)!');
+                notifySavedOnDevice(isVideo ? 'Clip saved to Gallery' : 'Saved to Gallery');
             } else if (mode === 'downloaded') {
                 toast.success('Download started!');
             }

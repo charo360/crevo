@@ -9,7 +9,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from './OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
-import { exportOrShareFile, exportOrShareImage, exportOrShareImages, getApiBaseUrl, isNativeApp } from '../../lib/capacitor';
+import { exportOrShareFile, exportOrShareImage, exportOrShareImages, getApiBaseUrl, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 
 const resolveApiUrl = (p: string) => `${getApiBaseUrl()}${p}`;
 import { imageUrlToBase64 } from '../../shared/utils/image-utils';
@@ -1036,7 +1036,7 @@ Return STRICT JSON only (no markdown fences):
                 captionText: fullCopyText,
             });
             if (mode === 'saved') {
-                toast.success(`Saved all ${images.length} pack visuals to Documents/Crevo AI!`);
+                notifySavedOnDevice(`Saved all ${images.length} visuals to Gallery`);
             } else if (mode === 'shared') {
                 toast.success(`Opened share sheet with all ${images.length} pack visuals!`);
             } else {
@@ -1058,7 +1058,7 @@ Return STRICT JSON only (no markdown fences):
                 preferNativeShare: Boolean(shareText),
             });
             if (mode === 'saved') {
-                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+                notifySavedOnDevice('Saved to Gallery');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export image.');
@@ -1075,7 +1075,7 @@ Return STRICT JSON only (no markdown fences):
                 dialogTitle: 'Save or Share Viral Clip',
             });
             if (mode === 'saved') {
-                toast.success('Clip saved to Documents/Crevo AI (check Gallery / My Files)!');
+                notifySavedOnDevice('Clip saved to Gallery');
             } else if (mode === 'downloaded') {
                 toast.success('Clip download started!');
             }

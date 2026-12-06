@@ -19,7 +19,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
-import { consumeSharedText, exportOrShareImage, isNativeApp } from '../../lib/capacitor';
+import { consumeSharedText, exportOrShareImage, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 import { CarouselBuilder } from './CarouselBuilder';
 
 interface DailyIdeaCard {
@@ -1268,7 +1268,7 @@ or if failed:
                 filename: `crevo-daily-post-${selectedTarget.id}-${Date.now()}.png`,
             });
             if (mode === 'saved') {
-                toast.success('Saved to Documents/Crevo AI (check Gallery / My Files)!');
+                notifySavedOnDevice('Saved to Gallery');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export image.');

@@ -9,7 +9,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
-import { exportOrShareImage, exportOrShareImages, isNativeApp } from '../../lib/capacitor';
+import { exportOrShareImage, exportOrShareImages, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 
 interface CarouselSlidePlan {
     slideNumber: number;
@@ -736,7 +736,7 @@ Render ONLY the exact wording above cleanly and legibly.`;
                 preferNativeShare: preferShare,
             });
             if (mode === 'saved') {
-                toast.success('Slide saved to Documents/Crevo AI (check Gallery / My Files)!');
+                notifySavedOnDevice('Slide saved to Gallery');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Could not export slide.');
@@ -761,7 +761,7 @@ Render ONLY the exact wording above cleanly and legibly.`;
                 captionText: fullCaption || undefined,
             });
             if (mode === 'saved') {
-                toast.success(`Saved all ${ready.length} slides to Documents/Crevo AI!`);
+                notifySavedOnDevice(`Saved all ${ready.length} slides to Gallery`);
             } else if (mode === 'shared') {
                 toast.success(`Opened share sheet with all ${ready.length} slides!`);
             } else {
