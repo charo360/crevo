@@ -661,9 +661,9 @@ ${weaknessesList}
                         extraTouchesList.length > 0
                             ? `\nExtra Touches:\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
                             : '';
-                    finalPrompt = `Edit this exact photograph in-place like a senior celebrity retoucher.
-Identity & Framing Lock: Keep the exact same camera framing, zoom, head/body position, facial structure, authentic skin tone, hair, jewelry, and clothing prints/logos. Keep eyes 100% natural (never add artificial star sparkles or white dots in pupils).
-Retouch Direction:
+                    finalPrompt = `Edit this exact photograph in-place like a senior commercial photographer in Lightroom and Photoshop.
+Identity, Framing & Preservation Lock: Keep the exact same camera framing, zoom, pose, facial structure, authentic skin tone, hair, jewelry, and clothing prints/logos. Keep eyes 100% natural (never paint artificial star sparkles or white dots in pupils). Never alter, replace, or blur anything not requested below.
+Photographer Edit Brief:
 ${cleanBody}${mandatoryTouchesSection}
 ${wantsGlassGlow ? 'Skin Finish: Visible healthy hydrated dewy skincare sheen on cheekbones, nose bridge, and forehead while keeping real skin pores.' : 'Skin Finish: Remove harsh oily glare and minor blemishes while preserving real human skin pores and natural texture.'}
 ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos, borders, or watermarks.'}`;

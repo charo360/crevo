@@ -207,46 +207,46 @@ interface RetouchProPreset {
 
 const RETOUCH_PRO_PRESETS: RetouchProPreset[] = [
     {
+        id: 'photographer_auto',
+        label: '📷 Photographer Auto-Pro',
+        subtitle: 'Smart pro eye · no fake edits',
+        directive:
+            'Master photographer retouch: inspect the photo and fix only what genuinely elevates it — balanced exposure, clean white balance, subtle dynamic range, remove harsh oily glare and temporary blemishes while keeping real pores, crisp natural clarity on eyes/hair/fabric, and rich true-to-life color grading. Never add unrequested makeup, never alter or blur the background unless requested.',
+    },
+    {
         id: 'soft_glam',
         label: '✨ Soft Glam Glow',
         subtitle: 'IG beauty & smooth glow',
         directive:
-            'Soft-glam beauty retouch: remove oily forehead/nose glare, minor spots, and under-eye shadows into smooth radiant skin with realistic pores; neatly groomed brows, defined lashes, soft hydrated lip tint, subtle warm cheek glow, flattering portrait light, and creamy bokeh on the existing background.',
+            'Soft-glam beauty retouch: remove oily forehead/nose glare, minor spots, and under-eye shadows into smooth radiant skin with realistic pores; neatly groomed brows, defined lashes, soft hydrated lip tint, subtle warm cheek glow, and flattering portrait light.',
     },
     {
         id: 'sunset_golden',
         label: '🌅 Sunset Golden',
         subtitle: 'Warm golden-hour sun',
         directive:
-            'Golden-hour relighting: warm late-afternoon honey-gold sunlight gently warming cheekbones, hair edge, and shoulders with subtle golden rim light, rich warm glowing skin, and soft optical bokeh on the existing background.',
+            'Golden-hour relighting: warm late-afternoon honey-gold sunlight gently warming cheekbones, hair edge, and shoulders with subtle golden rim light and rich warm glowing skin.',
     },
     {
         id: 'studio_portrait',
         label: '📸 Studio Portrait',
-        subtitle: 'Pro softbox & bokeh',
+        subtitle: 'Pro softbox clarity',
         directive:
-            'Pro studio portrait retouch: soft directional key light with subtle cheekbone contour, balanced satin-matte skin eliminating oily hotspots, crisp eyelashes/hair/fabric detail, rich deep blacks, and smooth optical bokeh on the existing background.',
+            'Pro studio portrait retouch: soft directional key light with subtle cheekbone contour, balanced satin-matte skin eliminating oily hotspots, crisp eyelashes/hair/fabric detail, and rich deep blacks.',
     },
     {
         id: 'vogue_glam',
         label: '💎 Full Vogue Glam',
         subtitle: 'Editorial makeup glow',
         directive:
-            'Editorial glam makeup retouch: sculpted brows, defined dark lash line and fuller lashes, warm bronze cheek contour, subtle cheekbone highlight, rich glossy satin lips, smooth even magazine skin, and luxury contrast with soft background blur.',
+            'Editorial glam makeup retouch: sculpted brows, defined dark lash line and fuller lashes, warm bronze cheek contour, subtle cheekbone highlight, rich glossy satin lips, smooth even magazine skin, and luxury contrast.',
     },
     {
         id: 'digicam_film',
         label: '🎞️ G7X / 35mm Film',
         subtitle: 'Viral IG flash & film',
         directive:
-            'Kodak Portra 400 / Canon G7X film grade: crisp luminous subject against deeper filmic shadows, creamy highlight roll-off, warm true skin tones without white glare, subtle 35mm grain, and soft background separation.',
-    },
-    {
-        id: 'clean_hd',
-        label: '🧼 Clean HD Restore',
-        subtitle: 'Remini sharp, no makeup',
-        directive:
-            'Natural ultra-HD restoration (zero added makeup): clear camera noise, blur, oily glare, and under-eye fatigue while sharpening natural hair strands, lashes, and fabric weave with clean balanced light and subtle background bokeh.',
+            'Kodak Portra 400 / Canon G7X film grade: crisp luminous subject against deeper filmic shadows, creamy highlight roll-off, warm true skin tones without white glare, and subtle 35mm grain.',
     },
 ];
 
@@ -256,17 +256,17 @@ const RETOUCH_INTENSITY_OPTIONS: { id: RetouchIntensityId; label: string; direct
     {
         id: 'natural',
         label: 'Natural',
-        directive: 'Strength: Natural Lightroom polish — gentle glare removal, subtle skin evening, mild background softness.',
+        directive: 'Strength: Natural Lightroom polish — gentle glare removal, subtle skin evening, clean balanced exposure and true-to-life color.',
     },
     {
         id: 'balanced',
         label: 'Pro Editorial',
-        directive: 'Strength: Pro editorial — clear glare/blemish removal into smooth radiant skin, flattering portrait light, rich color, creamy background blur.',
+        directive: 'Strength: Pro editorial — clear oily glare/blemish cleanup with real pores, flattering balanced lighting, crisp clarity, and rich editorial color.',
     },
     {
         id: 'bold',
         label: 'Bold Studio',
-        directive: 'Strength: Bold magazine finish — sculpted lighting depth, high-clarity skin radiance with real pores, high-contrast color, strong background bokeh.',
+        directive: 'Strength: Bold studio finish — sculpted lighting depth, high-clarity skin radiance with real pores, and rich high-contrast luxury color.',
     },
 ];
 
@@ -478,7 +478,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [refCopyElements, setRefCopyElements] = useState<string[]>(['pose', 'background', 'style']);
     const [retouchPhoto, setRetouchPhoto] = useState<ImageAsset | null>(null);
     const [retouchStyle, setRetouchStyle] = useState<'keep_bg' | 'change_bg'>('keep_bg');
-    const [retouchPresetId, setRetouchPresetId] = useState<string>('soft_glam');
+    const [retouchPresetId, setRetouchPresetId] = useState<string>('photographer_auto');
     const [retouchIntensity, setRetouchIntensity] = useState<RetouchIntensityId>('balanced');
     const [retouchLocation, setRetouchLocation] = useState<string>('');
     const [retouchTouches, setRetouchTouches] = useState<string[]>([]);
@@ -919,20 +919,45 @@ CRITICAL: NEVER describe the reference person's face, gender, age, skin tone, ha
 
     const diagnosePhotoForRetouch = async (
         srcPhoto: ImageAsset,
-        presetLabel: string,
-        intensityLabel: string,
-        changeBg: boolean
+        opts: {
+            presetLabel: string;
+            intensityLabel: string;
+            changeBg: boolean;
+            wantsBokeh: boolean;
+            wantsBgCleanup: boolean;
+            wantsMakeup: boolean;
+            selectedTouches: string[];
+            customNote: string;
+        }
     ): Promise<string> => {
         try {
-            const diagPrompt = `You are a master celebrity portrait retoucher (Evoto AI / Retouch4me / Vogue level) inspecting this raw uploaded photo BEFORE editing.
-Target look: ${presetLabel} (${intensityLabel} strength), ${changeBg ? 'with new background placement' : 'keeping the real background'}.
+            const bgConstraint = opts.changeBg
+                ? 'User requested a brand-new background.'
+                : !opts.wantsBokeh && !opts.wantsBgCleanup
+                  ? 'STRICT BACKGROUND LOCK: Do NOT suggest blurring, bokeh, altering, removing, or changing anything in the background — keep the real background 100% untouched and sharp exactly as shot.'
+                  : 'Preserve the exact real background location/objects; apply ONLY the user-requested background touch (bokeh or cleanup).';
 
-Identify the EXACT real photographic flaws visible in THIS specific photo and write a concise 3-line surgical retouch recipe (no markdown, no bullets, plain sentences):
-1. Lighting & Exposure Fix: exact shadows, harsh glare, flat exposure, or color cast to correct with directional key + subtle rim relighting.
-2. Skin, Eyes & Micro-Detail Fix: exact skin tone/melanin richness to protect (never lighten or ash out), oily hotspots or under-eye fatigue to soften via frequency separation (preserving real pores), and specific details (eyes, lashes, hair/braids, fabric) to sharpen.
-3. Optical Depth & Scene Polish: exact 85mm optical lens bokeh separation and color/background distractions to clean up.
+            const makeupConstraint = opts.wantsMakeup
+                ? 'Apply the requested makeup style tastefully.'
+                : 'STRICT NO MAKEUP: Do NOT suggest adding lipstick, blush, eyeliner, or lashes.';
 
-Keep it concrete, visual, and under 95 words total.`;
+            const userSelectionLine = opts.selectedTouches.length
+                ? `User explicitly selected: ${opts.selectedTouches.join(', ')}.`
+                : 'User selected no extra touches.';
+
+            const diagPrompt = `You are a master commercial photographer opening this raw photo in Lightroom + Photoshop before editing.
+Look closely at THIS specific photo and decide ONLY the exact fixes it genuinely needs to look its best, while strictly leaving everything unselected untouched.
+
+Edit Scope:
+- Preset: ${opts.presetLabel} (${opts.intensityLabel} strength)
+- ${userSelectionLine}${opts.customNote ? ` Custom note: "${opts.customNote}".` : ''}
+- ${bgConstraint}
+- ${makeupConstraint}
+
+Write a concise 3-line surgical photographer edit plan (plain sentences, under 90 words total, no markdown):
+1. Exposure, White Balance & Contrast: exact shadows, harsh glare, flat exposure, or color cast in THIS photo to balance naturally.
+2. Skin & Natural Detail: exact skin tone/melanin richness to protect (never lighten or ash out), oily hotspots or under-eye fatigue to clean while preserving real pores, and natural eyes/lashes/hair/fabric to crisp up.
+3. User-Requested Polish & Color: exact color harmony and how to execute the user's selected look/touches cleanly without touching anything unselected.`;
 
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
@@ -1033,6 +1058,8 @@ or if failed:
         candidates: ImageAsset[],
         opts: {
             allowBgChange: boolean;
+            wantsBokeh: boolean;
+            wantsBgCleanup: boolean;
             sceneSummary: string;
             requestedOutfit: string;
             requestedTouches: string[];
@@ -1096,20 +1123,27 @@ or if failed:
                     parts.push({ inlineData: { data: c.base64, mimeType: c.mimeType } });
                 });
 
-                const touchesStr = opts.requestedTouches.filter(Boolean).join(', ') || 'Pro polish';
+                const touchesStr = opts.requestedTouches.filter(Boolean).join(', ') || 'Photographer Auto-Pro';
+                const strictBgLock = !opts.allowBgChange && !opts.wantsBokeh && !opts.wantsBgCleanup;
+                const bgExpectation = opts.allowBgChange
+                    ? 'New background requested'
+                    : strictBgLock
+                      ? 'STRICT 1:1 BACKGROUND LOCK — real background MUST remain 100% identical, un-blurred, and un-edited'
+                      : 'In-place background (only requested bokeh or cleanup allowed)';
                 parts.push({
                     text: `Compare ${candidates.length} retouched candidate(s) against ORIGINAL PHOTO.
-Brief: ${opts.sceneSummary} | Outfit: ${opts.requestedOutfit} | Look & Touches: ${touchesStr} | Background mode: ${opts.allowBgChange ? 'New background requested' : 'In-place 1:1 framing & background lock'}.
+Brief: ${opts.sceneSummary} | Outfit: ${opts.requestedOutfit} | Look & Touches: ${touchesStr} | Background rule: ${bgExpectation}.
 
 Score each candidate strictly (0-100):
 - identityScore: 100 = identical bone structure, eye shape, skin tone, hair & clothing logos (${opts.allowBgChange ? 'exact person fidelity' : 'zero zoom/crop/background swap'}).
-- qualityScore: 100 = clean glare/blemish removal with natural pores, rich lighting, zero waxy plastic look, and all requested look/touches visibly applied.
+- qualityScore: 100 = clean glare/blemish removal with natural pores, balanced photographer exposure/color, zero waxy plastic look, all requested touches applied, and zero unrequested changes.
 - hasEyeSparkles: true ONLY if fake stars, starbursts, or marble white dots were painted inside the eyes/pupils.
+- backgroundAltered: ${strictBgLock ? 'true if the candidate changed, replaced, removed objects from, or noticeably blurred the real background when strict background lock was active.' : 'false'}
 
 Pick the best candidate as winnerIndex (0${candidates.length > 1 ? ` or ${candidates.length - 1}` : ''}).
-If ALL candidates have serious defects or weak identity, write concise fixInstructions; otherwise "".
+If ALL candidates have serious defects, altered the background unexpectedly, or missed requested edits, write concise fixInstructions; otherwise "".
 Return STRICT JSON only:
-{"winnerIndex":0,"scores":[{"index":0,"identityScore":90,"qualityScore":90,"hasEyeSparkles":false,"defects":""}],"fixInstructions":""}`,
+{"winnerIndex":0,"scores":[{"index":0,"identityScore":90,"qualityScore":90,"hasEyeSparkles":false,"backgroundAltered":false,"defects":""}],"fixInstructions":""}`,
                 });
 
                 const res = await apiRequest<any>('/api/ai/generate', {
@@ -1144,6 +1178,9 @@ Return STRICT JSON only:
             let total = Math.round(visionAvg * 0.65 + objectiveScore * 0.35);
 
             if (vScore?.hasEyeSparkles) total -= 35;
+            if (!opts.allowBgChange && !opts.wantsBokeh && !opts.wantsBgCleanup && vScore?.backgroundAltered) {
+                total -= 30;
+            }
             if (metric && !metric.passedGate) total -= 20;
             return Math.max(0, Math.min(100, total));
         });
@@ -1217,6 +1254,16 @@ Return STRICT JSON only:
             let captionContext = '';
             let requestedTouchLabels: string[] = [];
 
+            const wantsBgChange = retouchStyle === 'change_bg';
+            const wantsBokeh = retouchTouches.includes('creamy_bokeh');
+            const wantsBgCleanup = retouchTouches.includes('clean_bg') || retouchTouches.includes('remove_strangers');
+            const wantsMakeup =
+                retouchPresetId === 'soft_glam' ||
+                retouchPresetId === 'vogue_glam' ||
+                retouchTouches.includes('soft_makeup') ||
+                retouchTouches.includes('glam_makeup');
+            const wantsOutfitChange = (preferences.outfitMode || 'keep') !== 'keep';
+
             if (dailyMode === 'retouch' && retouchPhoto) {
                 imagesForGen = [retouchPhoto];
                 const loc = retouchLocation.trim();
@@ -1232,14 +1279,39 @@ Return STRICT JSON only:
                     requestedTouchLabels.push(retouchCustomNote.trim());
                 }
 
-                // Stage 1: Free Vision Diagnosis (SUPIR / Evoto-style photo-specific retouch recipe)
+                const doNotTouchLines: string[] = [];
+                if (!wantsBgChange && !wantsBokeh && !wantsBgCleanup) {
+                    doNotTouchLines.push(
+                        'Background: Keep 100% identical and untouched — DO NOT change, replace, remove objects from, or artificially blur the real background.'
+                    );
+                } else if (!wantsBgChange && wantsBokeh && !wantsBgCleanup) {
+                    doNotTouchLines.push(
+                        'Background: Keep every real background object identical in place; apply ONLY smooth optical bokeh blur.'
+                    );
+                } else if (!wantsBgChange && wantsBgCleanup) {
+                    doNotTouchLines.push(
+                        'Background: Keep the exact same real scene; perform ONLY the requested stranger/clutter cleanup.'
+                    );
+                }
+                if (!wantsMakeup) {
+                    doNotTouchLines.push('No Makeup: Do not add lipstick, blush, eyeliner, or fake lashes.');
+                }
+                if (!wantsOutfitChange) {
+                    doNotTouchLines.push('Outfit & Hair: Keep exact clothing, logos, hairstyle, and accessories untouched.');
+                }
+
+                // Stage 1: Free Vision Diagnosis (photographer inspecting the photo before editing)
                 setGenerationStage('Analyzing lighting, skin & lens details...');
-                const visionDiagnosis = await diagnosePhotoForRetouch(
-                    retouchPhoto,
-                    selectedPreset.label,
-                    selectedIntensity.label,
-                    retouchStyle === 'change_bg'
-                );
+                const visionDiagnosis = await diagnosePhotoForRetouch(retouchPhoto, {
+                    presetLabel: selectedPreset.label,
+                    intensityLabel: selectedIntensity.label,
+                    changeBg: wantsBgChange,
+                    wantsBokeh,
+                    wantsBgCleanup,
+                    wantsMakeup,
+                    selectedTouches: selectedTouchObjs.map((t) => t.label),
+                    customNote: retouchCustomNote.trim(),
+                });
                 setGenerationStage(`Applying ${selectedPreset.label.replace(/^[^\w]+/, '')} studio retouch...`);
 
                 const skinFinishMarker = retouchTouches.includes('glowing_skin') ? ' [SKIN_FINISH:GLOW]' : '';
@@ -1250,12 +1322,12 @@ Return STRICT JSON only:
                 const diagnosisBlock = visionDiagnosis
                     ? `\nPhoto Diagnosis Fixes: ${visionDiagnosis}`
                     : '';
-                bodyPrompt =
-                    retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person seamlessly in a realistic, gorgeous "${loc}" setting.\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`
-                        : `[RETOUCH_MY_PHOTO] In-place retouch keeping the exact same camera framing and existing background objects (apply smooth optical bokeh to the existing background).\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`;
+                const doNotTouchBlock = doNotTouchLines.length > 0 ? `\nDo Not Touch: ${doNotTouchLines.join(' ')}` : '';
+                bodyPrompt = wantsBgChange
+                    ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person naturally in a realistic "${loc}" setting.\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${doNotTouchBlock}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`
+                    : `[RETOUCH_MY_PHOTO] Retouch this photograph in-place like a master photographer — improve lighting, skin clarity, and color while strictly respecting every Do Not Touch rule below.${doNotTouchBlock}\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`;
                 captionContext =
-                    retouchStyle === 'change_bg'
+                    wantsBgChange
                         ? `Personal social photo at ${loc}`
                         : retouchCustomNote.trim() || cleanTopic || 'Personal everyday photo shared with friends & followers';
             } else {
@@ -1398,7 +1470,9 @@ Return STRICT JSON only:
 
                 setGenerationStage('Scoring face identity, framing & studio polish...');
                 const ranked = await rankRetouchCandidates(retouchPhoto, validCandidates, {
-                    allowBgChange: retouchStyle === 'change_bg',
+                    allowBgChange: wantsBgChange,
+                    wantsBokeh,
+                    wantsBgCleanup,
                     sceneSummary: captionContext,
                     requestedOutfit: requestedOutfitSummary,
                     requestedTouches: requestedTouchLabels,
