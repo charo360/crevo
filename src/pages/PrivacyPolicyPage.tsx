@@ -46,12 +46,32 @@ export const PrivacyPolicyPage: FC = () => {
                     </p>
                 </section>
 
-                <section style={{ marginBottom: '24px' }}>
-                    <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', marginBottom: '8px' }}>5. Your Rights &amp; Contact</h2>
+                <section id="delete-account" style={{ marginBottom: '24px' }}>
+                    <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', marginBottom: '8px' }}>5. Account &amp; Data Deletion (Crevo AI)</h2>
                     <p>
-                        You may delete your saved library items at any time from your dashboard, or request full account deletion by emailing{' '}
-                        <a href="mailto:sam@crevo.app" style={{ color: '#571c86', fontWeight: 600 }}>sam@crevo.app</a> or using our{' '}
-                        <Link to="/contact" style={{ color: '#571c86', fontWeight: 600 }}>Contact page</Link>.
+                        You can permanently delete your <strong>Crevo AI</strong> account and all associated data at any time in two ways:
+                    </p>
+                    <ul style={{ paddingLeft: '20px' }}>
+                        <li>
+                            <strong>In the Crevo AI app or website:</strong> Sign in, open the <strong>Account</strong> tab (<code>crevo.app/profile</code>),
+                            tap <strong>Delete Account</strong>, type <code>DELETE</code>, and confirm.
+                        </li>
+                        <li>
+                            <strong>By email:</strong> Send a deletion request from your registered email address to{' '}
+                            <a href="mailto:sam@crevo.app" style={{ color: '#571c86', fontWeight: 600 }}>sam@crevo.app</a> or via our{' '}
+                            <Link to="/contact" style={{ color: '#571c86', fontWeight: 600 }}>Contact page</Link>.
+                        </li>
+                    </ul>
+                    <p style={{ marginTop: '8px' }}>
+                        <strong>Delete specific data without deleting your account:</strong> You can delete any individual generated thumbnail,
+                        resized image, or viral clip anytime from <strong>My Library → Delete</strong> (all library items are also automatically
+                        deleted after 7 days), or email <a href="mailto:sam@crevo.app" style={{ color: '#571c86', fontWeight: 600 }}>sam@crevo.app</a> to
+                        request removal of specific data.
+                    </p>
+                    <p style={{ marginTop: '8px' }}>
+                        <strong>What is deleted vs. retained:</strong> Deleting your account immediately and permanently deletes your profile,
+                        email address, credit balance, usage history, and all saved Cloud Library media files. Basic Stripe payment invoices may be
+                        retained by Stripe only as required by tax and accounting regulations.
                     </p>
                 </section>
             </main>
