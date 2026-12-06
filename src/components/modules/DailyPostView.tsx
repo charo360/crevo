@@ -1416,7 +1416,7 @@ Return STRICT JSON only:
             let finalImage: ImageAsset;
 
             if (dailyMode === 'retouch' && retouchPhoto) {
-                setGenerationStage('Creating 2 MAI-Image-2.7 studio retouches to pick the sharpest...');
+                setGenerationStage('Retouching your photo and picking the sharpest result...');
                 const settled = await Promise.allSettled([
                     generateDesign(
                         ai,
