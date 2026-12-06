@@ -249,19 +249,19 @@ const RETOUCH_INTENSITY_OPTIONS: { id: RetouchIntensityId; label: string; direct
         id: 'natural',
         label: 'Natural',
         directive:
-            'INTENSITY: SUBTLE NATURAL LIGHTROOM POLISH — keep the edit refined, restrained, and effortlessly candid so nobody can tell it was retouched; gentle exposure balance, light frequency-separation blemish cleanup, natural lens clarity.',
+            'STRENGTH — NATURAL LIGHTROOM POLISH: visibly remove harsh oily glare and under-eye shadows, gently soften the background (f/2.8), add crisp eye catchlights, and enrich warm natural color depth while keeping the edit effortlessly candid.',
     },
     {
         id: 'balanced',
         label: 'Pro Editorial',
         directive:
-            'INTENSITY: PRO EDITORIAL UPGRADE (CLEARLY NOTICEABLE) — deliver an unmistakable, jaw-dropping jump from raw phone snapshot to full-frame pro-photographer portrait: visibly superior directional lighting, sharp eye/hair clarity, rich cinematic color depth, clean frequency-separation skin, and smooth optical bokeh while keeping 100% real identity.',
+            'STRENGTH — PRO EDITORIAL WOW-FACTOR (UNMISTAKABLY TRANSFORMED): deliver a dramatic, instantly noticeable jump from raw phone selfie to Canon R5 85mm f/1.4 magazine portrait — completely eliminate oily forehead/nose hotspots and blemishes into smooth radiant luxury skin, strongly melt background clutter (cars, strangers, signs, poles) into creamy dreamy bokeh, add bright eye catchlights and rich warm cinematic relighting.',
     },
     {
         id: 'bold',
         label: 'Bold Studio',
         directive:
-            'INTENSITY: MAXIMUM STUDIO / MAGAZINE WOW-FACTOR — deliver dramatic commercial editorial impact: bold IC-Light directional key + rim relighting, pronounced Dodge & Burn facial sculpting, ultra-creamy 85mm f/1.2 bokeh separation, razor-sharp SUPIR micro-detail on eyes/hair/clothing, and rich high-contrast luxury color grading while strictly keeping 100% real face identity & natural pores.',
+            'STRENGTH — MAXIMUM CELEBRITY MAGAZINE COVER TRANSFORMATION: go ALL-IN on luxury editorial impact — dramatic sculpted 3-point golden/studio relighting with luminous hair rim glow, flawless smooth radiant red-carpet skin finish (zero glare, zero blemishes), ultra-creamy 85mm f/1.2 painterly background bokeh erasing all street clutter, vibrant rich hair & wardrobe contrast, and sparkling crystal-clear eyes.',
     },
 ];
 
@@ -964,10 +964,10 @@ Compare IMAGE B against ${primaryRef ? 'IMAGE A (the real person) and ' : ''}the
 - Requested Text on Image: ${opts.requestedHeadline ? `"${opts.requestedHeadline}" (must be spelled 100% accurately and NOT cover the face)` : 'STRICTLY ZERO TEXT (must have no stray words, watermarks, or gibberish)'}${touchesPromptLine}
 
 Check these critical integrity gates:
-1. Face & Body Match${primaryRef ? ' (does IMAGE B unmistakably look like the exact same real person from IMAGE A — face, eyes, natural skin tone/melanin depth without bleaching or graying, hair, gender, body build?)' : ' (natural human anatomy?)'}
-2. Real-Camera Integrity (looks like a real full-frame photograph — no warped hands/fingers, extra limbs, or distorted eyes${opts.wantsGlowingSkin ? '; note: luminous, hydrated shining/glass-skin glow on the face IS intentionally requested here and should PASS' : '; strictly no waxy/airbrushed plastic AI skin — real pores must remain'})
+1. Face & Body Match${primaryRef ? ' (does IMAGE B clearly look like the same recognizable person from IMAGE A — face, eyes, authentic skin tone without bleaching/graying, hair, body build?)' : ' (natural human anatomy?)'}
+2. Real-Camera Integrity (looks like an expensive full-frame photograph — no warped hands/fingers, extra limbs, or distorted eyes)
 3. Outfit & Scene Compliance (follows the requested outfit and scene/location)
-4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. Visible Pro-Photographer Retouch Upgrade (IMAGE B MUST show an unmistakable, clearly noticeable upgrade over raw IMAGE A in lighting dimensionality, eye/hair clarity, color richness, and optical depth — FAIL if IMAGE B looks barely changed, still flat/blurry/noisy, or has washed-out/lightened skin tone)' : ''}${touchesGateLine}
+4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. UNMISTAKABLE WOW-FACTOR RETOUCH UPGRADE (CRITICAL!): Compare IMAGE A (raw phone photo) and IMAGE B side-by-side. Would a normal user IMMEDIATELY be impressed and love the dramatic before-vs-after upgrade? FAIL (passed: false) if IMAGE B looks nearly identical or barely different from IMAGE A, if harsh oily forehead/nose glare is still present, if under-eye shadows and lighting still look flat/harsh like a phone camera, OR if distracting background objects (cars, pedestrians, billboards, poles) are still sharp instead of melted into creamy bokeh. When failing, write bold concrete fix instructions telling the generator to DRAMATICALLY remove the glare, smooth & illuminate the skin, apply lush directional studio/golden lighting + eye catchlights, and heavily blur the background into creamy f/1.2 bokeh.' : ''}${touchesGateLine}
 
 Only fail (passed: false) if there is a clear, noticeable defect or a missed requested touch in the gates above.
 Return STRICT JSON only (no markdown fences):
@@ -1082,8 +1082,8 @@ or if failed:
                     : '';
                 bodyPrompt =
                     retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, exact natural skin tone & melanin depth, expression, hair, body build, and pose from their uploaded photo, and seamlessly place them in a realistic, authentic "${loc}" setting with IC-Light physically coherent environmental relighting.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`
-                        : `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, exact natural skin tone & melanin depth, expression, hair, body build, pose, AND their real background location from the uploaded photo, transforming this raw smartphone shot into a studio-grade full-frame editorial photograph.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`;
+                        ? `[RETOUCH_MY_PHOTO] Transform this person's portrait into a stunning full-frame photograph seamlessly placed in a realistic, lush "${loc}" setting with rich cinematic environmental relighting and creamy f/1.2 depth-of-field.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`
+                        : `[RETOUCH_MY_PHOTO] Dramatically transform this raw smartphone photo into an expensive, jaw-dropping Vogue/Evoto full-frame editorial portrait in the same real setting — remove oily glare, blemishes & flat shadows, sculpt lush directional lighting with bright eye catchlights, enrich cinematic color depth, and melt messy background clutter into dreamy 85mm f/1.2 bokeh.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`;
                 captionContext =
                     retouchStyle === 'change_bg'
                         ? `Personal social photo at ${loc}`

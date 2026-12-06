@@ -653,31 +653,32 @@ ${weaknessesList}
                     const wantsGlassGlow = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
                     const mandatoryTouchesSection =
                         extraTouchesList.length > 0
-                            ? `\n\nMANDATORY USER EXTRA TOUCHES (APPLY EVERY ONE CLEARLY & NATURALLY):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
+                            ? `\n\nUSER-REQUESTED EXTRA TOUCHES (MAKE EVERY ONE CLEARLY VISIBLE):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
                             : '';
-                    finalPrompt = `You are an elite Vogue, Evoto AI & Retouch4me master portrait retoucher transforming this uploaded smartphone photo into a jaw-dropping full-frame editorial photograph for ${effectiveAspectRatio}.
+                    finalPrompt = `RE-PHOTOGRAPH AND DRAMATICALLY ELEVATE THIS PORTRAIT into an expensive, jaw-dropping luxury editorial photograph shot on a Canon EOS R5 with an 85mm f/1.2L prime lens for ${effectiveAspectRatio}.
 
-[6-PILLAR MASTER RETOUCH ARCHITECTURE — NON-NEGOTIABLE]
-1. STRICT IDENTITY & COMPLEXION LOCK (CodeFormer Fidelity):
-   - Preserve 100% of this person's EXACT real face, bone structure, eye shape, nose, lips, hairline, hairstyle/braids, expression, posture, and body build.
-   - STRICTLY preserve their EXACT natural skin tone, undertone, and melanin richness — NEVER lighten, bleach, grey/ash out, or shift their complexion.
-2. FREQUENCY-SEPARATION SKIN + DODGE & BURN (Evoto / Retouch4me Technique):
-   - Clean up transient blemishes, uneven tonal blotches, tired under-eye shadows, and harsh greasy forehead/nose glare on low-frequency tones ONLY.
-   - STRICTLY preserve high-frequency micro-texture: real human skin pores, fine texture, and natural skin luster${wantsGlassGlow ? ' with a luminous hydrated luxury skincare glow across cheekbones and nose bridge' : ''}.
-   - Use subtle editorial Dodge & Burn to give natural three-dimensional sculpture along cheekbones, nose bridge, and jawline.
-   - ZERO waxy, plastic, airbrushed, or doll-like skin smoothing.
-3. SUPIR MICRO-DETAIL & EYE CLARITY:
-   - Eliminate smartphone JPEG compression mud, digital noise, and soft focus.
-   - Deliver razor-sharp focus on the eyes with lively, crisp natural twin catchlights, clean bright natural sclera, sharp eyelashes/eyebrows, crisp individual hair/braid strands, and clear fabric texture on clothing.
-4. IC-LIGHT PHYSICS-BASED RELIGHTING:
-   - Transform flat or harsh phone lighting into flattering, dimensional directional key lighting + subtle rim light separating hair and shoulders from the background, with silky natural shadow roll-off.
-5. FULL-FRAME 85mm OPTICAL DEPTH & EDITORIAL COLOR SCIENCE:
-   - Apply natural progressive optical lens bokeh melting away messy background clutter cleanly (zero cutout halo around hair/shoulders).
-   - Deliver rich dynamic range, clean deep blacks, luminous controlled highlights, and true-to-life cinema/editorial color depth so the before-vs-after upgrade is immediately unmistakable.
-6. ART DIRECTION & PHOTO-SPECIFIC DIAGNOSIS:
+CRITICAL GOAL: When compared side-by-side with the uploaded smartphone snapshot, the transformation MUST BE IMMEDIATELY AND UNMISTAKABLY BREATHTAKING — NEVER return a barely-edited copy of the raw phone photo!
+
+VISIBLE TRANSFORMATION CHECKLIST (EXECUTE ALL OF THESE BOLDLY):
+1. CELEBRITY-GRADE SKIN POLISH & GLOW:
+   - COMPLETELY REMOVE harsh sweaty/oily white glare hotspots on the forehead, nose tip, and cheeks.
+   - Cleanly smooth away temporary blemishes, spots, uneven shadows, and tired dark under-eye circles into an even, radiant, luminous velvet-satin editorial complexion${wantsGlassGlow ? ' with a bright luxury hydrated glass-skin highlight on the cheekbones and nose bridge' : ''}.
+   - Keep subtle real skin life (not cartoon/plastic) while honoring their exact authentic skin tone richness (warm, glowing, never pale or ashy).
+2. SCULPTED PRO LIGHTING & SPARKLING EYES:
+   - Replace flat or harsh outdoor/indoor smartphone light with lush, flattering directional studio/golden key lighting wrapping softly across the cheekbones, plus a delicate warm rim light separating hair and shoulders from the background.
+   - Add crisp, bright, lively catchlights in both eyes, subtly brighten the iris and under-eye area, sharpen eyelashes and brows, and give hair/braids rich glossy vibrancy and crisp strand definition.
+3. DRAMATIC 85mm f/1.2 CREAMY BOKEH & BACKGROUND CLEANUP:
+   - Transform the flat, sharp smartphone background into lush, dreamy, creamy f/1.2 shallow depth-of-field bokeh so the person pops off the frame in 3D like a movie still.
+   - Cleanly erase or dissolve distracting background clutter (cars, parked vehicles, random pedestrians, billboards, signage, power poles, messy wires) while preserving the natural beauty and color atmosphere of the scene.
+4. EXPENSIVE EDITORIAL COLOR GRADING:
+   - Apply rich, high-end magazine color science: deep velvety blacks on clothing, vibrant crisp jewelry and fabric detail, rich warm glowing skin tones, luminous controlled sky/highlights, and punchy cinematic micro-contrast.
+5. RECOGNIZABLE IDENTITY:
+   - Keep the exact same person (instantly recognizable face, eye shape, nose, lips, authentic skin tone, hairstyle, and pose) — upgrade the camera, lighting, skin polish, background bokeh, and color grade to luxury magazine quality.
+
+ART DIRECTION & PHOTO-SPECIFIC RETOUCH PLAN:
 ${cleanBody}${mandatoryTouchesSection}
 
-${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'STRICTLY ZERO TEXT: Do NOT add any text, labels, borders, or watermarks anywhere.'}`;
+${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'Do NOT add any text, labels, borders, or watermarks.'}`;
                 } else {
                     finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
