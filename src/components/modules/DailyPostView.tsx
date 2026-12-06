@@ -21,6 +21,13 @@ import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
 import { saveImageToLibrary } from '../../services/libraryService';
 import { consumeSharedText, exportOrShareImage, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 import { CarouselBuilder } from './CarouselBuilder';
+import {
+    PhotoFinishBar,
+    PhotoFinishState,
+    DEFAULT_PHOTO_FINISH,
+    buildPhotoFinishCssFilter,
+    renderFinishedImageDataUrl,
+} from './PhotoFinishBar';
 
 interface DailyIdeaCard {
     angle: string;
@@ -199,46 +206,46 @@ interface RetouchProPreset {
 
 const RETOUCH_PRO_PRESETS: RetouchProPreset[] = [
     {
-        id: 'editorial_studio',
-        label: '✨ Editorial Pro',
-        subtitle: 'Vogue / Evoto polish',
+        id: 'soft_glam',
+        label: '✨ Soft Glam Glow',
+        subtitle: 'IG beauty & smooth glow',
         directive:
-            'Evoto & Vogue editorial portrait grade: shot on Canon EOS R5 with 85mm f/1.4L lens; frequency-separation skin cleanup (100% real pores, zero plastic); subtle Dodge & Burn sculpting along cheekbones, nose bridge, and jawline; crisp twin eye catchlights and clear irises; creamy progressive optical background bokeh; rich balanced magazine color science and deep micro-contrast.',
+            'INSTAGRAM / FACETUNE SOFT-GLAM BEAUTY PORTRAIT: completely remove harsh oily white glare on forehead/nose, spots, and tired under-eye shadows; create a smooth, even, radiant velvet-satin complexion in their authentic rich skin tone; apply tasteful soft clean-girl beauty polish (neatly groomed brows, softly defined lashes, warm cheek glow, subtle hydrated lip sheen); soft flattering beauty-ring lighting with bright sparkling eye catchlights; heavily melt background clutter (cars, strangers, signs, poles) into lush dreamy creamy bokeh.',
     },
     {
-        id: 'hd_restore',
-        label: '📸 HD Restore',
-        subtitle: 'Remini / SUPIR clarity',
+        id: 'sunset_golden',
+        label: '🌅 Sunset Golden',
+        subtitle: 'Warm golden-hour sun',
         directive:
-            'Remini, CodeFormer & SUPIR ultra-HD portrait restoration: eliminate all smartphone compression noise, motion blur, and muddy shadows; recover razor-sharp micro-detail in irises, eyelashes, eyebrows, individual hair/braid strands, real skin pores, and crisp clothing weave while preserving 100% authentic natural lighting and zero artificial sharpening halos.',
+            'GOLDEN-HOUR SUNSET RELIGHTING TRANSFORMATION: visibly transform the lighting across the entire photo into rich, warm, late-afternoon honey-gold sunlight wrapping across the cheekbones, hair edge, and shoulders; add a glowing warm golden rim light separating hair and shoulders from the background; warm amber-golden sky tint, dreamy creamy sunlit bokeh erasing street distractions, rich warm radiant skin, zero harsh midday glare.',
     },
     {
-        id: 'golden_relight',
-        label: '🌅 Golden Relight',
-        subtitle: 'IC-Light warm rim',
+        id: 'studio_portrait',
+        label: '📸 Studio Portrait',
+        subtitle: 'Canon R5 85mm f/1.2',
         directive:
-            'IC-Light physics-accurate golden-hour portrait relighting: transform flat lighting into warm late-afternoon directional sunlight wrapping naturally across cheekbones, hair edge, and shoulders; add soft golden rim light separating the subject cleanly from the background; warm lively catchlights in the eyes; rich golden highlights and clean deep shadows.',
+            'CANON EOS R5 85mm f/1.2 COMMERCIAL STUDIO PORTRAIT: sculpted 3-point Octabox softbox lighting with flattering dimensional shadow contour along cheekbones and jawline; smooth satin-matte luxury skin with zero greasy hotspots; ultra-sharp crystal-clear eyes with crisp catchlights, sharp hair strands and clothing textures; dramatic f/1.2 shallow depth-of-field completely melting the background into smooth painterly editorial blur; rich deep blacks and magazine color depth.',
     },
     {
-        id: 'studio_softbox',
-        label: '💡 Studio Softbox',
-        subtitle: '3-point beauty dish',
+        id: 'vogue_glam',
+        label: '💎 Full Vogue Glam',
+        subtitle: 'Celebrity glam makeover',
         directive:
-            'IC-Light commercial 3-point Octabox / beauty-dish studio relighting: replace harsh or flat ambient light with flattering soft directional key light at 45 degrees, gentle fill light lifting tired under-eye shadows, subtle hair rim separation, silky shadow roll-off, luminous eye catchlights, and high-fashion commercial clarity.',
+            'CELEBRITY RED-CARPET VOGUE EDITORIAL GLAM: keep their exact recognizable face and bone structure while applying unmistakable luxury editorial glam makeup (cleanly sculpted eyebrows, defined dark lash line & lifted lashes, subtle warm bronze cheek contour with luminous cheekbone highlight, rich glossy polished lips); flawless even radiant magazine skin (zero oily forehead glare); dramatic luxury editorial contrast, sparkling eyes, and ultra-creamy blurred background.',
     },
     {
-        id: 'luxury_film',
-        label: '🎞️ Luxury 35mm',
-        subtitle: 'Kodak Portra 400',
+        id: 'digicam_film',
+        label: '🎞️ G7X / 35mm Film',
+        subtitle: 'Viral IG flash & film',
         directive:
-            'Authentic Kodak Portra 400 / Contax T2 35mm editorial film portrait grade: rich warm true-to-life skin tones, creamy highlight roll-off, velvety cinematic shadows, natural shallow depth-of-field, crisp focus on the eyes, and ultra-fine organic analog film grain.',
+            'VIRAL CANON G7X FLASH + KODAK PORTRA 400 EDITORIAL FILM LOOK: crisp luminous on-camera beauty flash pop brightening the subject with rich warm glowing skin tones against a slightly deeper, moodier cinematic background; creamy warm highlight roll-off, rich editorial shadow contrast, subtle authentic 35mm analog film grain, effortless viral Instagram night/evening candid aesthetic.',
     },
     {
-        id: 'red_carpet',
-        label: '💎 Luxury Glam',
-        subtitle: 'High-impact editorial',
+        id: 'clean_hd',
+        label: '🧼 Clean HD Restore',
+        subtitle: 'Remini sharp, no makeup',
         directive:
-            'High-impact celebrity & red-carpet luxury editorial finish: sculpted Dodge & Burn facial dimension, radiant healthy dewy-satin luxury skin sheen (preserving real pores), bright clear eyes with sparkling catchlights, crisp hair & wardrobe fabric definition, creamy f/1.2 optical bokeh, and rich luxury color contrast.',
+            'REMINI / CODEFORMER ULTRA-HD NATURAL RESTORATION (NO MAKEUP ADDED): rescue phone camera softness, noise, and compression mud into crystal-clear high-definition clarity; completely remove greasy forehead/nose hotspots, minor blemishes, and under-eye fatigue while preserving 100% natural un-made-up look and real skin texture; razor-sharp eyes, lashes, hair strands, and crisp fabric weave; bright clean daylight balance and smooth natural background separation.',
     },
 ];
 
@@ -473,10 +480,11 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [refCopyElements, setRefCopyElements] = useState<string[]>(['pose', 'background', 'style']);
     const [retouchPhoto, setRetouchPhoto] = useState<ImageAsset | null>(null);
     const [retouchStyle, setRetouchStyle] = useState<'keep_bg' | 'change_bg'>('keep_bg');
-    const [retouchPresetId, setRetouchPresetId] = useState<string>('editorial_studio');
+    const [retouchPresetId, setRetouchPresetId] = useState<string>('soft_glam');
     const [retouchIntensity, setRetouchIntensity] = useState<RetouchIntensityId>('balanced');
     const [retouchLocation, setRetouchLocation] = useState<string>('');
     const [retouchTouches, setRetouchTouches] = useState<string[]>([]);
+    const [photoFinish, setPhotoFinish] = useState<PhotoFinishState>(DEFAULT_PHOTO_FINISH);
     const [createTouches, setCreateTouches] = useState<string[]>([]);
     const [retouchCustomNote, setRetouchCustomNote] = useState<string>('');
     const [showOriginalBefore, setShowOriginalBefore] = useState<boolean>(false);
@@ -1033,6 +1041,7 @@ or if failed:
 
         setIsGenerating(true);
         setShowOriginalBefore(false);
+        setPhotoFinish(DEFAULT_PHOTO_FINISH);
         scrollToPreview();
         setGenerationStage(
             dailyMode === 'retouch'
@@ -1082,8 +1091,8 @@ or if failed:
                     : '';
                 bodyPrompt =
                     retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Transform this person's portrait into a stunning full-frame photograph seamlessly placed in a realistic, lush "${loc}" setting with rich cinematic environmental relighting and creamy f/1.2 depth-of-field.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`
-                        : `[RETOUCH_MY_PHOTO] Dramatically transform this raw smartphone photo into an expensive, jaw-dropping Vogue/Evoto full-frame editorial portrait in the same real setting — remove oily glare, blemishes & flat shadows, sculpt lush directional lighting with bright eye catchlights, enrich cinematic color depth, and melt messy background clutter into dreamy 85mm f/1.2 bokeh.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`;
+                        ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person seamlessly in a realistic, gorgeous "${loc}" setting.\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`
+                        : `[RETOUCH_MY_PHOTO] Keep the same general setting while melting distracting clutter (cars, strangers, signs, poles) into creamy lens bokeh.\nCHOSEN LOOK (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}`;
                 captionContext =
                     retouchStyle === 'change_bg'
                         ? `Personal social photo at ${loc}`
@@ -1394,8 +1403,9 @@ or if failed:
     const handleDownloadImage = async () => {
         if (!generatedImageUrl) return;
         try {
+            const finalUrl = await renderFinishedImageDataUrl(generatedImageUrl, photoFinish);
             const mode = await exportOrShareImage({
-                imageUrl: generatedImageUrl,
+                imageUrl: finalUrl,
                 filename: `crevo-daily-post-${selectedTarget.id}-${Date.now()}.png`,
             });
             if (mode === 'saved') {
@@ -1410,9 +1420,10 @@ or if failed:
         if (!generatedImageUrl || isSharingImage) return;
         setIsSharingImage(true);
         try {
+            const finalUrl = await renderFinishedImageDataUrl(generatedImageUrl, photoFinish);
             const fullCaption = [caption.trim(), hashtags.join(' ')].filter(Boolean).join('\n\n');
             await exportOrShareImage({
-                imageUrl: generatedImageUrl,
+                imageUrl: finalUrl,
                 filename: `crevo-daily-post-${selectedTarget.id}-${Date.now()}.png`,
                 shareText: fullCaption || undefined,
                 preferNativeShare: true,
@@ -2711,6 +2722,7 @@ or if failed:
                                                     maxHeight: '520px',
                                                     objectFit: 'contain',
                                                     display: 'block',
+                                                    filter: buildPhotoFinishCssFilter(photoFinish),
                                                 }}
                                             />
                                             {/* Top clipped layer: Before (Original) */}
@@ -2825,6 +2837,7 @@ or if failed:
                                                 maxHeight: '520px',
                                                 objectFit: 'contain',
                                                 display: 'block',
+                                                filter: buildPhotoFinishCssFilter(photoFinish),
                                                 opacity: isEditing || isUpscaling ? 0.5 : 1,
                                                 transition: 'opacity 0.2s ease',
                                             }}
@@ -2851,6 +2864,8 @@ or if failed:
                                         </div>
                                     )}
                                 </div>
+
+                                <PhotoFinishBar value={photoFinish} onChange={setPhotoFinish} />
 
                                 {/* Caption & Hashtags Box */}
                                 <div

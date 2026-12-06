@@ -653,32 +653,20 @@ ${weaknessesList}
                     const wantsGlassGlow = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
                     const mandatoryTouchesSection =
                         extraTouchesList.length > 0
-                            ? `\n\nUSER-REQUESTED EXTRA TOUCHES (MAKE EVERY ONE CLEARLY VISIBLE):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
+                            ? `\n\nEXTRA TOUCHES (VISIBLY APPLY EVERY ONE):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
                             : '';
-                    finalPrompt = `RE-PHOTOGRAPH AND DRAMATICALLY ELEVATE THIS PORTRAIT into an expensive, jaw-dropping luxury editorial photograph shot on a Canon EOS R5 with an 85mm f/1.2L prime lens for ${effectiveAspectRatio}.
+                    finalPrompt = `Transform this uploaded portrait into an immediately stunning, social-media-ready professional photograph for ${effectiveAspectRatio} following the exact Creative Look below.
 
-CRITICAL GOAL: When compared side-by-side with the uploaded smartphone snapshot, the transformation MUST BE IMMEDIATELY AND UNMISTAKABLY BREATHTAKING — NEVER return a barely-edited copy of the raw phone photo!
+IDENTITY RULE (THE ONLY CONSTRAINT):
+- Keep this person 100% unmistakably recognizable as themselves (exact facial structure, eyes, nose, lips, authentic skin tone richness, and pose). Everything else — lighting, skin polish, makeup/grooming, lens depth-of-field, background cleanliness, and color grade — MUST be transformed boldly according to the chosen look below so the user immediately loves the upgrade!
 
-VISIBLE TRANSFORMATION CHECKLIST (EXECUTE ALL OF THESE BOLDLY):
-1. CELEBRITY-GRADE SKIN POLISH & GLOW:
-   - COMPLETELY REMOVE harsh sweaty/oily white glare hotspots on the forehead, nose tip, and cheeks.
-   - Cleanly smooth away temporary blemishes, spots, uneven shadows, and tired dark under-eye circles into an even, radiant, luminous velvet-satin editorial complexion${wantsGlassGlow ? ' with a bright luxury hydrated glass-skin highlight on the cheekbones and nose bridge' : ''}.
-   - Keep subtle real skin life (not cartoon/plastic) while honoring their exact authentic skin tone richness (warm, glowing, never pale or ashy).
-2. SCULPTED PRO LIGHTING & SPARKLING EYES:
-   - Replace flat or harsh outdoor/indoor smartphone light with lush, flattering directional studio/golden key lighting wrapping softly across the cheekbones, plus a delicate warm rim light separating hair and shoulders from the background.
-   - Add crisp, bright, lively catchlights in both eyes, subtly brighten the iris and under-eye area, sharpen eyelashes and brows, and give hair/braids rich glossy vibrancy and crisp strand definition.
-3. DRAMATIC 85mm f/1.2 CREAMY BOKEH & BACKGROUND CLEANUP:
-   - Transform the flat, sharp smartphone background into lush, dreamy, creamy f/1.2 shallow depth-of-field bokeh so the person pops off the frame in 3D like a movie still.
-   - Cleanly erase or dissolve distracting background clutter (cars, parked vehicles, random pedestrians, billboards, signage, power poles, messy wires) while preserving the natural beauty and color atmosphere of the scene.
-4. EXPENSIVE EDITORIAL COLOR GRADING:
-   - Apply rich, high-end magazine color science: deep velvety blacks on clothing, vibrant crisp jewelry and fabric detail, rich warm glowing skin tones, luminous controlled sky/highlights, and punchy cinematic micro-contrast.
-5. RECOGNIZABLE IDENTITY:
-   - Keep the exact same person (instantly recognizable face, eye shape, nose, lips, authentic skin tone, hairstyle, and pose) — upgrade the camera, lighting, skin polish, background bokeh, and color grade to luxury magazine quality.
+CHOSEN CREATIVE LOOK & RETOUCH INSTRUCTIONS (FOLLOW THIS EXACT VIBE — MAKE IT VISIBLY DISTINCT):
+${cleanBody}${wantsGlassGlow ? '\n- Extra Skin Finish: Add a clearly visible luminous hydrated glass-skin radiance along the cheekbones, nose bridge, and forehead.' : ''}${mandatoryTouchesSection}
 
-ART DIRECTION & PHOTO-SPECIFIC RETOUCH PLAN:
-${cleanBody}${mandatoryTouchesSection}
-
-${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'Do NOT add any text, labels, borders, or watermarks.'}`;
+UNIVERSAL PRO POLISH:
+- Remove harsh sweaty/oily white glare patches, temporary blemishes, and tired dark under-eye shadows while keeping authentic natural skin warmth (never pale/ashy).
+- Add crisp, bright catchlights in the eyes and sharp focus on lashes, hair strands, and jewelry.
+${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'STRICTLY ZERO TEXT: Do NOT add any text, labels, borders, or watermarks.'}`;
                 } else {
                     finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
@@ -842,13 +830,14 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                     aspectRatio: effectiveAspectRatio,
                 };
 
+                const imageModelType = isRetouchDirect ? 'RETOUCH_IMAGE' : 'IMAGE';
                 const generateOnce = (promptText: string) =>
                     callWithFallback(
                         () =>
                             retryWithBackoff(
                                 () =>
                                     ai.models.generateContent({
-                                        model: getModelWithFallback('IMAGE', false),
+                                        model: getModelWithFallback(imageModelType, false),
                                         contents: { parts: [...allImageParts, { text: promptText }] },
                                         config: imageConfig as any,
                                     }),
@@ -863,7 +852,7 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                             retryWithBackoff(
                                 () =>
                                     ai.models.generateContent({
-                                        model: getModelWithFallback('IMAGE', true),
+                                        model: getModelWithFallback(imageModelType, true),
                                         contents: { parts: [...allImageParts, { text: promptText }] },
                                         config: imageConfig as any,
                                     }),

@@ -8,11 +8,13 @@ export const GEMINI_MODELS = {
     // Primary models via OpenRouter (Google Nano Banana 2.1 for image, Gemini 3.5 Flash for text)
     PRIMARY: {
         IMAGE: 'google/gemini-nano-banana-2.1',
+        RETOUCH_IMAGE: 'google/gemini-3-pro-image',
         TEXT: 'google/gemini-3.5-flash',
     },
     // Fallback models via OpenRouter (Nano Banana 2 / Gemini 3.1 Flash Image + 3.5 Flash Lite)
     FALLBACK: {
         IMAGE: 'google/gemini-3.1-flash-image',
+        RETOUCH_IMAGE: 'google/gemini-nano-banana-2.1',
         TEXT: 'google/gemini-3.5-flash-lite',
     }
 } as const;
@@ -20,7 +22,7 @@ export const GEMINI_MODELS = {
 /**
  * Get the model to use with fallback support
  */
-export function getModelWithFallback(type: 'IMAGE' | 'TEXT', useFallback: boolean = false): string {
+export function getModelWithFallback(type: 'IMAGE' | 'RETOUCH_IMAGE' | 'TEXT', useFallback: boolean = false): string {
     return useFallback ? GEMINI_MODELS.FALLBACK[type] : GEMINI_MODELS.PRIMARY[type];
 }
 
