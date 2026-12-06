@@ -190,6 +190,81 @@ const RETOUCH_LOCATION_PRESETS = [
     'European Cobblestone Street',
 ];
 
+interface RetouchProPreset {
+    id: string;
+    label: string;
+    subtitle: string;
+    directive: string;
+}
+
+const RETOUCH_PRO_PRESETS: RetouchProPreset[] = [
+    {
+        id: 'editorial_studio',
+        label: '✨ Editorial Pro',
+        subtitle: 'Vogue / Evoto polish',
+        directive:
+            'Evoto & Vogue editorial portrait grade: shot on Canon EOS R5 with 85mm f/1.4L lens; frequency-separation skin cleanup (100% real pores, zero plastic); subtle Dodge & Burn sculpting along cheekbones, nose bridge, and jawline; crisp twin eye catchlights and clear irises; creamy progressive optical background bokeh; rich balanced magazine color science and deep micro-contrast.',
+    },
+    {
+        id: 'hd_restore',
+        label: '📸 HD Restore',
+        subtitle: 'Remini / SUPIR clarity',
+        directive:
+            'Remini, CodeFormer & SUPIR ultra-HD portrait restoration: eliminate all smartphone compression noise, motion blur, and muddy shadows; recover razor-sharp micro-detail in irises, eyelashes, eyebrows, individual hair/braid strands, real skin pores, and crisp clothing weave while preserving 100% authentic natural lighting and zero artificial sharpening halos.',
+    },
+    {
+        id: 'golden_relight',
+        label: '🌅 Golden Relight',
+        subtitle: 'IC-Light warm rim',
+        directive:
+            'IC-Light physics-accurate golden-hour portrait relighting: transform flat lighting into warm late-afternoon directional sunlight wrapping naturally across cheekbones, hair edge, and shoulders; add soft golden rim light separating the subject cleanly from the background; warm lively catchlights in the eyes; rich golden highlights and clean deep shadows.',
+    },
+    {
+        id: 'studio_softbox',
+        label: '💡 Studio Softbox',
+        subtitle: '3-point beauty dish',
+        directive:
+            'IC-Light commercial 3-point Octabox / beauty-dish studio relighting: replace harsh or flat ambient light with flattering soft directional key light at 45 degrees, gentle fill light lifting tired under-eye shadows, subtle hair rim separation, silky shadow roll-off, luminous eye catchlights, and high-fashion commercial clarity.',
+    },
+    {
+        id: 'luxury_film',
+        label: '🎞️ Luxury 35mm',
+        subtitle: 'Kodak Portra 400',
+        directive:
+            'Authentic Kodak Portra 400 / Contax T2 35mm editorial film portrait grade: rich warm true-to-life skin tones, creamy highlight roll-off, velvety cinematic shadows, natural shallow depth-of-field, crisp focus on the eyes, and ultra-fine organic analog film grain.',
+    },
+    {
+        id: 'red_carpet',
+        label: '💎 Luxury Glam',
+        subtitle: 'High-impact editorial',
+        directive:
+            'High-impact celebrity & red-carpet luxury editorial finish: sculpted Dodge & Burn facial dimension, radiant healthy dewy-satin luxury skin sheen (preserving real pores), bright clear eyes with sparkling catchlights, crisp hair & wardrobe fabric definition, creamy f/1.2 optical bokeh, and rich luxury color contrast.',
+    },
+];
+
+type RetouchIntensityId = 'natural' | 'balanced' | 'bold';
+
+const RETOUCH_INTENSITY_OPTIONS: { id: RetouchIntensityId; label: string; directive: string }[] = [
+    {
+        id: 'natural',
+        label: 'Natural',
+        directive:
+            'INTENSITY: SUBTLE NATURAL LIGHTROOM POLISH — keep the edit refined, restrained, and effortlessly candid so nobody can tell it was retouched; gentle exposure balance, light frequency-separation blemish cleanup, natural lens clarity.',
+    },
+    {
+        id: 'balanced',
+        label: 'Pro Editorial',
+        directive:
+            'INTENSITY: PRO EDITORIAL UPGRADE (CLEARLY NOTICEABLE) — deliver an unmistakable, jaw-dropping jump from raw phone snapshot to full-frame pro-photographer portrait: visibly superior directional lighting, sharp eye/hair clarity, rich cinematic color depth, clean frequency-separation skin, and smooth optical bokeh while keeping 100% real identity.',
+    },
+    {
+        id: 'bold',
+        label: 'Bold Studio',
+        directive:
+            'INTENSITY: MAXIMUM STUDIO / MAGAZINE WOW-FACTOR — deliver dramatic commercial editorial impact: bold IC-Light directional key + rim relighting, pronounced Dodge & Burn facial sculpting, ultra-creamy 85mm f/1.2 bokeh separation, razor-sharp SUPIR micro-detail on eyes/hair/clothing, and rich high-contrast luxury color grading while strictly keeping 100% real face identity & natural pores.',
+    },
+];
+
 interface RetouchExtraTouchOption {
     id: string;
     group: 'vibe' | 'glow';
@@ -398,6 +473,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [refCopyElements, setRefCopyElements] = useState<string[]>(['pose', 'background', 'style']);
     const [retouchPhoto, setRetouchPhoto] = useState<ImageAsset | null>(null);
     const [retouchStyle, setRetouchStyle] = useState<'keep_bg' | 'change_bg'>('keep_bg');
+    const [retouchPresetId, setRetouchPresetId] = useState<string>('editorial_studio');
+    const [retouchIntensity, setRetouchIntensity] = useState<RetouchIntensityId>('balanced');
     const [retouchLocation, setRetouchLocation] = useState<string>('');
     const [retouchTouches, setRetouchTouches] = useState<string[]>([]);
     const [createTouches, setCreateTouches] = useState<string[]>([]);
@@ -811,6 +888,42 @@ CRITICAL: NEVER describe the reference person's face, gender, age, skin tone, ha
         return extractTextFromAiResponse(res);
     };
 
+    const diagnosePhotoForRetouch = async (
+        srcPhoto: ImageAsset,
+        presetLabel: string,
+        intensityLabel: string,
+        changeBg: boolean
+    ): Promise<string> => {
+        try {
+            const diagPrompt = `You are a master celebrity portrait retoucher (Evoto AI / Retouch4me / Vogue level) inspecting this raw uploaded photo BEFORE editing.
+Target look: ${presetLabel} (${intensityLabel} strength), ${changeBg ? 'with new background placement' : 'keeping the real background'}.
+
+Identify the EXACT real photographic flaws visible in THIS specific photo and write a concise 3-line surgical retouch recipe (no markdown, no bullets, plain sentences):
+1. Lighting & Exposure Fix: exact shadows, harsh glare, flat exposure, or color cast to correct with directional key + subtle rim relighting.
+2. Skin, Eyes & Micro-Detail Fix: exact skin tone/melanin richness to protect (never lighten or ash out), oily hotspots or under-eye fatigue to soften via frequency separation (preserving real pores), and specific details (eyes, lashes, hair/braids, fabric) to sharpen.
+3. Optical Depth & Scene Polish: exact 85mm optical lens bokeh separation and color/background distractions to clean up.
+
+Keep it concrete, visual, and under 95 words total.`;
+
+            const res = await apiRequest<any>('/api/ai/generate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    model: 'google/gemini-3.5-flash',
+                    contents: {
+                        parts: [
+                            { inlineData: { data: srcPhoto.base64, mimeType: srcPhoto.mimeType } },
+                            { text: diagPrompt },
+                        ],
+                    },
+                }),
+            });
+            return extractTextFromAiResponse(res).replace(/\s+/g, ' ').trim().slice(0, 650);
+        } catch (err) {
+            console.warn('Pre-retouch vision diagnosis skipped:', err);
+            return '';
+        }
+    };
+
     const auditGeneratedDailyPost = async (
         candidate: ImageAsset,
         subjectRefs: ImageAsset[],
@@ -851,10 +964,10 @@ Compare IMAGE B against ${primaryRef ? 'IMAGE A (the real person) and ' : ''}the
 - Requested Text on Image: ${opts.requestedHeadline ? `"${opts.requestedHeadline}" (must be spelled 100% accurately and NOT cover the face)` : 'STRICTLY ZERO TEXT (must have no stray words, watermarks, or gibberish)'}${touchesPromptLine}
 
 Check these critical integrity gates:
-1. Face & Body Match${primaryRef ? ' (does IMAGE B unmistakably look like the exact same real person from IMAGE A — face, eyes, skin tone, hair, gender, body build?)' : ' (natural human anatomy?)'}
-2. Real-Camera Integrity (looks like a real photograph — no warped hands/fingers, extra limbs, or distorted eyes${opts.wantsGlowingSkin ? '; note: luminous, hydrated shining/glass-skin glow on the face IS intentionally requested here and should PASS' : '; no waxy plastic AI skin'})
+1. Face & Body Match${primaryRef ? ' (does IMAGE B unmistakably look like the exact same real person from IMAGE A — face, eyes, natural skin tone/melanin depth without bleaching or graying, hair, gender, body build?)' : ' (natural human anatomy?)'}
+2. Real-Camera Integrity (looks like a real full-frame photograph — no warped hands/fingers, extra limbs, or distorted eyes${opts.wantsGlowingSkin ? '; note: luminous, hydrated shining/glass-skin glow on the face IS intentionally requested here and should PASS' : '; strictly no waxy/airbrushed plastic AI skin — real pores must remain'})
 3. Outfit & Scene Compliance (follows the requested outfit and scene/location)
-4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${touchesGateLine}
+4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. Visible Pro-Photographer Retouch Upgrade (IMAGE B MUST show an unmistakable, clearly noticeable upgrade over raw IMAGE A in lighting dimensionality, eye/hair clarity, color richness, and optical depth — FAIL if IMAGE B looks barely changed, still flat/blurry/noisy, or has washed-out/lightened skin tone)' : ''}${touchesGateLine}
 
 Only fail (passed: false) if there is a clear, noticeable defect or a missed requested touch in the gates above.
 Return STRICT JSON only (no markdown fences):
@@ -937,22 +1050,40 @@ or if failed:
             if (dailyMode === 'retouch' && retouchPhoto) {
                 imagesForGen = [retouchPhoto];
                 const loc = retouchLocation.trim();
+                const selectedPreset =
+                    RETOUCH_PRO_PRESETS.find((p) => p.id === retouchPresetId) || RETOUCH_PRO_PRESETS[0];
+                const selectedIntensity =
+                    RETOUCH_INTENSITY_OPTIONS.find((opt) => opt.id === retouchIntensity) || RETOUCH_INTENSITY_OPTIONS[1];
                 const selectedTouchObjs = RETOUCH_EXTRA_TOUCHES.filter((t) => retouchTouches.includes(t.id));
                 const selectedTouchPrompts = selectedTouchObjs.map((t) => t.prompt);
-                requestedTouchLabels = selectedTouchObjs.map((t) => t.label);
+                requestedTouchLabels = [selectedPreset.label, ...selectedTouchObjs.map((t) => t.label)];
                 if (retouchCustomNote.trim()) {
                     selectedTouchPrompts.push(retouchCustomNote.trim());
                     requestedTouchLabels.push(retouchCustomNote.trim());
                 }
+
+                // Stage 1: Free Vision Diagnosis (SUPIR / Evoto-style photo-specific retouch recipe)
+                setGenerationStage('Analyzing lighting, skin & lens details...');
+                const visionDiagnosis = await diagnosePhotoForRetouch(
+                    retouchPhoto,
+                    selectedPreset.label,
+                    selectedIntensity.label,
+                    retouchStyle === 'change_bg'
+                );
+                setGenerationStage(`Applying ${selectedPreset.label.replace(/^[^\w]+/, '')} studio retouch...`);
+
                 const skinFinishMarker = retouchTouches.includes('glowing_skin') ? ' [SKIN_FINISH:GLOW]' : '';
                 const extraTouchesBlock =
                     selectedTouchPrompts.length > 0
                         ? ` [EXTRA_TOUCHES: ${selectedTouchPrompts.join(' || ')}]${skinFinishMarker}`
                         : '';
+                const diagnosisBlock = visionDiagnosis
+                    ? `\n[PHOTO-SPECIFIC VISION DIAGNOSIS — EXECUTE EVERY FIX]: ${visionDiagnosis}`
+                    : '';
                 bodyPrompt =
                     retouchStyle === 'change_bg'
-                        ? `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, and pose from their uploaded photo, and seamlessly place them in a realistic, authentic "${loc}" setting with physically accurate environmental lighting, soft natural shadows, lively eye catchlights, rich dynamic range, true human skin texture, and crisp 50mm full-frame camera quality.${extraTouchesBlock}`
-                        : `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, skin tone, expression, hair, body build, pose, AND their real background from the uploaded photo, but elevate the shot like an elite celebrity & editorial photographer: fix flat phone exposure and harsh indoor color casts, sculpt flattering natural key lighting with crisp eye catchlights, enrich true-to-life cinematic color depth and micro-contrast, sharpen focus on the subject, and add subtle natural optical lens depth-of-field.${extraTouchesBlock}`;
+                        ? `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, exact natural skin tone & melanin depth, expression, hair, body build, and pose from their uploaded photo, and seamlessly place them in a realistic, authentic "${loc}" setting with IC-Light physically coherent environmental relighting.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`
+                        : `[RETOUCH_MY_PHOTO] Keep 100% of this person's exact real face, eyes, exact natural skin tone & melanin depth, expression, hair, body build, pose, AND their real background location from the uploaded photo, transforming this raw smartphone shot into a studio-grade full-frame editorial photograph.\n[PRO RETOUCH LOOK]: ${selectedPreset.directive}\n[${selectedIntensity.directive}]${diagnosisBlock}${extraTouchesBlock}`;
                 captionContext =
                     retouchStyle === 'change_bg'
                         ? `Personal social photo at ${loc}`
@@ -1604,10 +1735,90 @@ or if failed:
                                     )}
                                 </div>
 
+                                {/* Pro Studio Retouch Look Presets (Evoto / Remini / IC-Light inspired) */}
+                                <div>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '7px', gap: '8px' }}>
+                                        <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151', margin: 0 }}>
+                                            4. Pro Retouch Look
+                                        </label>
+                                        <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#7e22ce' }}>
+                                            AI Auto-Diagnosis ON
+                                        </span>
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px', marginBottom: '10px' }}>
+                                        {RETOUCH_PRO_PRESETS.map((preset) => {
+                                            const active = retouchPresetId === preset.id;
+                                            return (
+                                                <button
+                                                    key={preset.id}
+                                                    type="button"
+                                                    onClick={() => setRetouchPresetId(preset.id)}
+                                                    style={{
+                                                        padding: '9px 10px',
+                                                        borderRadius: '10px',
+                                                        border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                        background: active ? '#f3e8ff' : '#ffffff',
+                                                        color: active ? '#4c1d95' : '#1f2937',
+                                                        textAlign: 'left',
+                                                        cursor: 'pointer',
+                                                        boxShadow: active ? '0 2px 8px rgba(87, 28, 134, 0.12)' : 'none',
+                                                    }}
+                                                >
+                                                    <div style={{ fontSize: '12px', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                        {preset.label}
+                                                    </div>
+                                                    <div style={{ fontSize: '10.5px', color: active ? '#6b21a8' : '#6b7280', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                        {preset.subtitle}
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {/* 3-Level Retouch Strength Bar */}
+                                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '5px' }}>
+                                        Polish Strength
+                                    </div>
+                                    <div
+                                        style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                                            gap: '4px',
+                                            background: '#efe9fa',
+                                            padding: '3px',
+                                            borderRadius: '10px',
+                                        }}
+                                    >
+                                        {RETOUCH_INTENSITY_OPTIONS.map((opt) => {
+                                            const active = retouchIntensity === opt.id;
+                                            return (
+                                                <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    onClick={() => setRetouchIntensity(opt.id)}
+                                                    style={{
+                                                        padding: '7px 6px',
+                                                        borderRadius: '8px',
+                                                        border: 'none',
+                                                        background: active ? '#571c86' : 'transparent',
+                                                        color: active ? '#ffffff' : '#4b5563',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 800,
+                                                        cursor: 'pointer',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
                                 {/* Optional Extra Touches: Camera Vibes, Invisible Glow-Up & Cleanup */}
                                 <div>
                                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
-                                        4. Extra Touches <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — mix camera vibes &amp; invisible glow-ups)</span>
+                                        5. Fine-Tune Touches <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — mix extras)</span>
                                     </label>
                                     <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '5px' }}>
                                         Camera &amp; Aesthetic Vibe
@@ -1706,7 +1917,7 @@ or if failed:
                                 {/* Optional Text on Image */}
                                 <div>
                                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
-                                        5. Text on Image <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — leave blank for clean photo)</span>
+                                        6. Text on Image <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — leave blank for clean photo)</span>
                                     </label>
                                     <input
                                         type="text"

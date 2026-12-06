@@ -650,15 +650,34 @@ ${weaknessesList}
                     : 'STRICTLY ZERO TEXT on the image — pure, clean, authentic photography with NO captions, NO letters, NO graphics, and NO watermarks anywhere.';
 
                 if (isRetouchMode) {
+                    const wantsGlassGlow = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
                     const mandatoryTouchesSection =
                         extraTouchesList.length > 0
-                            ? `\n\nAPPLY THESE EXACT VISUAL CHANGES CLEARLY AND VISIBLY (EVERY ONE IS MANDATORY):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
+                            ? `\n\nMANDATORY USER EXTRA TOUCHES (APPLY EVERY ONE CLEARLY & NATURALLY):\n${extraTouchesList.map((item) => `- ${item}`).join('\n')}`
                             : '';
-                    finalPrompt = `Edit and retouch this exact uploaded photograph for ${effectiveAspectRatio} while keeping 100% of this person's exact real face, expression, hair, pose, and body build unchanged.
+                    finalPrompt = `You are an elite Vogue, Evoto AI & Retouch4me master portrait retoucher transforming this uploaded smartphone photo into a jaw-dropping full-frame editorial photograph for ${effectiveAspectRatio}.
 
+[6-PILLAR MASTER RETOUCH ARCHITECTURE — NON-NEGOTIABLE]
+1. STRICT IDENTITY & COMPLEXION LOCK (CodeFormer Fidelity):
+   - Preserve 100% of this person's EXACT real face, bone structure, eye shape, nose, lips, hairline, hairstyle/braids, expression, posture, and body build.
+   - STRICTLY preserve their EXACT natural skin tone, undertone, and melanin richness — NEVER lighten, bleach, grey/ash out, or shift their complexion.
+2. FREQUENCY-SEPARATION SKIN + DODGE & BURN (Evoto / Retouch4me Technique):
+   - Clean up transient blemishes, uneven tonal blotches, tired under-eye shadows, and harsh greasy forehead/nose glare on low-frequency tones ONLY.
+   - STRICTLY preserve high-frequency micro-texture: real human skin pores, fine texture, and natural skin luster${wantsGlassGlow ? ' with a luminous hydrated luxury skincare glow across cheekbones and nose bridge' : ''}.
+   - Use subtle editorial Dodge & Burn to give natural three-dimensional sculpture along cheekbones, nose bridge, and jawline.
+   - ZERO waxy, plastic, airbrushed, or doll-like skin smoothing.
+3. SUPIR MICRO-DETAIL & EYE CLARITY:
+   - Eliminate smartphone JPEG compression mud, digital noise, and soft focus.
+   - Deliver razor-sharp focus on the eyes with lively, crisp natural twin catchlights, clean bright natural sclera, sharp eyelashes/eyebrows, crisp individual hair/braid strands, and clear fabric texture on clothing.
+4. IC-LIGHT PHYSICS-BASED RELIGHTING:
+   - Transform flat or harsh phone lighting into flattering, dimensional directional key lighting + subtle rim light separating hair and shoulders from the background, with silky natural shadow roll-off.
+5. FULL-FRAME 85mm OPTICAL DEPTH & EDITORIAL COLOR SCIENCE:
+   - Apply natural progressive optical lens bokeh melting away messy background clutter cleanly (zero cutout halo around hair/shoulders).
+   - Deliver rich dynamic range, clean deep blacks, luminous controlled highlights, and true-to-life cinema/editorial color depth so the before-vs-after upgrade is immediately unmistakable.
+6. ART DIRECTION & PHOTO-SPECIFIC DIAGNOSIS:
 ${cleanBody}${mandatoryTouchesSection}
 
-${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'Do NOT add any text, labels, borders, or watermarks.'}`;
+${hasHeadline ? `Text overlay rule: ${textDesignRule}` : 'STRICTLY ZERO TEXT: Do NOT add any text, labels, borders, or watermarks anywhere.'}`;
                 } else {
                     finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
