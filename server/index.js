@@ -33,7 +33,7 @@ import {
 import { signToken, requireAuth } from './authMiddleware.js';
 import jwt from 'jsonwebtoken';
 import { generateWithOpenRouter } from './openrouter.js';
-import { generateWithFal, isFalModel, isFalUpscaleModel } from './fal.js';
+import { generateWithFal, generateTextWithFal, hasFalKey, isFalModel, isFalUpscaleModel } from './fal.js';
 import { scoreRetouchCandidates } from './retouchMetrics.js';
 import {
     sendWelcomeEmail,
@@ -1307,8 +1307,24 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
             }
         }
 
-        const result = await generateWithOpenRouter({ model, contents, config });
-        return res.json(result);
+        try {
+            const result = await generateWithOpenRouter({ model, contents, config });
+            return res.json(result);
+        } catch (openRouterErr) {
+            if (hasFalKey()) {
+                const safeMsg = String(openRouterErr?.message || 'unknown error');
+                console.warn(`OpenRouter (${model || 'default'}) failed (${safeMsg}); falling back to fal.ai...`);
+                const falFallback = isImageCall
+                    ? await generateWithFal({
+                          model: 'fal:microsoft/mai-image-2.7/auto',
+                          contents,
+                          config,
+                      })
+                    : await generateTextWithFal({ model, contents, config });
+                return res.json(falFallback);
+            }
+            throw openRouterErr;
+        }
     } catch (err) {
         const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
         console.error('OpenRouter AI error:', err.message);
@@ -3256,18 +3272,31 @@ STRICT RULES:
         };
 
         let result = null;
-        const models = ['google/gemini-nano-banana-2.1', 'google/gemini-3.1-flash-image'];
+        const models = [
+            ...(hasFalKey() ? ['fal:microsoft/mai-image-2.7/auto'] : []),
+            'google/gemini-nano-banana-2.1',
+            'google/gemini-3.1-flash-image',
+        ];
         let lastErr = null;
         for (const model of models) {
             try {
-                result = await generateWithOpenRouter({
-                    model,
-                    contents,
-                    config: {
-                        responseModalities: ['IMAGE', 'TEXT'],
-                        imageConfig: { aspectRatio: openrouterRatio },
-                    },
-                });
+                result = isFalModel(model)
+                    ? await generateWithFal({
+                          model,
+                          contents,
+                          config: {
+                              responseModalities: ['IMAGE', 'TEXT'],
+                              imageConfig: { aspectRatio: openrouterRatio },
+                          },
+                      })
+                    : await generateWithOpenRouter({
+                          model,
+                          contents,
+                          config: {
+                              responseModalities: ['IMAGE', 'TEXT'],
+                              imageConfig: { aspectRatio: openrouterRatio },
+                          },
+                      });
                 const imgPart = result?.candidates?.[0]?.content?.parts?.find((p) => p?.inlineData?.data);
                 if (imgPart?.inlineData?.data) {
                     await FreeTrialUsage.create({ tool: 'ai_resize', ip, fingerprint });

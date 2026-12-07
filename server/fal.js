@@ -3,6 +3,10 @@ const DEFAULT_FAL_RETOUCH_ENDPOINT = 'microsoft/mai-image-2.7/edit';
 const DEFAULT_FAL_T2I_ENDPOINT = 'microsoft/mai-image-2.7/text-to-image';
 const DEFAULT_FAL_UPSCALE_PRIMARY = 'fal-ai/seedvr/upscale/image';
 const DEFAULT_FAL_UPSCALE_FALLBACK = 'fal-ai/recraft/upscale/crisp';
+const DEFAULT_FAL_TEXT_ENDPOINT = 'openrouter/router';
+const DEFAULT_FAL_VISION_ENDPOINT = 'openrouter/router/vision';
+const DEFAULT_FAL_TEXT_PRIMARY_MODEL = 'openai/gpt-4o-mini';
+const DEFAULT_FAL_TEXT_SECONDARY_MODEL = 'google/gemini-3.5-flash';
 
 function mapAspectRatioToFalImageSize(aspectRatio) {
     if (!aspectRatio) return undefined;
@@ -173,6 +177,10 @@ function getCleanFalKey() {
     return (process.env.FAL_KEY || '').replace(/[\r\n\s]+/g, '');
 }
 
+export function hasFalKey() {
+    return Boolean(getCleanFalKey());
+}
+
 export async function upscaleWithFal({ contents, config = {} }) {
     const apiKey = getCleanFalKey();
     if (!apiKey) {
@@ -319,4 +327,89 @@ export async function generateWithFal({ model, contents, config = {} }) {
             },
         ],
     };
+}
+
+export async function generateTextWithFal({ model, contents, config = {} }) {
+    const apiKey = getCleanFalKey();
+    if (!apiKey) {
+        const err = new Error('FAL_KEY is not configured on the server.');
+        err.status = 500;
+        throw err;
+    }
+
+    let systemPrompt = '';
+    if (config?.systemInstruction) {
+        systemPrompt =
+            typeof config.systemInstruction === 'string'
+                ? config.systemInstruction.trim()
+                : Array.isArray(config.systemInstruction?.parts)
+                  ? config.systemInstruction.parts.map((p) => p?.text || '').join('\n').trim()
+                  : '';
+    }
+    if (config?.responseMimeType === 'application/json') {
+        systemPrompt = systemPrompt
+            ? `${systemPrompt}\n\nReturn ONLY valid JSON with no markdown code fences or extra commentary.`
+            : 'Return ONLY valid JSON with no markdown code fences or extra commentary.';
+    }
+
+    const { prompt, imageUrls } = extractPromptAndImages(contents, null);
+    if (!prompt) {
+        const err = new Error('A prompt is required for fal.ai text generation.');
+        err.status = 400;
+        throw err;
+    }
+
+    const endpoint = imageUrls.length > 0 ? DEFAULT_FAL_VISION_ENDPOINT : DEFAULT_FAL_TEXT_ENDPOINT;
+    const requestedMaxTokens = Number(config?.maxOutputTokens || config?.max_tokens || 0);
+    const maxTokens =
+        Number.isFinite(requestedMaxTokens) && requestedMaxTokens > 0
+            ? Math.min(Math.floor(requestedMaxTokens), 16384)
+            : 4096;
+
+    const candidateModels = Array.from(
+        new Set([
+            process.env.FAL_TEXT_FALLBACK_MODEL || DEFAULT_FAL_TEXT_PRIMARY_MODEL,
+            DEFAULT_FAL_TEXT_SECONDARY_MODEL,
+        ])
+    );
+
+    let lastErr = null;
+    for (const candidateModel of candidateModels) {
+        try {
+            const payload = {
+                prompt,
+                model: candidateModel,
+                max_tokens: maxTokens,
+                ...(systemPrompt ? { system_prompt: systemPrompt } : {}),
+                ...(typeof config?.temperature === 'number' ? { temperature: config.temperature } : {}),
+                ...(candidateModel.includes('gemini-3.5') ? { reasoning: true } : {}),
+                ...(imageUrls.length > 0 ? { image_urls: imageUrls } : {}),
+            };
+            const data = await postFalJson(endpoint, payload, apiKey, 65000);
+            const text = typeof data?.output === 'string' ? data.output.trim() : '';
+            if (!data?.error && text) {
+                return {
+                    text,
+                    model: `fal:${endpoint}:${candidateModel}`,
+                    candidates: [
+                        {
+                            content: {
+                                role: 'model',
+                                parts: [{ text }],
+                            },
+                        },
+                    ],
+                };
+            }
+            const errMsg = data?.error || `fal.ai (${endpoint}/${candidateModel}) returned empty text output.`;
+            throw new Error(typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg));
+        } catch (err) {
+            lastErr = err;
+            console.warn(`fal.ai text fallback (${endpoint}/${candidateModel}) failed:`, err?.message || err);
+        }
+    }
+
+    const finalErr = lastErr instanceof Error ? lastErr : new Error('fal.ai text fallback failed.');
+    if (!finalErr.status) finalErr.status = 502;
+    throw finalErr;
 }
