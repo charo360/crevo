@@ -614,9 +614,19 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     };
 
     const toggleCreateTouch = (touchId: string) => {
-        setCreateTouches((prev) =>
-            prev.includes(touchId) ? prev.filter((id) => id !== touchId) : [...prev, touchId]
-        );
+        setCreateTouches((prev) => {
+            if (prev.includes(touchId)) return prev.filter((id) => id !== touchId);
+            // Opposing looks can't both be applied: keep them mutually exclusive (same as Retouch)
+            const exclusivePairs: Record<string, string> = {
+                soft_makeup: 'glam_makeup',
+                glam_makeup: 'soft_makeup',
+                glowing_skin: 'matte_skin',
+                matte_skin: 'glowing_skin',
+            };
+            const excludeId = exclusivePairs[touchId];
+            const filtered = excludeId ? prev.filter((id) => id !== excludeId) : prev;
+            return [...filtered, touchId];
+        });
     };
 
     const toggleRefCopyElement = (id: string) => {
@@ -1018,7 +1028,13 @@ Compare IMAGE B against ${primaryRef ? 'IMAGE A (the real person) and ' : ''}the
 - Requested Text on Image: ${opts.requestedHeadline ? `"${opts.requestedHeadline}" (must be spelled 100% accurately and NOT cover the face)` : 'STRICTLY ZERO TEXT (must have no stray words, watermarks, or gibberish)'}${touchesPromptLine}
 
 Check these critical integrity gates:
-1. Face, Framing & Logo Lock${primaryRef ? ' (does IMAGE B match IMAGE A 1:1 in face identity, authentic skin tone, head size/camera framing, clothing prints/logos, and same background location without zooming in or swapping background vehicles/objects?)' : ' (natural human anatomy?)'}
+1. Face, Framing & Logo Lock${
+                primaryRef
+                    ? opts.mode === 'create'
+                        ? ' (is the person in IMAGE B unmistakably the same real person as IMAGE A — same face, skin tone, hair, gender and body build? The scene, background, pose, framing and camera angle are EXPECTED to differ from IMAGE A because this is a NEW shot — do NOT fail for that)'
+                        : ' (does IMAGE B match IMAGE A 1:1 in face identity, authentic skin tone, head size/camera framing, clothing prints/logos, and same background location without zooming in or swapping background vehicles/objects?)'
+                    : ' (natural human anatomy?)'
+            }
 2. Natural Eyes & Real-Camera Integrity (eyes MUST look 100% natural — FAIL immediately if artificial star sparkles, white starbursts, or glowing marble dots were drawn in the eyes; no warped hands/fingers or distorted features)
 3. Outfit & Scene Compliance (follows the requested outfit and scene/location)
 4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. Pro In-Place Retouch Polish (check that oily forehead/nose glare is reduced, skin looks cleaner and more radiant, and lighting/color/soft background blur visibly improved over raw IMAGE A — while strictly preserving 1:1 framing, exact face, exact logos, and natural sparkle-free eyes)' : ''}${touchesGateLine}
@@ -1587,8 +1603,20 @@ Return STRICT JSON only:
                             null,
                             selectedTarget.aspectRatio
                         );
-                        if (retryResults?.[0]?.image?.url) {
-                            finalImage = retryResults[0].image;
+                        const retryImage = retryResults?.[0]?.image;
+                        if (retryImage?.url) {
+                            // Only swap in the retry if it actually passes the same audit (never replace with something worse)
+                            const retryAudit = await auditGeneratedDailyPost(retryImage, imagesForGen, {
+                                mode: dailyMode,
+                                requestedHeadline: cleanHeadline,
+                                requestedOutfit: requestedOutfitSummary,
+                                sceneSummary: captionContext,
+                                requestedTouches: requestedTouchLabels,
+                                wantsGlowingSkin: wantsGlowingSkinPass,
+                            });
+                            if (retryAudit.passed) {
+                                finalImage = retryImage;
+                            }
                         }
                     } catch (retryErr) {
                         console.warn('Quality audit auto-retry skipped, keeping initial image:', retryErr);

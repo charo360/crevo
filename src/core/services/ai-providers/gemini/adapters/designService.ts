@@ -307,7 +307,9 @@ export const generateDesign = async (
                 Object.values(PLATFORM_CONFIGS)[0];
             const effectiveAspectRatio = customAspectRatio || platformConfig?.aspectRatio || '4:5';
             const originalYouTubeThumbnail = images.find(img => img.id.startsWith('yt_'));
-            const userImages = images.filter(img => !img.id.startsWith('yt_'));
+            // fal edit models accept at most 5 images: reserve slots for the style reference and logo so they are never silently dropped
+            const maxPersonPhotos = Math.max(1, 5 - (referenceThumbnail ? 1 : 0) - (logo?.base64 ? 1 : 0));
+            const userImages = images.filter(img => !img.id.startsWith('yt_')).slice(0, maxPersonPhotos);
 
             const allImageParts: Part[] = [];
 
@@ -687,6 +689,11 @@ ${wantsGlassGlow ? 'Skin Finish: Visible healthy hydrated dewy skincare sheen on
 ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos, borders, or watermarks.'}`;
                 } else {
                     finalPrompt = `
+            [PRIMARY SCENE TO CREATE — HIGHEST PRIORITY, FOLLOW EXACTLY]
+            ${cleanBody || 'Authentic everyday lifestyle photograph ready to share on Instagram or Facebook.'}
+            ${userImages.length > 0 ? 'The attached photo(s) are ONLY identity references showing who the person is (face, hair, skin tone, body build). Do NOT copy their background, pose, framing or camera angle — build the NEW scene described above around this exact person.' : ''}
+            [END PRIMARY SCENE]
+
             [START OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
             1.  **OUTPUT ASPECT RATIO:** Compose cleanly for ${effectiveAspectRatio}. Never draw borders, frames, UI chrome, watermarks, or aspect ratio labels.
             2.  **100% REAL CAMERA PHOTOGRAPH (ZERO "AI LOOK"):** Act as an elite real-world editorial & lifestyle photographer shooting on a full-frame mirrorless camera (35mm/50mm/85mm prime lens, f/1.8–f/2.8). The final image MUST look indistinguishable from a real photograph taken on location — genuine skin pores and micro-texture, natural hair strands, authentic real-world lighting, subtle natural lens depth-of-field, realistic clothing drape, and natural color science. STRICTLY FORBIDDEN: waxy/airbrushed plastic skin, fake HDR glow, CGI gloss, synthetic neon outlines, or stiff stock-photo poses.
@@ -786,7 +793,11 @@ ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos,
                     }
                 } else {
                     variationLabel = DEFAULT_GENERATE_LABELS[i % DEFAULT_GENERATE_LABELS.length];
-                    variationDirective = GENERATE_VARIATION_DIRECTIONS[i % GENERATE_VARIATION_DIRECTIONS.length];
+                    // Daily Post: never inject a hidden composition cue (it overrode the user's scene, e.g. forcing a tight close-up)
+                    variationDirective =
+                        platform === 'daily_post'
+                            ? ''
+                            : GENERATE_VARIATION_DIRECTIONS[i % GENERATE_VARIATION_DIRECTIONS.length];
                 }
 
                 const wantsGlowingSkin = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
@@ -847,7 +858,12 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
 - Ignore the clothing worn in the character's reference photos.
 - Dress the character specifically in: "${customOutfitText}".
 - Fit this outfit naturally onto their exact real shoulders, torso, and body proportions with realistic fabric texture, folds, and lighting while keeping 100% of their exact real face, hair, skin tone, and body build.`
-                          : '';
+                          : platform === 'daily_post' &&
+                              images.length > 0 &&
+                              outfitMode === 'keep' &&
+                              !(currentText.body || '').startsWith('[RETOUCH_MY_PHOTO]')
+                            ? `\n\n[OUTFIT DIRECTION — KEEP THEIR OWN CLOTHING (MANDATORY)]\n- Dress the person in the SAME clothing, colors and style they wear in their reference photos. Do NOT invent a different outfit.`
+                            : '';
 
                 const logoIntegrationDirective = logoPart
                     ? `\n\n[BRAND LOGO INTEGRATION — SEAMLESS DESIGN ELEMENT (MANDATORY)]

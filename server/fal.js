@@ -58,7 +58,7 @@ function resolveFalEndpoint(model) {
 }
 
 function extractPromptAndImages(contents, systemInstruction) {
-    const textChunks = [];
+    const segments = [];
     const imageUrls = [];
 
     if (systemInstruction) {
@@ -68,25 +68,27 @@ function extractPromptAndImages(contents, systemInstruction) {
                 : Array.isArray(systemInstruction?.parts)
                   ? systemInstruction.parts.map((p) => p?.text || '').join('\n')
                   : '';
-        if (sysText.trim()) textChunks.push(sysText.trim());
+        if (sysText.trim()) segments.push({ type: 'text', text: sysText.trim() });
     }
 
     const collectPart = (part) => {
         if (!part) return;
         if (typeof part === 'string') {
-            if (part.trim()) textChunks.push(part.trim());
+            if (part.trim()) segments.push({ type: 'text', text: part.trim() });
             return;
         }
         if (typeof part.text === 'string' && part.text.trim()) {
-            textChunks.push(part.text.trim());
+            segments.push({ type: 'text', text: part.text.trim() });
             return;
         }
         if (part.inlineData?.data && part.inlineData?.mimeType) {
             imageUrls.push(`data:${part.inlineData.mimeType};base64,${part.inlineData.data}`);
+            segments.push({ type: 'image', index: imageUrls.length });
             return;
         }
         if (part.image_url?.url && typeof part.image_url.url === 'string') {
             imageUrls.push(part.image_url.url);
+            segments.push({ type: 'image', index: imageUrls.length });
         }
     };
 
@@ -104,6 +106,30 @@ function extractPromptAndImages(contents, systemInstruction) {
         }
     }
 
+    // fal receives text and images separately, so keep the original interleaved order meaningful:
+    // when several images are sent, mark each position in the prompt so labels like "the following photos show Sarah" still point at the right image.
+    const multiImage = imageUrls.length > 1;
+    const textChunks = [];
+    let pendingMarkers = [];
+    const flushMarkers = () => {
+        if (pendingMarkers.length > 0) {
+            textChunks.push(pendingMarkers.join(' '));
+            pendingMarkers = [];
+        }
+    };
+    for (const seg of segments) {
+        if (seg.type === 'text') {
+            flushMarkers();
+            textChunks.push(seg.text);
+        } else if (multiImage && seg.index <= 5) {
+            pendingMarkers.push(`[Image ${seg.index}]`);
+        }
+    }
+    flushMarkers();
+
+    if (imageUrls.length > 5) {
+        console.warn(`fal.ai accepts at most 5 images; dropping ${imageUrls.length - 5} extra image(s).`);
+    }
     const prompt = textChunks.join('\n\n').slice(0, 19500).trim();
     return { prompt, imageUrls: imageUrls.slice(0, 5) };
 }
