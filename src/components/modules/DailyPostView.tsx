@@ -546,6 +546,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [isLoadingDailyIdeas, setIsLoadingDailyIdeas] = useState<boolean>(false);
     const [isSavingNiche, setIsSavingNiche] = useState<boolean>(false);
     const [isSavingLibrary, setIsSavingLibrary] = useState<boolean>(false);
+    const [showRetouchOptions, setShowRetouchOptions] = useState<boolean>(false);
+    const [showCreateOptions, setShowCreateOptions] = useState<boolean>(false);
     const [isSharingImage, setIsSharingImage] = useState<boolean>(false);
     const [isGenerating, setIsGenerating] = useState<boolean>(false);
     const [generationStage, setGenerationStage] = useState<string>('');
@@ -2299,6 +2301,37 @@ Return STRICT JSON only:
                                     )}
                                 </div>
 
+                                {/* Collapsible Fine-Tune Toggle (keeps first-run Retouch clean & 2-tap simple) */}
+                                <button
+                                    type="button"
+                                    onClick={() => setShowRetouchOptions((v) => !v)}
+                                    style={{
+                                        width: '100%',
+                                        padding: '10px 12px',
+                                        borderRadius: '11px',
+                                        border: '1px solid #d8ccf0',
+                                        background: showRetouchOptions ? '#f3e8ff' : '#faf7ff',
+                                        color: '#4c1d95',
+                                        fontSize: '12.5px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '8px',
+                                    }}
+                                >
+                                    <span>🎛️ Fine-Tune Look, Touches &amp; Text (Optional)</span>
+                                    <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#6b21a8' }}>
+                                        {retouchTouches.length > 0 || retouchHeadline.trim() || retouchCustomNote.trim()
+                                            ? `${retouchTouches.length + (retouchHeadline.trim() ? 1 : 0) + (retouchCustomNote.trim() ? 1 : 0)} active · `
+                                            : ''}
+                                        {showRetouchOptions ? '▲ Hide' : '▼ Show'}
+                                    </span>
+                                </button>
+
+                                {showRetouchOptions && (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                                 {/* Pro Studio Retouch Look Presets (Evoto / Remini / IC-Light inspired) */}
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '7px', gap: '8px' }}>
@@ -2567,333 +2600,12 @@ Return STRICT JSON only:
                                         </div>
                                     )}
                                 </div>
+                                    </div>
+                                )}
                             </>
                         ) : (
                             <>
-                        {/* 2. Post Type (clean 2-column grid) */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
-                                2. Post Style
-                            </label>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
-                                {POST_TYPES.map((pt) => {
-                                    const active = postTypeId === pt.id;
-                                    return (
-                                        <button
-                                            key={pt.id}
-                                            type="button"
-                                            onClick={() => setPostTypeId(pt.id)}
-                                            style={{
-                                                padding: '8px 9px',
-                                                borderRadius: '10px',
-                                                border: active ? '1.5px solid #7e22ce' : '1px solid #e5e7eb',
-                                                background: active ? '#f3e8ff' : '#ffffff',
-                                                color: active ? '#571c86' : '#374151',
-                                                fontSize: '12px',
-                                                fontWeight: 700,
-                                                cursor: 'pointer',
-                                                whiteSpace: 'nowrap',
-                                                overflow: 'hidden',
-                                                textOverflow: 'ellipsis',
-                                                textAlign: 'left',
-                                            }}
-                                        >
-                                            {pt.label}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-                        {/* 3. About You / Niche (for AI Idea Suggestions) */}
-                        <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px' }}>
-                                <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151' }}>
-                                    3. About You / Your Niche <span style={{ fontWeight: 500, color: '#9ca3af' }}>(so AI knows what to suggest)</span>
-                                </label>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                                    {user && nicheText.trim() && (
-                                        <button
-                                            type="button"
-                                            onClick={handleSaveNicheToProfile}
-                                            disabled={isSavingNiche}
-                                            style={{
-                                                padding: '3px 8px',
-                                                borderRadius: '999px',
-                                                border: '1px solid #d8ccf0',
-                                                background: '#faf5ff',
-                                                color: '#571c86',
-                                                fontSize: '10.5px',
-                                                fontWeight: 700,
-                                                cursor: isSavingNiche ? 'wait' : 'pointer',
-                                            }}
-                                        >
-                                            {isSavingNiche ? 'Saving...' : '💾 Save to Profile'}
-                                        </button>
-                                    )}
-                                    <Link to="/dashboard/brand-kit" style={{ fontSize: '11px', fontWeight: 700, color: '#7e22ce', textDecoration: 'none' }}>
-                                        Brand Kit →
-                                    </Link>
-                                </div>
-                            </div>
-                            <input
-                                type="text"
-                                value={nicheText}
-                                onChange={(e) => setNicheText(e.target.value)}
-                                maxLength={300}
-                                placeholder="e.g., Fitness coach for busy parents, Tech YouTuber, Real estate agent..."
-                                style={{
-                                    width: '100%',
-                                    padding: '9px 12px',
-                                    borderRadius: '10px',
-                                    border: '1.5px solid #e5e7eb',
-                                    fontSize: '13px',
-                                    color: '#111827',
-                                }}
-                            />
-                        </div>
-
-                        {/* Today's 3-Idea Drop */}
-                        <div
-                            style={{
-                                background: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)',
-                                border: '1px solid #e2d4f8',
-                                borderRadius: '12px',
-                                padding: '12px',
-                            }}
-                        >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: dailyIdeas.length > 0 ? '10px' : '0' }}>
-                                <div>
-                                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#4c1d95' }}>
-                                        ⚡ Today&apos;s 3 Post Ideas
-                                    </div>
-                                    <div style={{ fontSize: '11px', color: '#6b7280' }}>
-                                        Tailored to your niche — tap any card to load in 1 click
-                                    </div>
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={handleFetchDailyIdeas}
-                                    disabled={isLoadingDailyIdeas || isGenerating}
-                                    style={{
-                                        padding: '6px 11px',
-                                        borderRadius: '999px',
-                                        border: 'none',
-                                        background: '#571c86',
-                                        color: '#ffffff',
-                                        fontSize: '11.5px',
-                                        fontWeight: 700,
-                                        cursor: isLoadingDailyIdeas ? 'wait' : 'pointer',
-                                        whiteSpace: 'nowrap',
-                                    }}
-                                >
-                                    {isLoadingDailyIdeas ? 'Generating...' : dailyIdeas.length > 0 ? '↻ Refresh 3' : '✨ Drop 3 Ideas'}
-                                </button>
-                            </div>
-                            {dailyIdeas.length > 0 && (
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
-                                    {dailyIdeas.map((idea, idx) => (
-                                        <button
-                                            key={idx}
-                                            type="button"
-                                            onClick={() => handleApplyDailyIdea(idea)}
-                                            style={{
-                                                textAlign: 'left',
-                                                background: '#ffffff',
-                                                border: '1px solid #e5daf8',
-                                                borderRadius: '10px',
-                                                padding: '9px 10px',
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                gap: '4px',
-                                            }}
-                                        >
-                                            <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#7e22ce', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                                                {idea.emoji} {idea.angle}
-                                            </span>
-                                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#111827', lineHeight: 1.3 }}>
-                                                {idea.title}
-                                            </span>
-                                            <span style={{ fontSize: '11px', color: '#6b7280', lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                                                {idea.topic}
-                                            </span>
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-
-                        {/* 4. Topic + Suggest Idea */}
-                        <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                                <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151' }}>
-                                    4. What&apos;s today&apos;s post about?
-                                </label>
-                                <button
-                                    type="button"
-                                    onClick={handleSuggestIdea}
-                                    disabled={isSuggesting || isGenerating}
-                                    style={{
-                                        padding: '4px 10px',
-                                        borderRadius: '999px',
-                                        border: '1px solid #d8ccf0',
-                                        background: '#faf7ff',
-                                        color: '#571c86',
-                                        fontSize: '11.5px',
-                                        fontWeight: 700,
-                                        cursor: isSuggesting ? 'wait' : 'pointer',
-                                    }}
-                                >
-                                    {isSuggesting ? 'Thinking...' : '✨ Suggest Idea'}
-                                </button>
-                            </div>
-                            <textarea
-                                value={topic}
-                                onChange={(e) => setTopic(e.target.value)}
-                                rows={3}
-                                placeholder="e.g., 3 mistakes new YouTubers make with thumbnails, or behind-the-scenes working on my new video..."
-                                style={{
-                                    width: '100%',
-                                    padding: '10px 12px',
-                                    borderRadius: '10px',
-                                    border: '1.5px solid #d8ccf0',
-                                    fontSize: '13.5px',
-                                    color: '#111827',
-                                    resize: 'vertical',
-                                    fontFamily: 'inherit',
-                                }}
-                            />
-                        </div>
-
-                        {/* Optional Camera Vibe & Glow Strip for Create New Shot (clean 2-column grid) */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
-                                Camera Vibe &amp; Glow <span style={{ fontWeight: 600, textTransform: 'none', color: '#9ca3af' }}>(optional)</span>
-                            </label>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
-                                {RETOUCH_EXTRA_TOUCHES.filter((t) => CREATE_SHOT_TOUCH_IDS.includes(t.id)).map((touch) => {
-                                    const active = createTouches.includes(touch.id);
-                                    return (
-                                        <button
-                                            key={touch.id}
-                                            type="button"
-                                            onClick={() => toggleCreateTouch(touch.id)}
-                                            style={{
-                                                padding: '8px 9px',
-                                                borderRadius: '10px',
-                                                border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
-                                                background: active ? '#571c86' : '#ffffff',
-                                                color: active ? '#ffffff' : '#374151',
-                                                fontSize: '11.5px',
-                                                fontWeight: 700,
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'space-between',
-                                                gap: '4px',
-                                                textAlign: 'left',
-                                            }}
-                                        >
-                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{touch.label}</span>
-                                            {active && <span style={{ flexShrink: 0 }}>✓</span>}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-                        {/* 5. Optional On-Image Headline */}
-                        <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
-                                5. Text on Image <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — leave blank for photo-only)</span>
-                            </label>
-                            <input
-                                type="text"
-                                value={headlineOnImage}
-                                onChange={(e) => setHeadlineOnImage(e.target.value)}
-                                placeholder="e.g., STOP DOING THIS IN 2026"
-                                maxLength={90}
-                                style={{
-                                    width: '100%',
-                                    padding: '9px 12px',
-                                    borderRadius: '10px',
-                                    border: '1.5px solid #e5e7eb',
-                                    fontSize: '13.5px',
-                                    fontWeight: 600,
-                                    color: '#111827',
-                                }}
-                            />
-                            {headlineOnImage.trim().length > 0 && (
-                                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                                        <button
-                                            type="button"
-                                            onClick={() => setLiveTextOverlay(true)}
-                                            style={{
-                                                padding: '5px 10px',
-                                                borderRadius: '8px',
-                                                border: liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
-                                                background: liveTextOverlay ? '#faf5ff' : '#ffffff',
-                                                color: liveTextOverlay ? '#571c86' : '#4b5563',
-                                                fontSize: '11.5px',
-                                                fontWeight: 800,
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            ✨ Live Editable Text (0% typos)
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setLiveTextOverlay(false)}
-                                            style={{
-                                                padding: '5px 10px',
-                                                borderRadius: '8px',
-                                                border: !liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
-                                                background: !liveTextOverlay ? '#faf5ff' : '#ffffff',
-                                                color: !liveTextOverlay ? '#571c86' : '#4b5563',
-                                                fontSize: '11.5px',
-                                                fontWeight: 700,
-                                                cursor: 'pointer',
-                                            }}
-                                        >
-                                            🎨 Bake Into AI Image
-                                        </button>
-                                    </div>
-                                    <div>
-                                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#571c86', marginBottom: '5px' }}>
-                                        🎨 Text Design Style
-                                    </div>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                                        {TEXT_DESIGN_STYLES.map((st) => {
-                                            const active = textDesignStyleId === st.id;
-                                            return (
-                                                <button
-                                                    key={st.id}
-                                                    type="button"
-                                                    onClick={() => setTextDesignStyleId(st.id)}
-                                                    style={{
-                                                        padding: '4px 9px',
-                                                        borderRadius: '999px',
-                                                        border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
-                                                        background: active ? '#571c86' : '#ffffff',
-                                                        color: active ? '#ffffff' : '#374151',
-                                                        fontSize: '11px',
-                                                        fontWeight: 700,
-                                                        cursor: 'pointer',
-                                                    }}
-                                                >
-                                                    {st.label}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* 5. Character / Photo + Outfit */}
+                        {/* 2. Quick Essential Flow: Character / Photo */}
                         <div
                             style={{
                                 padding: '12px',
@@ -2904,7 +2616,7 @@ Return STRICT JSON only:
                         >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
                                 <span style={{ fontSize: '12px', fontWeight: 800, color: '#4c1d95' }}>
-                                    6. Character / Photo
+                                    2. Character / Photo <span style={{ fontWeight: 500, color: '#6b7280' }}>(who&apos;s in the post)</span>
                                 </span>
                                 <input
                                     ref={uploadInputRef}
@@ -3019,16 +2731,371 @@ Return STRICT JSON only:
                                     ))}
                                 </div>
                             )}
+                        </div>
 
-                            {attachedImages.length > 0 && (
+                        {/* 3. Topic + Suggest Idea */}
+                        <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+                                    3. What&apos;s today&apos;s post about?
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={handleSuggestIdea}
+                                    disabled={isSuggesting || isGenerating}
+                                    style={{
+                                        padding: '4px 10px',
+                                        borderRadius: '999px',
+                                        border: '1px solid #d8ccf0',
+                                        background: '#faf7ff',
+                                        color: '#571c86',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        cursor: isSuggesting ? 'wait' : 'pointer',
+                                    }}
+                                >
+                                    {isSuggesting ? 'Thinking...' : '✨ Suggest Idea'}
+                                </button>
+                            </div>
+                            <textarea
+                                value={topic}
+                                onChange={(e) => setTopic(e.target.value)}
+                                rows={3}
+                                placeholder="e.g., 3 mistakes new YouTubers make with thumbnails, or behind-the-scenes working on my new video..."
+                                style={{
+                                    width: '100%',
+                                    padding: '10px 12px',
+                                    borderRadius: '10px',
+                                    border: '1.5px solid #d8ccf0',
+                                    fontSize: '13.5px',
+                                    color: '#111827',
+                                    resize: 'vertical',
+                                    fontFamily: 'inherit',
+                                }}
+                            />
+                        </div>
+
+                        {/* Today's 3-Idea Drop */}
+                        <div
+                            style={{
+                                background: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)',
+                                border: '1px solid #e2d4f8',
+                                borderRadius: '12px',
+                                padding: '12px',
+                            }}
+                        >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: dailyIdeas.length > 0 ? '10px' : '0' }}>
+                                <div>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#4c1d95' }}>
+                                        ⚡ Today&apos;s 3 Post Ideas
+                                    </div>
+                                    <div style={{ fontSize: '11px', color: '#6b7280' }}>
+                                        Tailored to your niche — tap any card to load in 1 click
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleFetchDailyIdeas}
+                                    disabled={isLoadingDailyIdeas || isGenerating}
+                                    style={{
+                                        padding: '6px 11px',
+                                        borderRadius: '999px',
+                                        border: 'none',
+                                        background: '#571c86',
+                                        color: '#ffffff',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        cursor: isLoadingDailyIdeas ? 'wait' : 'pointer',
+                                        whiteSpace: 'nowrap',
+                                    }}
+                                >
+                                    {isLoadingDailyIdeas ? 'Generating...' : dailyIdeas.length > 0 ? '↻ Refresh 3' : '✨ Drop 3 Ideas'}
+                                </button>
+                            </div>
+                            {dailyIdeas.length > 0 && (
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
+                                    {dailyIdeas.map((idea, idx) => (
+                                        <button
+                                            key={idx}
+                                            type="button"
+                                            onClick={() => handleApplyDailyIdea(idea)}
+                                            style={{
+                                                textAlign: 'left',
+                                                background: '#ffffff',
+                                                border: '1px solid #e5daf8',
+                                                borderRadius: '10px',
+                                                padding: '9px 10px',
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '4px',
+                                            }}
+                                        >
+                                            <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#7e22ce', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                                                {idea.emoji} {idea.angle}
+                                            </span>
+                                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#111827', lineHeight: 1.3 }}>
+                                                {idea.title}
+                                            </span>
+                                            <span style={{ fontSize: '11px', color: '#6b7280', lineHeight: 1.35, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                                {idea.topic}
+                                            </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Collapsible Advanced Options Toggle */}
+                        <button
+                            type="button"
+                            onClick={() => setShowCreateOptions((v) => !v)}
+                            style={{
+                                width: '100%',
+                                padding: '10px 12px',
+                                borderRadius: '11px',
+                                border: '1px solid #d8ccf0',
+                                background: showCreateOptions ? '#f3e8ff' : '#faf7ff',
+                                color: '#4c1d95',
+                                fontSize: '12.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '8px',
+                            }}
+                        >
+                            <span>🎛️ More Options (Style, Niche, Text, Outfit, Reference)</span>
+                            <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#6b21a8', whiteSpace: 'nowrap' }}>
+                                {createTouches.length + (headlineOnImage.trim() ? 1 : 0) + (referencePost ? 1 : 0) + (createBestOfTwo ? 1 : 0) > 0
+                                    ? `${createTouches.length + (headlineOnImage.trim() ? 1 : 0) + (referencePost ? 1 : 0) + (createBestOfTwo ? 1 : 0)} active · `
+                                    : ''}
+                                {showCreateOptions ? '▲ Hide' : '▼ Show'}
+                            </span>
+                        </button>
+
+                        {showCreateOptions && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                        {/* Post Style */}
+                        <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
+                                Post Style
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
+                                {POST_TYPES.map((pt) => {
+                                    const active = postTypeId === pt.id;
+                                    return (
+                                        <button
+                                            key={pt.id}
+                                            type="button"
+                                            onClick={() => setPostTypeId(pt.id)}
+                                            style={{
+                                                padding: '8px 9px',
+                                                borderRadius: '10px',
+                                                border: active ? '1.5px solid #7e22ce' : '1px solid #e5e7eb',
+                                                background: active ? '#f3e8ff' : '#ffffff',
+                                                color: active ? '#571c86' : '#374151',
+                                                fontSize: '12px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                                whiteSpace: 'nowrap',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                textAlign: 'left',
+                                            }}
+                                        >
+                                            {pt.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* About You / Niche */}
+                        <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px' }}>
+                                <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+                                    About You / Your Niche <span style={{ fontWeight: 500, color: '#9ca3af' }}>(so AI knows what to suggest)</span>
+                                </label>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                                    {user && nicheText.trim() && (
+                                        <button
+                                            type="button"
+                                            onClick={handleSaveNicheToProfile}
+                                            disabled={isSavingNiche}
+                                            style={{
+                                                padding: '3px 8px',
+                                                borderRadius: '999px',
+                                                border: '1px solid #d8ccf0',
+                                                background: '#faf5ff',
+                                                color: '#571c86',
+                                                fontSize: '10.5px',
+                                                fontWeight: 700,
+                                                cursor: isSavingNiche ? 'wait' : 'pointer',
+                                            }}
+                                        >
+                                            {isSavingNiche ? 'Saving...' : '💾 Save to Profile'}
+                                        </button>
+                                    )}
+                                    <Link to="/dashboard/brand-kit" style={{ fontSize: '11px', fontWeight: 700, color: '#7e22ce', textDecoration: 'none' }}>
+                                        Brand Kit →
+                                    </Link>
+                                </div>
+                            </div>
+                            <input
+                                type="text"
+                                value={nicheText}
+                                onChange={(e) => setNicheText(e.target.value)}
+                                maxLength={300}
+                                placeholder="e.g., Fitness coach for busy parents, Tech YouTuber, Real estate agent..."
+                                style={{
+                                    width: '100%',
+                                    padding: '9px 12px',
+                                    borderRadius: '10px',
+                                    border: '1.5px solid #e5e7eb',
+                                    fontSize: '13px',
+                                    color: '#111827',
+                                }}
+                            />
+                        </div>
+
+                        {/* Optional Camera Vibe & Glow Strip */}
+                        <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
+                                Camera Vibe &amp; Glow <span style={{ fontWeight: 600, textTransform: 'none', color: '#9ca3af' }}>(optional)</span>
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
+                                {RETOUCH_EXTRA_TOUCHES.filter((t) => CREATE_SHOT_TOUCH_IDS.includes(t.id)).map((touch) => {
+                                    const active = createTouches.includes(touch.id);
+                                    return (
+                                        <button
+                                            key={touch.id}
+                                            type="button"
+                                            onClick={() => toggleCreateTouch(touch.id)}
+                                            style={{
+                                                padding: '8px 9px',
+                                                borderRadius: '10px',
+                                                border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                background: active ? '#571c86' : '#ffffff',
+                                                color: active ? '#ffffff' : '#374151',
+                                                fontSize: '11.5px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '4px',
+                                                textAlign: 'left',
+                                            }}
+                                        >
+                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{touch.label}</span>
+                                            {active && <span style={{ flexShrink: 0 }}>✓</span>}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* Optional On-Image Headline */}
+                        <div>
+                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#374151', marginBottom: '6px' }}>
+                                Text on Image <span style={{ fontWeight: 500, color: '#9ca3af' }}>(optional — leave blank for photo-only)</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={headlineOnImage}
+                                onChange={(e) => setHeadlineOnImage(e.target.value)}
+                                placeholder="e.g., STOP DOING THIS IN 2026"
+                                maxLength={90}
+                                style={{
+                                    width: '100%',
+                                    padding: '9px 12px',
+                                    borderRadius: '10px',
+                                    border: '1.5px solid #e5e7eb',
+                                    fontSize: '13.5px',
+                                    fontWeight: 600,
+                                    color: '#111827',
+                                }}
+                            />
+                            {headlineOnImage.trim().length > 0 && (
+                                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLiveTextOverlay(true)}
+                                            style={{
+                                                padding: '5px 10px',
+                                                borderRadius: '8px',
+                                                border: liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                background: liveTextOverlay ? '#faf5ff' : '#ffffff',
+                                                color: liveTextOverlay ? '#571c86' : '#4b5563',
+                                                fontSize: '11.5px',
+                                                fontWeight: 800,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            ✨ Live Editable Text (0% typos)
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLiveTextOverlay(false)}
+                                            style={{
+                                                padding: '5px 10px',
+                                                borderRadius: '8px',
+                                                border: !liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                background: !liveTextOverlay ? '#faf5ff' : '#ffffff',
+                                                color: !liveTextOverlay ? '#571c86' : '#4b5563',
+                                                fontSize: '11.5px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            🎨 Bake Into AI Image
+                                        </button>
+                                    </div>
+                                    <div>
+                                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#571c86', marginBottom: '5px' }}>
+                                        🎨 Text Design Style
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                                        {TEXT_DESIGN_STYLES.map((st) => {
+                                            const active = textDesignStyleId === st.id;
+                                            return (
+                                                <button
+                                                    key={st.id}
+                                                    type="button"
+                                                    onClick={() => setTextDesignStyleId(st.id)}
+                                                    style={{
+                                                        padding: '4px 9px',
+                                                        borderRadius: '999px',
+                                                        border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                        background: active ? '#571c86' : '#ffffff',
+                                                        color: active ? '#ffffff' : '#374151',
+                                                        fontSize: '11px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    {st.label}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {attachedImages.length > 0 && (
+                            <div style={{ padding: '10px 12px', borderRadius: '12px', background: '#faf7ff', border: '1px solid #e4dcf2' }}>
                                 <OutfitSelector
                                     preferences={preferences}
                                     onPreferencesChange={onPreferencesChange}
                                     disabled={isGenerating}
-                                    showTopDivider
                                 />
-                            )}
-                        </div>
+                            </div>
+                        )}
 
                         {/* 7. Optional Reference Photo / Design to Match */}
                         <div
@@ -3154,35 +3221,35 @@ Return STRICT JSON only:
                                 Use Brand Colors
                             </label>
                         </div>
-                            </>
-                        )}
 
-                        {dailyMode === 'create' && (
-                            <label
-                                style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: '8px',
-                                    padding: '9px 12px',
-                                    borderRadius: '10px',
-                                    border: createBestOfTwo ? '1.5px solid #7e22ce' : '1px solid #e4dcf2',
-                                    background: createBestOfTwo ? '#faf5ff' : '#ffffff',
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 700, color: '#374151' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={createBestOfTwo}
-                                        onChange={(e) => setCreateBestOfTwo(e.target.checked)}
-                                    />
-                                    ✨ Generate 2 Options (Best of 2)
-                                </span>
-                                <span style={{ fontSize: '11px', fontWeight: 700, color: '#6b7280' }}>
-                                    {createBestOfTwo ? `${2 * CREDIT_COSTS.DESIGN_PER_VARIATION} cr` : 'Optional'}
-                                </span>
-                            </label>
+                        <label
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '8px',
+                                padding: '9px 12px',
+                                borderRadius: '10px',
+                                border: createBestOfTwo ? '1.5px solid #7e22ce' : '1px solid #e4dcf2',
+                                background: createBestOfTwo ? '#faf5ff' : '#ffffff',
+                                cursor: 'pointer',
+                            }}
+                        >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 700, color: '#374151' }}>
+                                <input
+                                    type="checkbox"
+                                    checked={createBestOfTwo}
+                                    onChange={(e) => setCreateBestOfTwo(e.target.checked)}
+                                />
+                                ✨ Generate 2 Options (Best of 2)
+                            </span>
+                            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6b7280' }}>
+                                {createBestOfTwo ? `${2 * CREDIT_COSTS.DESIGN_PER_VARIATION} cr` : 'Optional'}
+                            </span>
+                        </label>
+                            </div>
+                        )}
+                            </>
                         )}
 
                         {/* Generate CTA */}
