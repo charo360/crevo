@@ -26,6 +26,7 @@ import {
     NewsletterSubscriber,
     FreeTrialUsage,
     UserWork,
+    LaunchPack,
     AffiliateClick,
     AffiliateCommission,
 } from './models.js';
@@ -1288,7 +1289,9 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                 const falResult = await generateWithFal({ model, contents, config });
                 return res.json(falResult);
             } catch (falErr) {
-                const fallbackModel = isFalUpscaleModel(model)
+                const useFlashImageFallback =
+                    isFalUpscaleModel(model) || /\/auto$|:auto$/i.test(String(model || '').trim());
+                const fallbackModel = useFlashImageFallback
                     ? 'google/gemini-nano-banana-2.1'
                     : 'google/gemini-3-pro-image';
                 const safeErrMsg = String(falErr?.message || 'unknown error').replace(/fal_sk_[A-Za-z0-9:_-]+/g, '[REDACTED_FAL_KEY]');
@@ -3844,6 +3847,104 @@ app.delete('/api/library/:id', requireAuth, async (req, res) => {
     } catch (err) {
         console.error('Library delete error:', err);
         return res.status(500).json({ error: 'Failed to delete item' });
+    }
+});
+
+// ==================== SAVED FULL LAUNCH PACKS ====================
+
+app.post('/api/launch-packs', requireAuth, async (req, res) => {
+    try {
+        const { id, topic, pack_data, repurpose_job_id = '' } = req.body || {};
+        if (!pack_data || typeof pack_data !== 'object') {
+            return res.status(400).json({ error: 'pack_data object is required' });
+        }
+
+        const expiresAt = new Date(Date.now() + LIBRARY_TTL_MS);
+        const cleanTopic = String(topic || pack_data?.videoTopic || 'Launch Pack').slice(0, 140);
+        const cleanJobId = String(repurpose_job_id || '').slice(0, 80);
+
+        if (id && mongoose.Types.ObjectId.isValid(String(id))) {
+            const existing = await LaunchPack.findOneAndUpdate(
+                { _id: id, user_id: req.user.id },
+                {
+                    topic: cleanTopic,
+                    pack_data,
+                    repurpose_job_id: cleanJobId,
+                    expires_at: expiresAt,
+                },
+                { returnDocument: 'after' }
+            );
+            if (existing) {
+                return res.json({
+                    id: existing._id.toString(),
+                    created_at: existing.created_at,
+                    expires_at: existing.expires_at,
+                });
+            }
+        }
+
+        const doc = await LaunchPack.create({
+            user_id: req.user.id,
+            topic: cleanTopic,
+            pack_data,
+            repurpose_job_id: cleanJobId,
+            expires_at: expiresAt,
+        });
+
+        return res.status(201).json({
+            id: doc._id.toString(),
+            created_at: doc.created_at,
+            expires_at: doc.expires_at,
+        });
+    } catch (err) {
+        console.error('Save launch pack error:', err);
+        return res.status(500).json({ error: 'Failed to save launch pack' });
+    }
+});
+
+app.get('/api/launch-packs', requireAuth, async (req, res) => {
+    try {
+        const now = new Date();
+        const docs = await LaunchPack.find({
+            user_id: req.user.id,
+            expires_at: { $gt: now },
+        })
+            .sort({ created_at: -1 })
+            .limit(20)
+            .lean();
+
+        const packs = docs.map((d) => ({
+            id: d._id.toString(),
+            topic: d.topic,
+            pack_data: d.pack_data,
+            repurpose_job_id: d.repurpose_job_id || '',
+            created_at: d.created_at,
+            expires_at: d.expires_at,
+        }));
+
+        return res.json({ packs });
+    } catch (err) {
+        console.error('Fetch launch packs error:', err);
+        return res.status(500).json({ error: 'Failed to load launch packs' });
+    }
+});
+
+app.delete('/api/launch-packs/:id', requireAuth, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) {
+            return res.status(404).json({ error: 'Pack not found' });
+        }
+        const deleted = await LaunchPack.findOneAndDelete({
+            _id: req.params.id,
+            user_id: req.user.id,
+        });
+        if (!deleted) {
+            return res.status(404).json({ error: 'Pack not found' });
+        }
+        return res.json({ ok: true });
+    } catch (err) {
+        console.error('Delete launch pack error:', err);
+        return res.status(500).json({ error: 'Failed to delete launch pack' });
     }
 });
 

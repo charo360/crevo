@@ -8,7 +8,14 @@ import { apiRequest, getAuthToken } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from './OutOfCreditsModal';
-import { saveImageToLibrary } from '../../services/libraryService';
+import {
+    saveImageToLibrary,
+    SavedLaunchPackRecord,
+    saveLaunchPack,
+    fetchLaunchPacks,
+    deleteLaunchPack,
+    getAuthedLibraryFileUrl,
+} from '../../services/libraryService';
 import { exportOrShareFile, exportOrShareImage, exportOrShareImages, getApiBaseUrl, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 
 const resolveApiUrl = (p: string) => `${getApiBaseUrl()}${p}`;
@@ -216,6 +223,200 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     const [activeTab, setActiveTab] = useState<'thumbnails' | 'shorts' | 'carousel' | 'promo'>('thumbnails');
     const [pack, setPack] = useState<LaunchPackResult | null>(null);
     const [repurposeJob, setRepurposeJob] = useState<RepurposeJobState | null>(null);
+    const [savedPacks, setSavedPacks] = useState<SavedLaunchPackRecord[]>([]);
+    const [showSavedPacks, setShowSavedPacks] = useState(false);
+    const [isLoadingSavedPacks, setIsLoadingSavedPacks] = useState(false);
+    const [currentPackId, setCurrentPackId] = useState<string | null>(null);
+    const currentPackIdRef = useRef<string | null>(null);
+    const savedLibraryUrlsRef = useRef<Record<string, string>>({});
+    const activeRepurposeJobIdRef = useRef<string | undefined>(undefined);
+    const [showYtFeedPreview, setShowYtFeedPreview] = useState(false);
+    const [ytFeedDarkMode, setYtFeedDarkMode] = useState(true);
+
+    const refreshSavedPacksList = async () => {
+        if (!user) return;
+        setIsLoadingSavedPacks(true);
+        try {
+            const res = await fetchLaunchPacks();
+            setSavedPacks(Array.isArray(res?.packs) ? res.packs : []);
+        } catch {
+            // silent ignore when offline
+        } finally {
+            setIsLoadingSavedPacks(false);
+        }
+    };
+
+    useEffect(() => {
+        if (isOpen && user) {
+            refreshSavedPacksList();
+        }
+    }, [isOpen, user]);
+
+    const persistPackToAccount = async (packToSave: LaunchPackResult, jobIdOverride?: string) => {
+        if (!user) return;
+        try {
+            const urls = savedLibraryUrlsRef.current;
+            const ctx = packContextRef.current;
+            const lightweightPack = {
+                videoTopic: packToSave.videoTopic,
+                viralTitles: packToSave.viralTitles,
+                thumbnails: packToSave.thumbnails.map((t, idx) => ({
+                    kind: t.kind,
+                    label: t.label,
+                    headline: t.headline,
+                    libraryUrl: urls[`thumb_${idx}`] || undefined,
+                })),
+                shortsCoverLibraryUrl: urls.shorts || undefined,
+                carouselSlides: packToSave.carouselSlides.map((s, idx) => ({
+                    slideNumber: s.slideNumber,
+                    headline: s.headline,
+                    caption: s.caption,
+                    libraryUrl: urls[`slide_${idx}`] || undefined,
+                })),
+                clipHooks: packToSave.clipHooks,
+                socialPosts: packToSave.socialPosts,
+                hashtags: packToSave.hashtags,
+                topicContext: ctx
+                    ? {
+                          resolvedTopic: ctx.resolvedTopic,
+                          improvedScene: ctx.improvedScene,
+                          newConceptScene: ctx.newConceptScene,
+                          shortsCoverScene: ctx.shortsCoverScene,
+                          shortsCoverHeadline: ctx.shortsCoverHeadline,
+                          carouselScenes: ctx.carouselScenes,
+                      }
+                    : undefined,
+            };
+            const res = await saveLaunchPack({
+                id: currentPackIdRef.current || undefined,
+                topic: packToSave.videoTopic,
+                pack_data: lightweightPack,
+                repurpose_job_id: jobIdOverride ?? activeRepurposeJobIdRef.current,
+            });
+            if (res?.id) {
+                currentPackIdRef.current = res.id;
+                setCurrentPackId(res.id);
+                refreshSavedPacksList();
+            }
+        } catch {
+            // non-blocking persistence
+        }
+    };
+
+    const handleOpenSavedPack = async (record: SavedLaunchPackRecord) => {
+        const d = record.pack_data || {};
+        const nextUrls: Record<string, string> = {};
+        const mkSavedImg = (libUrl?: string, tag?: string): ImageAsset | undefined => {
+            if (!libUrl) return undefined;
+            if (tag) nextUrls[tag] = libUrl;
+            return {
+                id: `saved_${record.id}_${tag || 'img'}`,
+                base64: '',
+                mimeType: 'image/png',
+                url: getAuthedLibraryFileUrl(libUrl),
+            };
+        };
+
+        const restoredThumbnails: LaunchPackResult['thumbnails'] = Array.isArray(d.thumbnails)
+            ? d.thumbnails.map((t: any, idx: number) => ({
+                  kind: t.kind === 'concept' ? 'concept' : 'improved',
+                  label: String(t.label || 'Thumbnail'),
+                  headline: String(t.headline || ''),
+                  image: mkSavedImg(t.libraryUrl, `thumb_${idx}`),
+              }))
+            : [];
+        const restoredShortsCover = mkSavedImg(d.shortsCoverLibraryUrl, 'shorts');
+        const restoredSlides: CarouselSlideResult[] = Array.isArray(d.carouselSlides)
+            ? d.carouselSlides.map((s: any, idx: number) => ({
+                  slideNumber: Number(s.slideNumber || idx + 1),
+                  headline: String(s.headline || ''),
+                  caption: String(s.caption || ''),
+                  image: mkSavedImg(s.libraryUrl, `slide_${idx}`),
+              }))
+            : [];
+
+        savedLibraryUrlsRef.current = nextUrls;
+        currentPackIdRef.current = record.id;
+        setCurrentPackId(record.id);
+        activeRepurposeJobIdRef.current = record.repurpose_job_id || undefined;
+
+        const restoredPack: LaunchPackResult = {
+            videoTopic: String(d.videoTopic || record.topic || 'Saved Launch Pack'),
+            viralTitles: Array.isArray(d.viralTitles) ? d.viralTitles.map(String) : [record.topic],
+            thumbnails: restoredThumbnails,
+            shortsCover: restoredShortsCover,
+            carouselSlides: restoredSlides,
+            clipHooks: Array.isArray(d.clipHooks) ? d.clipHooks : [],
+            socialPosts: d.socialPosts || {
+                instagram: '',
+                twitter: '',
+                linkedin: '',
+                youtubePinned: '',
+            },
+            hashtags: Array.isArray(d.hashtags) ? d.hashtags.map(String) : [],
+        };
+
+        const tc = d.topicContext || {};
+        packContextRef.current = {
+            resolvedTopic: String(tc.resolvedTopic || restoredPack.videoTopic),
+            transcriptSnippet: null,
+            snap0: null,
+            snap1: null,
+            snap2: null,
+            workingSnapshots: [],
+            improvedScene: String(tc.improvedScene || restoredPack.videoTopic),
+            newConceptScene: String(tc.newConceptScene || restoredPack.videoTopic),
+            shortsCoverScene: String(tc.shortsCoverScene || restoredPack.videoTopic),
+            shortsCoverHeadline: String(tc.shortsCoverHeadline || restoredPack.videoTopic),
+            carouselScenes: Array.isArray(tc.carouselScenes) ? tc.carouselScenes.map(String) : [],
+            heroDesignImage: restoredThumbnails[0]?.image || null,
+        };
+
+        setPack(restoredPack);
+        setShowSavedPacks(false);
+        setRepurposeJob(null);
+
+        if (restoredThumbnails.length > 0) setActiveTab('thumbnails');
+        else if (restoredShortsCover || record.repurpose_job_id) setActiveTab('shorts');
+        else if (restoredSlides.length > 0) setActiveTab('carousel');
+        else setActiveTab('promo');
+
+        if (record.repurpose_job_id) {
+            try {
+                const res = await apiRequest<{ job: any }>(
+                    `/api/repurpose/jobs/${encodeURIComponent(record.repurpose_job_id)}`
+                );
+                const j = res?.job;
+                if (j) {
+                    setRepurposeJob({
+                        jobId: j.id,
+                        status: j.status,
+                        progress: Number(j.progress || 0),
+                        statusText: j.status_text || j.status,
+                        clips: Array.isArray(j.clips) ? j.clips : [],
+                        error: j.error_message,
+                    });
+                }
+            } catch {
+                // ignore if job expired
+            }
+        }
+        toast.success('Opened saved Launch Pack!');
+    };
+
+    const handleDeleteSavedPack = async (id: string) => {
+        try {
+            await deleteLaunchPack(id);
+            setSavedPacks((prev) => prev.filter((p) => p.id !== id));
+            if (currentPackIdRef.current === id) {
+                currentPackIdRef.current = null;
+                setCurrentPackId(null);
+            }
+            toast.success('Saved pack removed.');
+        } catch {
+            toast.error('Could not remove saved pack.');
+        }
+    };
 
     const primaryFacePhotos: ImageAsset[] = [
         ...savedCharacters.filter((c) => selectedCharIds.includes(c.id)).flatMap((c) => c.photos),
@@ -497,7 +698,9 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
             }),
         });
 
+        let jobId: string | undefined;
         if (jobRes?.job?.id) {
+            jobId = jobRes.job.id;
             setRepurposeJob({
                 jobId: jobRes.job.id,
                 status: jobRes.job.status || 'processing',
@@ -506,7 +709,7 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
                 clips: [],
             });
         }
-        return { frames: serverFrames };
+        return { frames: serverFrames, jobId };
     };
 
     const handleGeneratePack = async () => {
@@ -535,6 +738,11 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
         setIsGenerating(true);
         setPack(null);
         setRepurposeJob(null);
+        currentPackIdRef.current = null;
+        setCurrentPackId(null);
+        savedLibraryUrlsRef.current = {};
+        activeRepurposeJobIdRef.current = undefined;
+        setShowSavedPacks(false);
         setStageText(
             looksLikeYouTubeUrl
                 ? 'Extracting YouTube thumbnail, title & transcript...'
@@ -653,7 +861,8 @@ Return STRICT JSON only (no markdown fences):
             // Kick off background 1080p viral clips job early (also pulls extra frames for YouTube!)
             if (checklist.viralClips && hasVideoSource) {
                 try {
-                    const { frames: importedFrames } = await startViralClipsJob(resolvedTopic, clipHooks);
+                    const { frames: importedFrames, jobId } = await startViralClipsJob(resolvedTopic, clipHooks);
+                    if (jobId) activeRepurposeJobIdRef.current = jobId;
                     if (importedFrames.length > 0 && workingSnapshots.length === 0) {
                         workingSnapshots = importedFrames;
                     }
@@ -830,13 +1039,16 @@ Return STRICT JSON only (no markdown fences):
                         visualsGenerated++;
                         setPack({ ...workingPack, thumbnails: [...workingPack.thumbnails] });
                         if (user && img.url?.startsWith('data:image/')) {
-                            saveImageToLibrary({
+                            const saved = await saveImageToLibrary({
                                 dataUrl: img.url,
                                 type: 'thumbnail',
                                 title: `Full Pack ${item.label}: ${resolvedTopic.slice(0, 38)}`,
                                 platform: 'youtube',
                                 aspectRatio: '16:9',
                             });
+                            if (saved?.file_url) {
+                                savedLibraryUrlsRef.current[`thumb_${i}`] = saved.file_url;
+                            }
                         }
                     } else {
                         workingPack.thumbnails[i] = { ...workingPack.thumbnails[i], error: 'No thumbnail returned.' };
@@ -909,13 +1121,16 @@ Return STRICT JSON only (no markdown fences):
                         visualsGenerated++;
                         setPack({ ...workingPack });
                         if (user && shortImg.url?.startsWith('data:image/')) {
-                            saveImageToLibrary({
+                            const saved = await saveImageToLibrary({
                                 dataUrl: shortImg.url,
                                 type: 'thumbnail',
                                 title: `Full Pack Shorts Cover: ${resolvedTopic.slice(0, 38)}`,
                                 platform: 'tiktok',
                                 aspectRatio: '9:16',
                             });
+                            if (saved?.file_url) {
+                                savedLibraryUrlsRef.current.shorts = saved.file_url;
+                            }
                         }
                     } else {
                         workingPack.shortsCoverError = 'No cover returned.';
@@ -1003,13 +1218,16 @@ Return STRICT JSON only (no markdown fences):
                             visualsGenerated++;
                             setPack({ ...workingPack, carouselSlides: [...workingPack.carouselSlides] });
                             if (user && slideImg.url?.startsWith('data:image/')) {
-                                saveImageToLibrary({
+                                const saved = await saveImageToLibrary({
                                     dataUrl: slideImg.url,
                                     type: 'thumbnail',
                                     title: `Full Pack Carousel #${sIdx + 1}: ${resolvedTopic.slice(0, 34)}`,
                                     platform: 'daily_post',
                                     aspectRatio: '4:5',
                                 });
+                                if (saved?.file_url) {
+                                    savedLibraryUrlsRef.current[`slide_${sIdx}`] = saved.file_url;
+                                }
                             }
                         } else {
                             workingPack.carouselSlides[sIdx] = { ...workingPack.carouselSlides[sIdx], error: 'No slide returned.' };
@@ -1031,6 +1249,10 @@ Return STRICT JSON only (no markdown fences):
                     { feature: 'full_launch_pack', count: visualsGenerated }
                 );
                 await refreshCredits();
+            }
+
+            if (user) {
+                await persistPackToAccount(workingPack);
             }
 
             toast.success('🚀 Your Full Launch Pack is ready!');
@@ -1394,13 +1616,41 @@ Return STRICT JSON only (no markdown fences):
                 });
                 await refreshCredits();
                 if (newImg.url?.startsWith('data:image/')) {
-                    saveImageToLibrary({
+                    const saved = await saveImageToLibrary({
                         dataUrl: newImg.url,
                         type: 'thumbnail',
                         title: `Full Pack Reload (${key}): ${ctx.resolvedTopic.slice(0, 32)}`,
                         platform: target.type === 'shorts' ? 'tiktok' : target.type === 'slide' ? 'daily_post' : 'youtube',
                         aspectRatio: target.type === 'shorts' ? '9:16' : target.type === 'slide' ? '4:5' : '16:9',
                     });
+                    if (saved?.file_url) {
+                        const urlKey =
+                            target.type === 'shorts'
+                                ? 'shorts'
+                                : target.type === 'slide'
+                                  ? `slide_${target.index}`
+                                  : `thumb_${target.index}`;
+                        savedLibraryUrlsRef.current[urlKey] = saved.file_url;
+                        if (pack) {
+                            const updatedPack: LaunchPackResult = {
+                                ...pack,
+                                thumbnails:
+                                    target.type === 'thumb'
+                                        ? pack.thumbnails.map((t, idx) =>
+                                              idx === target.index ? { ...t, image: newImg } : t
+                                          )
+                                        : pack.thumbnails,
+                                shortsCover: target.type === 'shorts' ? newImg : pack.shortsCover,
+                                carouselSlides:
+                                    target.type === 'slide'
+                                        ? pack.carouselSlides.map((s, idx) =>
+                                              idx === target.index ? { ...s, image: newImg } : s
+                                          )
+                                        : pack.carouselSlides,
+                            };
+                            persistPackToAccount(updatedPack);
+                        }
+                    }
                 }
                 toast.success('Fresh variation ready!');
             }
@@ -1463,7 +1713,7 @@ Return STRICT JSON only (no markdown fences):
                         flexShrink: 0,
                     }}
                 >
-                    <div style={{ minWidth: 0 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
                         <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
                             🚀 1-Video Full Launch Pack
                         </h3>
@@ -1471,6 +1721,29 @@ Return STRICT JSON only (no markdown fences):
                             Thumbnails, Shorts Cover, Viral Clips, Carousel &amp; Social Posts in one go
                         </p>
                     </div>
+                    {user && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setShowSavedPacks((v) => !v);
+                                if (!showSavedPacks) refreshSavedPacksList();
+                            }}
+                            style={{
+                                padding: '6px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid rgba(255,255,255,0.35)',
+                                background: showSavedPacks ? '#ffffff' : 'rgba(255,255,255,0.16)',
+                                color: showSavedPacks ? '#571c86' : '#ffffff',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                                whiteSpace: 'nowrap',
+                            }}
+                        >
+                            📂 Saved Packs ({savedPacks.length})
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={onClose}
@@ -1501,6 +1774,122 @@ Return STRICT JSON only (no markdown fences):
                         paddingBottom: 'calc(18px + env(safe-area-inset-bottom, 0px))',
                     }}
                 >
+                {showSavedPacks && user && (
+                    <div
+                        style={{
+                            padding: '12px 16px',
+                            background: '#f3eefc',
+                            borderBottom: '1px solid #d8ccf0',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '8px',
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#571c86' }}>
+                                📂 Recent Launch Packs (kept 7 days)
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setShowSavedPacks(false)}
+                                style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: '#6b7280',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                Hide
+                            </button>
+                        </div>
+                        {isLoadingSavedPacks ? (
+                            <div style={{ fontSize: '12px', color: '#6b7280' }}>Loading saved packs...</div>
+                        ) : savedPacks.length === 0 ? (
+                            <div style={{ fontSize: '12px', color: '#6b7280' }}>
+                                No saved Launch Packs yet. Generate a pack and it auto-saves here for 7 days!
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto' }}>
+                                {savedPacks.map((rec) => {
+                                    const thumbCount = Array.isArray(rec.pack_data?.thumbnails) ? rec.pack_data.thumbnails.length : 0;
+                                    const slideCount = Array.isArray(rec.pack_data?.carouselSlides) ? rec.pack_data.carouselSlides.length : 0;
+                                    return (
+                                        <div
+                                            key={rec.id}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '10px',
+                                                padding: '8px 10px',
+                                                borderRadius: '10px',
+                                                background: '#ffffff',
+                                                border: currentPackId === rec.id ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                            }}
+                                        >
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div
+                                                    style={{
+                                                        fontSize: '12.5px',
+                                                        fontWeight: 700,
+                                                        color: '#111827',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {rec.topic}
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: '#6b7280' }}>
+                                                    {thumbCount} thumbs · {slideCount} slides
+                                                    {rec.repurpose_job_id ? ' · 🎬 clips' : ''} ·{' '}
+                                                    {new Date(rec.created_at).toLocaleDateString()}
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleOpenSavedPack(rec)}
+                                                    style={{
+                                                        padding: '5px 10px',
+                                                        borderRadius: '7px',
+                                                        border: 'none',
+                                                        background: '#571c86',
+                                                        color: '#ffffff',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    Open
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteSavedPack(rec.id)}
+                                                    title="Delete saved pack"
+                                                    style={{
+                                                        padding: '5px 8px',
+                                                        borderRadius: '7px',
+                                                        border: '1px solid #fecaca',
+                                                        background: '#fef2f2',
+                                                        color: '#b91c1c',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    🗑️
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                )}
                 {/* Clean Pro Controls Panel (Step 1 Source → Step 2 Pack Grid → Step 3 Smart Locks → Build CTA) */}
                 <div
                     style={{
@@ -2069,6 +2458,147 @@ Return STRICT JSON only (no markdown fences):
                             {/* Tab 1: Thumbnails & Viral Titles */}
                             {activeTab === 'thumbnails' && (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                    {pack.thumbnails.some((t) => Boolean(t.image?.url)) && (
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowYtFeedPreview((v) => !v)}
+                                                style={{
+                                                    padding: '6px 12px',
+                                                    borderRadius: '999px',
+                                                    border: showYtFeedPreview ? '1.5px solid #dc2626' : '1px solid #d8ccf0',
+                                                    background: showYtFeedPreview ? '#fef2f2' : '#ffffff',
+                                                    color: showYtFeedPreview ? '#b91c1c' : '#571c86',
+                                                    fontSize: '12px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                {showYtFeedPreview ? '📺 Hide YouTube Feed A/B Preview' : '📱 Preview in YouTube Feed (A/B Test)'}
+                                            </button>
+                                            {showYtFeedPreview && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setYtFeedDarkMode((d) => !d)}
+                                                    style={{
+                                                        padding: '5px 10px',
+                                                        borderRadius: '999px',
+                                                        border: '1px solid #d1d5db',
+                                                        background: ytFeedDarkMode ? '#111827' : '#f9fafb',
+                                                        color: ytFeedDarkMode ? '#ffffff' : '#111827',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    {ytFeedDarkMode ? '🌙 Dark Mode' : '☀️ Light Mode'}
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {showYtFeedPreview && (
+                                        <div
+                                            style={{
+                                                padding: '14px',
+                                                borderRadius: '14px',
+                                                background: ytFeedDarkMode ? '#0f0f0f' : '#ffffff',
+                                                border: ytFeedDarkMode ? '1px solid #272727' : '1px solid #e5e7eb',
+                                                display: 'grid',
+                                                gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))',
+                                                gap: '16px',
+                                            }}
+                                        >
+                                            {pack.thumbnails
+                                                .filter((t) => Boolean(t.image?.url))
+                                                .map((thumb, idx) => {
+                                                    const channelLabel = brandChannelName?.trim() || 'Your Channel';
+                                                    const titlePreview = pack.viralTitles[idx] || pack.viralTitles[0] || pack.videoTopic;
+                                                    return (
+                                                        <div key={`yt_ab_${idx}`} style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                                                            <div
+                                                                style={{
+                                                                    fontSize: '10.5px',
+                                                                    fontWeight: 800,
+                                                                    letterSpacing: '0.04em',
+                                                                    textTransform: 'uppercase',
+                                                                    color: ytFeedDarkMode ? '#a855f7' : '#6b21a8',
+                                                                }}
+                                                            >
+                                                                Option {idx === 0 ? 'A' : 'B'} · {thumb.label}
+                                                            </div>
+                                                            <div style={{ position: 'relative', aspectRatio: '16 / 9', borderRadius: '12px', overflow: 'hidden', background: '#1f2937' }}>
+                                                                <img
+                                                                    src={thumb.image!.url}
+                                                                    alt={thumb.label}
+                                                                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                                                />
+                                                                <span
+                                                                    style={{
+                                                                        position: 'absolute',
+                                                                        right: '6px',
+                                                                        bottom: '6px',
+                                                                        background: 'rgba(0,0,0,0.82)',
+                                                                        color: '#ffffff',
+                                                                        fontSize: '11px',
+                                                                        fontWeight: 700,
+                                                                        padding: '2px 5px',
+                                                                        borderRadius: '4px',
+                                                                    }}
+                                                                >
+                                                                    12:48
+                                                                </span>
+                                                            </div>
+                                                            <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+                                                                <div
+                                                                    style={{
+                                                                        width: '34px',
+                                                                        height: '34px',
+                                                                        borderRadius: '999px',
+                                                                        background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
+                                                                        color: '#ffffff',
+                                                                        fontSize: '14px',
+                                                                        fontWeight: 800,
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        flexShrink: 0,
+                                                                    }}
+                                                                >
+                                                                    {channelLabel.charAt(0).toUpperCase()}
+                                                                </div>
+                                                                <div style={{ minWidth: 0, flex: 1 }}>
+                                                                    <div
+                                                                        style={{
+                                                                            fontSize: '14px',
+                                                                            fontWeight: 600,
+                                                                            lineHeight: 1.3,
+                                                                            color: ytFeedDarkMode ? '#f1f1f1' : '#0f0f0f',
+                                                                            display: '-webkit-box',
+                                                                            WebkitLineClamp: 2,
+                                                                            WebkitBoxOrient: 'vertical',
+                                                                            overflow: 'hidden',
+                                                                        }}
+                                                                    >
+                                                                        {titlePreview}
+                                                                    </div>
+                                                                    <div
+                                                                        style={{
+                                                                            marginTop: '3px',
+                                                                            fontSize: '12px',
+                                                                            color: ytFeedDarkMode ? '#aaaaaa' : '#606060',
+                                                                        }}
+                                                                    >
+                                                                        {channelLabel} · 128K views · 2 hours ago
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                        </div>
+                                    )}
+
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '14px' }}>
                                         {pack.thumbnails.map((thumb, idx) => (
                                             <div key={idx} style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>

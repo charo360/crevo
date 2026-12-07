@@ -4,8 +4,14 @@ import { toast } from 'react-toastify';
 import { ColorsState, ImageAsset, LogoState, PreferencesState, SavedCharacter } from '../../types';
 import { editImage, generateDesign } from '../../core/services/ai-providers/gemini';
 import { fileToBase64 } from '../../shared/utils/image-utils';
+import { fetchTranscript } from '../../shared/utils/youtube-utils';
 import { optimizeImage } from '../../core/processors/image';
 import { apiRequest } from '../../lib/api';
+import {
+    CarouselTextPosition,
+    getOverlayThemeSpec,
+    renderCarouselSlideWithOverlay,
+} from './carouselOverlayRenderer';
 import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
@@ -24,6 +30,7 @@ interface CarouselSlidePlan {
 interface GeneratedCarouselSlide extends CarouselSlidePlan {
     image?: ImageAsset;
     error?: string;
+    hasLiveOverlay?: boolean;
 }
 
 interface CarouselBuilderProps {
@@ -207,6 +214,16 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
     const [templateId, setTemplateId] = useState<string>('editorial_photo');
     const [lockStyleToSlide1, setLockStyleToSlide1] = useState<boolean>(true);
     const [useBrandColors, setUseBrandColors] = useState<boolean>(false);
+    const [liveEditableText, setLiveEditableText] = useState<boolean>(true);
+    const [creatorHandle, setCreatorHandle] = useState<string>(() =>
+        brandChannelName ? `@${brandChannelName.replace(/^@/, '').replace(/\s+/g, '').toLowerCase()}` : ''
+    );
+    const [showSwipeCue, setShowSwipeCue] = useState<boolean>(true);
+    const [textPosition, setTextPosition] = useState<CarouselTextPosition>('bottom');
+    const [fontScale, setFontScale] = useState<number>(1);
+    const [isImportingYt, setIsImportingYt] = useState<boolean>(false);
+    const [showYtImportBox, setShowYtImportBox] = useState<boolean>(false);
+    const [ytImportUrl, setYtImportUrl] = useState<string>('');
     const [slideCount, setSlideCount] = useState<3 | 5>(5);
     const [reloadingSlideIdx, setReloadingSlideIdx] = useState<number | null>(null);
     const [fixingTextSlideIdx, setFixingTextSlideIdx] = useState<number | null>(null);
@@ -321,10 +338,100 @@ Rules:
         }
     };
 
+    const handleImportYouTubeToCarousel = async (overrideUrl?: string) => {
+        if (isImportingYt || isDrafting || isGenerating) return;
+        const candidateUrl = (overrideUrl || ytImportUrl || topic).trim();
+        if (!/(?:youtube\.com|youtu\.be)/i.test(candidateUrl)) {
+            setShowYtImportBox(true);
+            return;
+        }
+        setIsImportingYt(true);
+        try {
+            const [metaRes, transcriptRes] = await Promise.allSettled([
+                fetch(`https://noembed.com/embed?url=${encodeURIComponent(candidateUrl)}`).then((r) => (r.ok ? r.json() : null)),
+                fetchTranscript(candidateUrl).catch(() => null),
+            ]);
+            const videoTitle =
+                metaRes.status === 'fulfilled' && metaRes.value?.title
+                    ? String(metaRes.value.title).trim()
+                    : 'YouTube Video Breakdown';
+            const transcript =
+                transcriptRes.status === 'fulfilled' && transcriptRes.value
+                    ? transcriptRes.value.slice(0, 7500)
+                    : '';
+
+            const promptContext = transcript
+                ? `${videoTitle}\n\nVideo Transcript Highlights:\n${transcript}`
+                : videoTitle;
+
+            const planRes = await apiRequest<any>('/api/ai/generate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    model: 'google/gemini-3.5-flash',
+                    contents: {
+                        parts: [
+                            {
+                                text: buildCarouselStoryPrompt({
+                                    formatLabel: selectedFormat.label,
+                                    slideCount,
+                                    topic: promptContext,
+                                    creatorContext: brandNicheBio || brandChannelName || 'personal creator',
+                                }),
+                            },
+                        ],
+                    },
+                }),
+            });
+
+            const raw =
+                planRes?.text ||
+                planRes?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') ||
+                '';
+            const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+            const match = cleaned.match(/\{[\s\S]*\}/);
+            const parsed = JSON.parse((match ? match[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1'));
+
+            const planned: CarouselSlidePlan[] = (Array.isArray(parsed.slides) ? parsed.slides : [])
+                .slice(0, slideCount)
+                .map((s: any, idx: number) => ({
+                    slideNumber: idx + 1,
+                    role: String(s?.role || (idx === 0 ? 'Hook Cover' : idx === slideCount - 1 ? 'Call to Action' : `Point ${idx}`)),
+                    headline: String(s?.headline || `Slide ${idx + 1}`).trim(),
+                    subtext: String(s?.subtext || '').trim(),
+                    visualScene: String(s?.visualScene || videoTitle).trim(),
+                }));
+
+            if (planned.length === 0) throw new Error('Could not build slides from this YouTube video.');
+            setTopic(videoTitle);
+            setDraftSlides(planned);
+            setUseExactDraftWords(true);
+            setShowYtImportBox(false);
+            setYtImportUrl('');
+            if (parsed.caption) setCaption(String(parsed.caption).trim());
+            if (Array.isArray(parsed.hashtags)) {
+                setHashtags(
+                    parsed.hashtags
+                        .map((h: any) => String(h).trim())
+                        .filter(Boolean)
+                        .map((h: string) => (h.startsWith('#') ? h : `#${h}`))
+                );
+            }
+            toast.success(`Imported ${planned.length} story slides from YouTube! Edit freely before generating.`);
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not import YouTube video right now.');
+        } finally {
+            setIsImportingYt(false);
+        }
+    };
+
     const handleDraftFromIdea = async () => {
         if (isDrafting || isGenerating) return;
         if (!topic.trim()) {
             toast.warning('Write your idea in the box above first, then click Draft Slides.');
+            return;
+        }
+        if (/(?:youtube\.com|youtu\.be)/i.test(topic.trim())) {
+            await handleImportYouTubeToCarousel(topic.trim());
             return;
         }
         setIsDrafting(true);
@@ -558,7 +665,9 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
     ): Promise<ImageAsset> => {
         const useAnchor = lockStyleToSlide1 && s.slideNumber > 1 && slide1Anchor !== null;
         const refRules = useAnchor
-            ? ` [REF_COPY_RULES: Copy ONLY the exact typography font family, text placement/box style, color palette, lighting grade, and visual layout grid from Slide 1 so this entire carousel looks like one cohesive professionally designed deck. DO NOT copy Slide 1's scene, pose, camera angle, or wording — create this slide's fresh visual scene and render ONLY this slide's exact headline & subtext.]`
+            ? liveEditableText
+                ? ` [REF_COPY_RULES: Copy ONLY the exact color palette, lighting grade, photography look, and visual mood from Slide 1 so all slides look like one cohesive deck. DO NOT copy Slide 1's scene, pose, or camera angle — create this slide's fresh text-free visual scene.]`
+                : ` [REF_COPY_RULES: Copy ONLY the exact typography font family, text placement/box style, color palette, lighting grade, and visual layout grid from Slide 1 so this entire carousel looks like one cohesive professionally designed deck. DO NOT copy Slide 1's scene, pose, camera angle, or wording — create this slide's fresh visual scene and render ONLY this slide's exact headline & subtext.]`
             : '';
         const slidePhotos: ImageAsset[] = s.customPhoto
             ? [s.customPhoto, ...selectedPhotos.filter((p) => p.id !== s.customPhoto?.id)]
@@ -566,6 +675,14 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
         const customPhotoHint = s.customPhoto
             ? ' Design this slide cleanly around the attached uploaded real photo while preserving its subject, face, and outfit authentically.'
             : '';
+
+        const negativeSpaceZone =
+            textPosition === 'top' ? 'upper third' : textPosition === 'center' ? 'center area' : 'lower third';
+        const textModeDirective = liveEditableText
+            ? templateId === 'clean_card'
+                ? 'Render ONLY pure, text-free editorial photography (ZERO text, ZERO words, ZERO letters anywhere on the image).'
+                : `Render ONLY pure, text-free photography (STRICTLY ZERO text, ZERO letters, ZERO watermarks anywhere on the image) with clean uncluttered negative space in the ${negativeSpaceZone} so crisp headline typography can be placed cleanly over it.`
+            : 'Crisp typo-free high-contrast typography';
 
         const results = await generateDesign(
             ai,
@@ -581,19 +698,19 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
             null,
             `Slide ${s.slideNumber}/${totalCount} (${s.role}) of a cohesive ${selectedFormat.label} carousel about "${topicLabel}".`,
             {
-                headline: s.headline,
+                headline: liveEditableText ? '' : s.headline,
                 headlineFont: selectedTemplate.headlineFont,
                 headlineSize: 52,
                 headlineWeight: 'bold',
                 headlineItalic: false,
                 headlineColor: selectedTemplate.headlineColor,
-                subheadline: s.subtext,
+                subheadline: liveEditableText ? '' : s.subtext,
                 subheadlineFont: 'Inter',
                 subheadlineSize: 24,
                 subheadlineWeight: 'normal',
                 subheadlineItalic: false,
                 subheadlineColor: selectedTemplate.subtextColor,
-                body: `CAROUSEL SLIDE ${s.slideNumber} OF ${totalCount} (${s.role}) for ${selectedFormat.label} about "${topicLabel}". VISUAL TEMPLATE: ${selectedTemplate.directive} Visual scene: ${s.visualScene}.${customPhotoHint}${isReload ? ` Fresh composition variation #${Date.now() % 97}.` : ''} Crisp typo-free high-contrast typography, 100% real face & physique lock.${refRules}`,
+                body: `CAROUSEL SLIDE ${s.slideNumber} OF ${totalCount} (${s.role}) for ${selectedFormat.label} about "${topicLabel}". VISUAL TEMPLATE: ${selectedTemplate.directive} Visual scene: ${s.visualScene}.${customPhotoHint}${isReload ? ` Fresh composition variation #${Date.now() % 97}.` : ''} ${textModeDirective}, 100% real face & physique lock.${refRules}`,
                 author: '',
             },
             'improve',
@@ -606,19 +723,21 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
             throw new Error('Slide generation returned no image.');
         }
 
-        // Automatic free silent Vision QA + text fix if headline/subtext clipped or misspelled
-        const qa = await auditCarouselSlide(img, s.headline, s.subtext);
-        if (!qa.passed) {
-            try {
-                const exactH = s.headline.trim();
-                const exactSub = s.subtext.trim();
-                const fixPrompt = `SURGICAL TEXT-ONLY FIX: Keep 100% of the photograph, person's face, pose, lighting, background, and layout IDENTICAL. Fix ONLY the overlaid typography (${qa.reason || 'spelling/legibility'}) so every word is 100% accurately spelled with generous margins:\n- Exact Headline: "${exactH}"${exactSub ? `\n- Exact Subtext: "${exactSub}"` : ''}`;
-                const fixed = await editImage(ai, img, fixPrompt, null);
-                if (fixed?.url) {
-                    img = fixed;
+        // Automatic free silent Vision QA + text fix only when typography is AI-baked (Live Editable Text has 0% typo risk)
+        if (!liveEditableText) {
+            const qa = await auditCarouselSlide(img, s.headline, s.subtext);
+            if (!qa.passed) {
+                try {
+                    const exactH = s.headline.trim();
+                    const exactSub = s.subtext.trim();
+                    const fixPrompt = `SURGICAL TEXT-ONLY FIX: Keep 100% of the photograph, person's face, pose, lighting, background, and layout IDENTICAL. Fix ONLY the overlaid typography (${qa.reason || 'spelling/legibility'}) so every word is 100% accurately spelled with generous margins:\n- Exact Headline: "${exactH}"${exactSub ? `\n- Exact Subtext: "${exactSub}"` : ''}`;
+                    const fixed = await editImage(ai, img, fixPrompt, null);
+                    if (fixed?.url) {
+                        img = fixed;
+                    }
+                } catch {
+                    // Keep initial slide if free silent fix fails
                 }
-            } catch {
-                // Keep initial slide if free silent fix fails
             }
         }
 
@@ -756,7 +875,7 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                         topicLabel,
                         false
                     );
-                    workingSlides[idx] = { ...s, image: img, error: undefined };
+                    workingSlides[idx] = { ...s, image: img, error: undefined, hasLiveOverlay: liveEditableText };
                     if (idx === 0) {
                         slide1AnchorImage = img;
                         setActiveSlideIdx(0);
@@ -847,7 +966,9 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                 topic.trim() || target.headline,
                 true
             );
-            setSlides((prev) => prev.map((s, i) => (i === idx ? { ...s, image: img, error: undefined } : s)));
+            setSlides((prev) =>
+                prev.map((s, i) => (i === idx ? { ...s, image: img, error: undefined, hasLiveOverlay: liveEditableText } : s))
+            );
             if (user) {
                 await deductCredits(user.id, `Reload Carousel Slide ${target.slideNumber}`, cost, {
                     feature: 'carousel_reload',
@@ -916,13 +1037,33 @@ Render ONLY the exact wording above cleanly and legibly.`;
         }
     };
 
+    const resolveExportableSlideUrl = async (s: GeneratedCarouselSlide, total: number): Promise<string> => {
+        if (!s.image?.url) throw new Error('Slide image not ready.');
+        if (!(s.hasLiveOverlay ?? liveEditableText)) {
+            return s.image.url;
+        }
+        return renderCarouselSlideWithOverlay(s.image.url, {
+            headline: s.headline,
+            subtext: s.subtext,
+            templateId,
+            aspectRatio: selectedFormat.aspectRatio,
+            slideNumber: s.slideNumber,
+            totalSlides: total,
+            creatorHandle,
+            showSwipeCue,
+            textPosition,
+            fontScale,
+        });
+    };
+
     const handleExportCurrentSlide = async (preferShare: boolean) => {
         if (!currentSlide?.image || isExporting) return;
         setIsExporting(true);
         try {
             const fullCaption = [caption, hashtags.join(' ')].filter(Boolean).join('\n\n');
+            const exportUrl = await resolveExportableSlideUrl(currentSlide, slides.length);
             const mode = await exportOrShareImage({
-                imageUrl: currentSlide.image.url,
+                imageUrl: exportUrl,
                 filename: `crevo-carousel-slide-${activeSlideIdx + 1}-${Date.now()}.png`,
                 shareText: preferShare ? fullCaption : undefined,
                 preferNativeShare: preferShare,
@@ -937,15 +1078,20 @@ Render ONLY the exact wording above cleanly and legibly.`;
         }
     };
 
-    const handleDownloadAllSlides = async () => {
+    const handleExportDeck = async (postNowMode: boolean) => {
         const ready = slides.filter((s) => s.image?.url);
         if (ready.length === 0 || isExporting) return;
         setIsExporting(true);
         try {
             const fullCaption = [caption, hashtags.join(' ')].filter(Boolean).join('\n\n');
+            if (postNowMode && fullCaption) {
+                await navigator.clipboard?.writeText(fullCaption).catch(() => {});
+            }
+            const total = slides.length;
+            const resolvedUrls = await Promise.all(ready.map((s) => resolveExportableSlideUrl(s, total)));
             const mode = await exportOrShareImages({
-                images: ready.map((s) => ({
-                    imageUrl: s.image!.url,
+                images: ready.map((s, i) => ({
+                    imageUrl: resolvedUrls[i],
                     filename: `slide-${String(s.slideNumber).padStart(2, '0')}.png`,
                 })),
                 zipFilename: `crevo-carousel-${ready.length}-slides-${Date.now()}.zip`,
@@ -953,14 +1099,24 @@ Render ONLY the exact wording above cleanly and legibly.`;
                 captionText: fullCaption || undefined,
             });
             if (mode === 'saved') {
-                notifySavedOnDevice(`Saved all ${ready.length} slides to Gallery`);
+                notifySavedOnDevice(
+                    postNowMode && fullCaption
+                        ? `Caption copied & ${ready.length} slides saved to Gallery`
+                        : `Saved all ${ready.length} slides to Gallery`
+                );
             } else if (mode === 'shared') {
-                toast.success(`Opened share sheet with all ${ready.length} slides!`);
+                toast.success(
+                    postNowMode && fullCaption
+                        ? `Caption copied! Select your ${ready.length} slides to post.`
+                        : `Opened share sheet with all ${ready.length} slides!`
+                );
             } else {
                 toast.success(
-                    ready.length > 1
-                        ? `Downloaded all ${ready.length} slides in one ZIP!`
-                        : 'Downloaded slide!'
+                    postNowMode && fullCaption
+                        ? `Caption copied & downloaded ${ready.length} slides!`
+                        : ready.length > 1
+                          ? `Downloaded all ${ready.length} slides in one ZIP!`
+                          : 'Downloaded slide!'
                 );
             }
         } catch (err: any) {
@@ -1068,6 +1224,23 @@ Render ONLY the exact wording above cleanly and legibly.`;
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                             <button
                                 type="button"
+                                onClick={() => setLiveEditableText((prev) => !prev)}
+                                style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '999px',
+                                    border: liveEditableText ? '1px solid #571c86' : '1px solid #d1d5db',
+                                    background: liveEditableText ? '#f3e8ff' : '#f9fafb',
+                                    color: liveEditableText ? '#571c86' : '#6b7280',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                }}
+                                title="Crisp vector text rendered cleanly over AI photography — edit any word instantly for free with 0% typos"
+                            >
+                                {liveEditableText ? '✍️ Live Editable Text (Free Edits)' : '🎨 AI Baked Text'}
+                            </button>
+                            <button
+                                type="button"
                                 onClick={() => setUseBrandColors((prev) => !prev)}
                                 style={{
                                     padding: '3px 9px',
@@ -1096,7 +1269,7 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                     fontWeight: 700,
                                     cursor: 'pointer',
                                 }}
-                                title="Passes Slide 1 as the visual style anchor so Slides 2–5 match its exact typography, palette, and layout"
+                                title="Passes Slide 1 as the visual style anchor so Slides 2–5 match its exact palette and look"
                             >
                                 {lockStyleToSlide1 ? '🔒 Style Locked to Slide 1' : '🔓 Free Style Per Slide'}
                             </button>
@@ -1274,28 +1447,90 @@ Render ONLY the exact wording above cleanly and legibly.`;
 
                 {/* 3. Topic */}
                 <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '6px', flexWrap: 'wrap' }}>
                         <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151' }}>
                             Carousel Topic
                         </label>
-                        <button
-                            type="button"
-                            onClick={handleSuggestTopic}
-                            disabled={isSuggesting || isGenerating}
-                            style={{
-                                padding: '4px 10px',
-                                borderRadius: '999px',
-                                border: '1px solid #d8ccf0',
-                                background: '#faf7ff',
-                                color: '#571c86',
-                                fontSize: '11.5px',
-                                fontWeight: 700,
-                                cursor: isSuggesting ? 'wait' : 'pointer',
-                            }}
-                        >
-                            {isSuggesting ? 'Thinking...' : '✨ Suggest Topic'}
-                        </button>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                onClick={() => handleImportYouTubeToCarousel()}
+                                disabled={isImportingYt || isDrafting || isGenerating}
+                                style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '999px',
+                                    border: '1px solid #fecaca',
+                                    background: '#fef2f2',
+                                    color: '#b91c1c',
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    cursor: isImportingYt ? 'wait' : 'pointer',
+                                }}
+                            >
+                                {isImportingYt ? 'Importing...' : '📺 From YouTube'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleSuggestTopic}
+                                disabled={isSuggesting || isGenerating}
+                                style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '999px',
+                                    border: '1px solid #d8ccf0',
+                                    background: '#faf7ff',
+                                    color: '#571c86',
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    cursor: isSuggesting ? 'wait' : 'pointer',
+                                }}
+                            >
+                                {isSuggesting ? 'Thinking...' : '✨ Suggest Topic'}
+                            </button>
+                        </div>
                     </div>
+                    {showYtImportBox && (
+                        <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', alignItems: 'center' }}>
+                            <input
+                                type="url"
+                                value={ytImportUrl}
+                                onChange={(e) => setYtImportUrl(e.target.value)}
+                                placeholder="Paste YouTube video link..."
+                                style={{
+                                    flex: 1,
+                                    padding: '8px 10px',
+                                    borderRadius: '9px',
+                                    border: '1.5px solid #d8ccf0',
+                                    fontSize: '12.5px',
+                                    color: '#111827',
+                                }}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => handleImportYouTubeToCarousel(ytImportUrl)}
+                                disabled={isImportingYt || !ytImportUrl.trim()}
+                                style={{
+                                    padding: '8px 12px',
+                                    borderRadius: '9px',
+                                    border: 'none',
+                                    background: '#b91c1c',
+                                    color: '#ffffff',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: isImportingYt ? 'wait' : 'pointer',
+                                    whiteSpace: 'nowrap',
+                                }}
+                            >
+                                {isImportingYt ? 'Pulling...' : 'Pull Slides'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setShowYtImportBox(false)}
+                                style={{ border: 'none', background: 'transparent', color: '#6b7280', fontSize: '16px', cursor: 'pointer', padding: '0 4px' }}
+                            >
+                                ×
+                            </button>
+                        </div>
+                    )}
                     <textarea
                         value={topic}
                         onChange={(e) => setTopic(e.target.value)}
@@ -1609,14 +1844,14 @@ Render ONLY the exact wording above cleanly and legibly.`;
                             </button>
                             <button
                                 type="button"
-                                onClick={handleDownloadAllSlides}
+                                onClick={() => handleExportDeck(false)}
                                 disabled={isExporting}
                                 style={{
                                     padding: '6px 12px',
                                     borderRadius: '8px',
-                                    border: 'none',
-                                    background: '#571c86',
-                                    color: '#ffffff',
+                                    border: '1px solid #d8ccf0',
+                                    background: '#ffffff',
+                                    color: '#571c86',
                                     fontSize: '12px',
                                     fontWeight: 700,
                                     cursor: isExporting ? 'wait' : 'pointer',
@@ -1625,8 +1860,25 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                 {isExporting
                                     ? 'Preparing...'
                                     : isNativeApp()
-                                      ? `💾 Export All (${slides.filter((s) => s.image).length})`
-                                      : `📦 Download All (${slides.filter((s) => s.image).length})`}
+                                      ? `💾 Save All (${slides.filter((s) => s.image).length})`
+                                      : `📦 ZIP (${slides.filter((s) => s.image).length})`}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleExportDeck(true)}
+                                disabled={isExporting}
+                                style={{
+                                    padding: '6px 12px',
+                                    borderRadius: '8px',
+                                    border: 'none',
+                                    background: 'linear-gradient(135deg, #571c86 0%, #9333ea 100%)',
+                                    color: '#ffffff',
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    cursor: isExporting ? 'wait' : 'pointer',
+                                }}
+                            >
+                                {isExporting ? 'Preparing...' : '📲 Post Carousel'}
                             </button>
                         </div>
                     )}
@@ -1697,11 +1949,146 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                     </p>
                                 </div>
                             ) : currentSlide?.image ? (
-                                <img
-                                    src={currentSlide.image.url}
-                                    alt={`Slide ${currentSlide.slideNumber}`}
-                                    style={{ width: '100%', maxHeight: '460px', objectFit: 'contain', display: 'block' }}
-                                />
+                                (() => {
+                                    const showLive = currentSlide.hasLiveOverlay ?? liveEditableText;
+                                    const theme = getOverlayThemeSpec(templateId);
+                                    const ratioCss = selectedFormat.aspectRatio.replace(':', ' / ');
+                                    const cleanHandle = creatorHandle.trim()
+                                        ? creatorHandle.trim().startsWith('@')
+                                            ? creatorHandle.trim()
+                                            : `@${creatorHandle.trim()}`
+                                        : '';
+                                    if (!showLive) {
+                                        return (
+                                            <img
+                                                src={currentSlide.image.url}
+                                                alt={`Slide ${currentSlide.slideNumber}`}
+                                                style={{ width: '100%', maxHeight: '460px', objectFit: 'contain', display: 'block' }}
+                                            />
+                                        );
+                                    }
+                                    if (theme.isLightCard) {
+                                        return (
+                                            <div
+                                                style={{
+                                                    position: 'relative',
+                                                    width: '100%',
+                                                    maxWidth: '400px',
+                                                    aspectRatio: ratioCss,
+                                                    background: '#FAFAF7',
+                                                    padding: '26px 22px 14px',
+                                                    boxSizing: 'border-box',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    justifyContent: 'space-between',
+                                                    gap: '10px',
+                                                }}
+                                            >
+                                                {slides.length > 1 && (
+                                                    <span style={{ position: 'absolute', top: '12px', right: '14px', padding: '2px 9px', borderRadius: '999px', background: 'rgba(17,24,39,0.85)', color: '#fff', fontSize: '10.5px', fontWeight: 700 }}>
+                                                        {currentSlide.slideNumber} / {slides.length}
+                                                    </span>
+                                                )}
+                                                <div style={{ paddingTop: '6px' }}>
+                                                    {currentSlide.headline && (
+                                                        <div style={{ fontFamily: theme.fontFamily, fontWeight: 800, fontSize: `${Math.round(19 * fontScale)}px`, lineHeight: 1.15, color: theme.headlineColor }}>
+                                                            {currentSlide.headline}
+                                                        </div>
+                                                    )}
+                                                    {currentSlide.subtext && (
+                                                        <div style={{ marginTop: '6px', fontSize: `${Math.round(11.5 * fontScale)}px`, fontWeight: 500, lineHeight: 1.35, color: theme.subtextColor }}>
+                                                            {currentSlide.subtext}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div style={{ flex: 1, minHeight: 0, borderRadius: '12px', overflow: 'hidden', border: '1px solid rgba(17,24,39,0.08)' }}>
+                                                    <img
+                                                        src={currentSlide.image.url}
+                                                        alt={`Slide ${currentSlide.slideNumber}`}
+                                                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                                    />
+                                                </div>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '16px', fontSize: '10.5px', fontWeight: 700 }}>
+                                                    <span style={{ color: 'rgba(17,24,39,0.72)' }}>{cleanHandle}</span>
+                                                    {showSwipeCue && currentSlide.slideNumber < slides.length && (
+                                                        <span style={{ padding: '2px 8px', borderRadius: '999px', background: 'rgba(87,28,134,0.12)', color: '#571c86', fontWeight: 800 }}>
+                                                            Swipe →
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    }
+                                    return (
+                                        <div
+                                            style={{
+                                                position: 'relative',
+                                                width: '100%',
+                                                maxWidth: selectedFormat.aspectRatio === '9:16' ? '275px' : '420px',
+                                                aspectRatio: ratioCss,
+                                                overflow: 'hidden',
+                                                background: '#09090b',
+                                            }}
+                                        >
+                                            <img
+                                                src={currentSlide.image.url}
+                                                alt={`Slide ${currentSlide.slideNumber}`}
+                                                style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 28%', display: 'block' }}
+                                            />
+                                            <div
+                                                style={{
+                                                    position: 'absolute',
+                                                    inset: 0,
+                                                    background:
+                                                        textPosition === 'top'
+                                                            ? `linear-gradient(180deg, rgba(${theme.scrimRgb},0.84) 0%, rgba(${theme.scrimRgb},0.48) 38%, rgba(${theme.scrimRgb},0) 65%, rgba(${theme.scrimRgb},0.68) 100%)`
+                                                            : textPosition === 'center'
+                                                              ? `linear-gradient(180deg, rgba(${theme.scrimRgb},0.2) 0%, rgba(${theme.scrimRgb},0.65) 45%, rgba(${theme.scrimRgb},0.65) 65%, rgba(${theme.scrimRgb},0.72) 100%)`
+                                                              : `linear-gradient(180deg, rgba(${theme.scrimRgb},0) 35%, rgba(${theme.scrimRgb},0.45) 62%, rgba(${theme.scrimRgb},0.88) 100%)`,
+                                                    pointerEvents: 'none',
+                                                }}
+                                            />
+                                            {slides.length > 1 && (
+                                                <span style={{ position: 'absolute', top: '12px', right: '14px', padding: '3px 9px', borderRadius: '999px', background: 'rgba(15,10,26,0.58)', border: '1px solid rgba(255,255,255,0.25)', color: '#ffffff', fontSize: '10.5px', fontWeight: 700, pointerEvents: 'none' }}>
+                                                    {currentSlide.slideNumber} / {slides.length}
+                                                </span>
+                                            )}
+                                            <div
+                                                style={{
+                                                    position: 'absolute',
+                                                    left: '18px',
+                                                    right: '18px',
+                                                    ...(textPosition === 'top'
+                                                        ? { top: '34px' }
+                                                        : textPosition === 'center'
+                                                          ? { top: '50%', transform: 'translateY(-50%)' }
+                                                          : { bottom: '38px' }),
+                                                    pointerEvents: 'none',
+                                                    textShadow: '0 2px 10px rgba(0,0,0,0.65)',
+                                                }}
+                                            >
+                                                {currentSlide.headline && (
+                                                    <div style={{ fontFamily: theme.fontFamily, fontWeight: 800, fontSize: `${Math.round(19 * fontScale)}px`, lineHeight: 1.15, color: theme.headlineColor }}>
+                                                        {currentSlide.headline}
+                                                    </div>
+                                                )}
+                                                {currentSlide.subtext && (
+                                                    <div style={{ marginTop: '5px', fontSize: `${Math.round(11.5 * fontScale)}px`, fontWeight: 600, lineHeight: 1.32, color: theme.subtextColor }}>
+                                                        {currentSlide.subtext}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <div style={{ position: 'absolute', left: '18px', right: '18px', bottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10.5px', fontWeight: 700, pointerEvents: 'none' }}>
+                                                <span style={{ color: 'rgba(255,255,255,0.9)', textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}>{cleanHandle}</span>
+                                                {showSwipeCue && currentSlide.slideNumber < slides.length && (
+                                                    <span style={{ padding: '2px 8px', borderRadius: '999px', background: 'rgba(255,255,255,0.18)', color: '#ffffff', fontWeight: 800 }}>
+                                                        Swipe →
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })()
                             ) : (
                                 <div style={{ padding: '40px 20px', textAlign: 'center', color: '#e9d5ff' }}>
                                     {currentSlide?.error ? (
@@ -1809,7 +2196,7 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                         Slide {currentSlide.slideNumber} · Tweak Text, Fix Typos or Reload
                                     </span>
                                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                                        {currentSlide.image && (
+                                        {currentSlide.image && !(currentSlide.hasLiveOverlay ?? liveEditableText) && (
                                             <button
                                                 type="button"
                                                 onClick={() => handleFixSlideText(activeSlideIdx)}
@@ -1880,6 +2267,69 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                         background: '#ffffff',
                                     }}
                                 />
+                                {(currentSlide.hasLiveOverlay ?? liveEditableText) && (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', paddingTop: '4px' }}>
+                                        <input
+                                            type="text"
+                                            value={creatorHandle}
+                                            onChange={(e) => setCreatorHandle(e.target.value)}
+                                            placeholder="@yourhandle"
+                                            style={{
+                                                width: '112px',
+                                                padding: '4px 8px',
+                                                borderRadius: '7px',
+                                                border: '1px solid #d8ccf0',
+                                                fontSize: '11px',
+                                                color: '#111827',
+                                                background: '#ffffff',
+                                            }}
+                                        />
+                                        {templateId !== 'clean_card' && (
+                                            <div style={{ display: 'inline-flex', borderRadius: '7px', overflow: 'hidden', border: '1px solid #d8ccf0' }}>
+                                                {(['bottom', 'center', 'top'] as const).map((pos) => (
+                                                    <button
+                                                        key={pos}
+                                                        type="button"
+                                                        onClick={() => setTextPosition(pos)}
+                                                        style={{
+                                                            padding: '4px 7px',
+                                                            border: 'none',
+                                                            background: textPosition === pos ? '#571c86' : '#ffffff',
+                                                            color: textPosition === pos ? '#ffffff' : '#4b5563',
+                                                            fontSize: '10.5px',
+                                                            fontWeight: 700,
+                                                            cursor: 'pointer',
+                                                            textTransform: 'capitalize',
+                                                        }}
+                                                    >
+                                                        {pos}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#ffffff', border: '1px solid #d8ccf0', borderRadius: '7px', padding: '2px 6px' }}>
+                                            <button type="button" onClick={() => setFontScale((s) => Math.max(0.8, Number((s - 0.1).toFixed(2))))} style={{ border: 'none', background: 'transparent', fontWeight: 800, color: '#571c86', cursor: 'pointer', padding: '0 3px' }}>A-</button>
+                                            <span style={{ fontSize: '10.5px', color: '#4b5563', fontWeight: 700 }}>{Math.round(fontScale * 100)}%</span>
+                                            <button type="button" onClick={() => setFontScale((s) => Math.min(1.25, Number((s + 0.1).toFixed(2))))} style={{ border: 'none', background: 'transparent', fontWeight: 800, color: '#571c86', cursor: 'pointer', padding: '0 3px' }}>A+</button>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowSwipeCue((prev) => !prev)}
+                                            style={{
+                                                padding: '4px 8px',
+                                                borderRadius: '7px',
+                                                border: showSwipeCue ? '1px solid #571c86' : '1px solid #d1d5db',
+                                                background: showSwipeCue ? '#f3e8ff' : '#ffffff',
+                                                color: showSwipeCue ? '#571c86' : '#6b7280',
+                                                fontSize: '10.5px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            {showSwipeCue ? '✓ Swipe →' : 'Swipe → Off'}
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         )}
 

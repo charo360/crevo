@@ -1,7 +1,34 @@
 const FAL_RUN_BASE_URL = 'https://fal.run';
 const DEFAULT_FAL_RETOUCH_ENDPOINT = 'microsoft/mai-image-2.7/edit';
+const DEFAULT_FAL_T2I_ENDPOINT = 'microsoft/mai-image-2.7/text-to-image';
 const DEFAULT_FAL_UPSCALE_PRIMARY = 'fal-ai/seedvr/upscale/image';
 const DEFAULT_FAL_UPSCALE_FALLBACK = 'fal-ai/recraft/upscale/crisp';
+
+function mapAspectRatioToFalImageSize(aspectRatio) {
+    if (!aspectRatio) return undefined;
+    const norm = String(aspectRatio).trim();
+    switch (norm) {
+        case '16:9':
+        case '1.91:1':
+            return 'landscape_16_9';
+        case '9:16':
+            return 'portrait_16_9';
+        case '1:1':
+            return 'square_hd';
+        case '4:5':
+            return { width: 896, height: 1120 };
+        case '4:3':
+            return 'landscape_4_3';
+        case '3:4':
+            return 'portrait_4_3';
+        case '3:2':
+            return 'landscape_3_2';
+        case '2:3':
+            return 'portrait_3_2';
+        default:
+            return undefined;
+    }
+}
 
 export function isFalModel(model) {
     if (!model || typeof model !== 'string') return false;
@@ -229,27 +256,47 @@ export async function generateWithFal({ model, contents, config = {} }) {
         throw err;
     }
 
-    const endpoint = resolveFalEndpoint(model);
+    const rawModel = typeof model === 'string' ? model.trim() : '';
+    const isAutoMode = !rawModel || /\/auto$|:auto$/i.test(rawModel);
     const { prompt, imageUrls } = extractPromptAndImages(contents, config?.systemInstruction);
 
     if (!prompt) {
-        const err = new Error('A retouch prompt is required for fal.ai.');
+        const err = new Error('A prompt is required for fal.ai image generation.');
         err.status = 400;
         throw err;
     }
-    if (imageUrls.length === 0) {
-        const err = new Error('At least one input image is required for fal.ai image editing.');
-        err.status = 400;
-        throw err;
+
+    let endpoint;
+    if (isAutoMode) {
+        endpoint =
+            imageUrls.length > 0
+                ? process.env.FAL_EDIT_MODEL || DEFAULT_FAL_RETOUCH_ENDPOINT
+                : process.env.FAL_T2I_MODEL || DEFAULT_FAL_T2I_ENDPOINT;
+    } else {
+        endpoint = resolveFalEndpoint(rawModel);
+        if (imageUrls.length === 0 && /\/edit$/i.test(endpoint)) {
+            endpoint = process.env.FAL_T2I_MODEL || DEFAULT_FAL_T2I_ENDPOINT;
+        }
     }
 
     const payload = {
         prompt,
-        image_urls: imageUrls,
-        resolution: process.env.FAL_RETOUCH_RESOLUTION || '1K',
+        resolution: process.env.FAL_IMAGE_RESOLUTION || process.env.FAL_RETOUCH_RESOLUTION || '1K',
         output_format: 'png',
         sync_mode: true,
     };
+
+    if (imageUrls.length > 0 && !/text-to-image/i.test(endpoint)) {
+        payload.image_urls = imageUrls;
+    }
+
+    const rawAspectRatio = config?.aspectRatio || config?.imageConfig?.aspectRatio;
+    if ((isAutoMode || imageUrls.length === 0) && rawAspectRatio) {
+        const mappedSize = mapAspectRatioToFalImageSize(rawAspectRatio);
+        if (mappedSize) {
+            payload.image_size = mappedSize;
+        }
+    }
 
     const data = await postFalJson(endpoint, payload, apiKey, 95000);
     const firstImage = Array.isArray(data?.images) ? data.images[0] : data?.image;

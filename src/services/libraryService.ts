@@ -23,16 +23,21 @@ export async function saveImageToLibrary(params: {
     title?: string;
     platform?: string;
     aspectRatio?: string;
-}): Promise<void> {
+}): Promise<{ id: string; file_url: string } | null> {
     const token = getAuthToken();
-    if (!token || !params.dataUrl?.startsWith('data:image/')) return;
+    if (!token || !params.dataUrl?.startsWith('data:image/')) return null;
     try {
-        await apiRequest('/api/library/save-image', {
+        const res = await apiRequest<{ id: string }>('/api/library/save-image', {
             method: 'POST',
             body: JSON.stringify(params),
         });
+        if (res?.id) {
+            return { id: res.id, file_url: `/api/library/file/${res.id}` };
+        }
+        return null;
     } catch (err) {
         console.warn('Background library image save skipped:', err);
+        return null;
     }
 }
 
@@ -74,4 +79,40 @@ export function getAuthedLibraryFileUrl(fileUrl: string): string {
     if (!token) return `${API_BASE}${fileUrl}`;
     const sep = fileUrl.includes('?') ? '&' : '?';
     return `${API_BASE}${fileUrl}${sep}token=${encodeURIComponent(token)}`;
+}
+
+export interface SavedLaunchPackRecord {
+    id: string;
+    topic: string;
+    pack_data: any;
+    repurpose_job_id?: string;
+    created_at: string;
+    expires_at: string;
+}
+
+export async function saveLaunchPack(params: {
+    id?: string;
+    topic: string;
+    pack_data: any;
+    repurpose_job_id?: string;
+}): Promise<{ id: string; created_at?: string; expires_at?: string } | null> {
+    const token = getAuthToken();
+    if (!token) return null;
+    try {
+        return await apiRequest('/api/launch-packs', {
+            method: 'POST',
+            body: JSON.stringify(params),
+        });
+    } catch (err) {
+        console.warn('Background launch pack save skipped:', err);
+        return null;
+    }
+}
+
+export async function fetchLaunchPacks(): Promise<{ packs: SavedLaunchPackRecord[] }> {
+    return apiRequest('/api/launch-packs');
+}
+
+export async function deleteLaunchPack(id: string): Promise<void> {
+    await apiRequest(`/api/launch-packs/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

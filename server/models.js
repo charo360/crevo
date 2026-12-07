@@ -388,8 +388,24 @@ export const NewsletterSubscriber =
     mongoose.models.NewsletterSubscriber || mongoose.model('NewsletterSubscriber', newsletterSubscriberSchema);
 export const FreeTrialUsage =
     mongoose.models.FreeTrialUsage || mongoose.model('FreeTrialUsage', freeTrialUsageSchema);
+const launchPackSchema = new mongoose.Schema(
+    {
+        user_id: { type: String, required: true, index: true },
+        topic: { type: String, default: 'Untitled Launch Pack' },
+        pack_data: { type: mongoose.Schema.Types.Mixed, required: true },
+        repurpose_job_id: { type: String, default: '' },
+        expires_at: { type: Date, required: true, index: { expireAfterSeconds: 0 } },
+    },
+    {
+        timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+    }
+);
+launchPackSchema.index({ user_id: 1, created_at: -1 });
+
 export const UserWork =
     mongoose.models.UserWork || mongoose.model('UserWork', userWorkSchema);
+export const LaunchPack =
+    mongoose.models.LaunchPack || mongoose.model('LaunchPack', launchPackSchema);
 export const AffiliateClick =
     mongoose.models.AffiliateClick || mongoose.model('AffiliateClick', affiliateClickSchema);
 export const AffiliateCommission =
