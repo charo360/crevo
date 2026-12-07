@@ -249,8 +249,16 @@ export async function generateWithOpenRouter({ model, contents, config = {} }) {
         payload.temperature = config.temperature;
     }
 
-    const sendOpenRouterRequest = async (targetModel) => {
-        const reqPayload = { ...payload, model: targetModel };
+    const requestedMaxTokens = Number(config?.maxOutputTokens || config?.max_tokens || 0);
+    if (Number.isFinite(requestedMaxTokens) && requestedMaxTokens > 0) {
+        payload.max_tokens = Math.min(Math.floor(requestedMaxTokens), 16384);
+    } else if (!isImageRequest) {
+        // Prevent OpenRouter from reserving the model's entire 65k+ output window against credit balance
+        payload.max_tokens = 4096;
+    }
+
+    const sendOpenRouterRequest = async (targetModel, overrides = {}) => {
+        const reqPayload = { ...payload, ...overrides, model: targetModel };
         const resp = await fetch(OPENROUTER_API_URL, {
             method: 'POST',
             headers: {
@@ -295,6 +303,14 @@ export async function generateWithOpenRouter({ model, contents, config = {} }) {
     let activeModel = resolvedModel;
     let { resp: response, raw: rawText, parsed: data } = await sendOpenRouterRequest(activeModel);
 
+    // If OpenRouter rejects with 402 due to max_tokens cost reservation, retry with smaller budget + cheaper flash-lite model
+    if (!isImageRequest && response.status === 402) {
+        const cheaperTextModel = process.env.OPENROUTER_TEXT_FALLBACK_MODEL || DEFAULT_MODELS.TEXT_FALLBACK;
+        console.warn(`OpenRouter 402 on ${activeModel} (${data?.error?.message || 'credit limit'}); retrying with ${cheaperTextModel} & max_tokens=1500...`);
+        activeModel = cheaperTextModel;
+        ({ resp: response, raw: rawText, parsed: data } = await sendOpenRouterRequest(activeModel, { max_tokens: 1500 }));
+    }
+
     // If a Google Gemini vision/text request is false-positive blocked (e.g. "Gemini blocked the request: OTHER"),
     // transparently fall back to a non-Google vision/JSON model (openai/gpt-4o-mini) so Analyze Style & Clips keep working.
     if (!isImageRequest && isProviderBlockOrTransient(response, data, rawText)) {
@@ -312,6 +328,12 @@ export async function generateWithOpenRouter({ model, contents, config = {} }) {
             data?.message ||
             rawText ||
             `OpenRouter request failed with status ${response.status}`;
+        if (response.status === 402) {
+            console.error('OpenRouter billing/credit 402:', message);
+            const err = new Error('AI assistant is temporarily unavailable. Please try again in a moment.');
+            err.status = 503;
+            throw err;
+        }
         const err = new Error(message);
         err.status = response.status;
         throw err;
