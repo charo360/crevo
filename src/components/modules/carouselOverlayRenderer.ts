@@ -1,4 +1,4 @@
-export type CarouselAspectRatio = '4:5' | '9:16' | '1:1';
+export type CarouselAspectRatio = '4:5' | '9:16' | '1:1' | '16:9';
 export type CarouselTextPosition = 'bottom' | 'top' | 'center';
 
 export interface CarouselOverlayOptions {
@@ -174,8 +174,16 @@ export async function renderCarouselSlideWithOverlay(
     opts: CarouselOverlayOptions
 ): Promise<string> {
     const img = await loadCanvasImage(imageUrl);
-    const W = 1080;
-    const H = opts.aspectRatio === '9:16' ? 1920 : opts.aspectRatio === '1:1' ? 1080 : 1350;
+    const isWide = opts.aspectRatio === '16:9';
+    const W = isWide ? 1280 : 1080;
+    const H =
+        opts.aspectRatio === '9:16'
+            ? 1920
+            : opts.aspectRatio === '1:1'
+              ? 1080
+              : isWide
+                ? 720
+                : 1350;
 
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -187,12 +195,12 @@ export async function renderCarouselSlideWithOverlay(
 
     const theme = getOverlayThemeSpec(opts.templateId);
     const scale = Math.max(0.8, Math.min(1.3, opts.fontScale ?? 1));
-    const padX = 76;
+    const padX = isWide ? 72 : 76;
     const maxTextW = W - padX * 2;
-    const footerReserved = opts.aspectRatio === '9:16' ? 130 : 96;
+    const footerReserved = opts.aspectRatio === '9:16' ? 130 : isWide ? 56 : 96;
 
-    const headlinePx = Math.round((opts.aspectRatio === '9:16' ? 66 : 60) * scale);
-    const subtextPx = Math.round((opts.aspectRatio === '9:16' ? 32 : 29) * scale);
+    const headlinePx = Math.round((opts.aspectRatio === '9:16' ? 66 : isWide ? 46 : 60) * scale);
+    const subtextPx = Math.round((opts.aspectRatio === '9:16' ? 32 : isWide ? 24 : 29) * scale);
     const headlineLH = Math.round(headlinePx * 1.15);
     const subtextLH = Math.round(subtextPx * 1.32);
 
@@ -287,10 +295,12 @@ export async function renderCarouselSlideWithOverlay(
 
         const startY =
             opts.textPosition === 'top'
-                ? 135
+                ? isWide
+                    ? 78
+                    : 135
                 : opts.textPosition === 'center'
                   ? Math.round((H - totalTextH) / 2)
-                  : H - footerReserved - 28 - totalTextH;
+                  : H - footerReserved - (isWide ? 18 : 28) - totalTextH;
 
         ctx.save();
         ctx.textBaseline = 'top';

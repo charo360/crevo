@@ -49,6 +49,7 @@ export interface TextState {
     subheadlineItalic: boolean;
     subheadlineColor: string;
     author: string;
+    body?: string;
 }
 
 export interface ColorsState {

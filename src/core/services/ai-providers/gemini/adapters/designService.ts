@@ -884,23 +884,31 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                 };
 
                 const imageModelType = isRetouchDirect ? 'RETOUCH_IMAGE' : 'IMAGE';
-                const generateOnce = (promptText: string) =>
-                    callWithFallback(
+                const primaryModelId = getModelWithFallback(imageModelType, false);
+                const runPrimary = (promptText: string) =>
+                    retryWithBackoff(
                         () =>
-                            retryWithBackoff(
-                                () =>
-                                    ai.models.generateContent({
-                                        model: getModelWithFallback(imageModelType, false),
-                                        contents: { parts: [...allImageParts, { text: promptText }] },
-                                        config: imageConfig as any,
-                                    }),
-                                {
-                                    maxRetries: isRetouchDirect ? 1 : 2,
-                                    initialDelayMs: 2000,
-                                    retryableErrors: (error: any) =>
-                                        !error?.status || error.status === 429 || (error.status >= 500 && error.status < 600),
-                                }
-                            ),
+                            ai.models.generateContent({
+                                model: primaryModelId,
+                                contents: { parts: [...allImageParts, { text: promptText }] },
+                                config: imageConfig as any,
+                            }),
+                        {
+                            maxRetries: 1,
+                            initialDelayMs: 1500,
+                            retryableErrors: (error: any) =>
+                                !error?.status || error.status === 429 || (error.status >= 500 && error.status < 600),
+                        }
+                    );
+
+                const generateOnce = async (promptText: string) => {
+                    // Server already handles full fal (MAI -> nano-banana-2 -> OpenRouter) fallback for fal:* models,
+                    // so avoid a second duplicate client-side fallback loop on 400/402/422 or fal:* routes.
+                    if (primaryModelId.startsWith('fal:')) {
+                        return runPrimary(promptText);
+                    }
+                    return callWithFallback(
+                        () => runPrimary(promptText),
                         () =>
                             retryWithBackoff(
                                 () =>
@@ -910,14 +918,15 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                                         config: imageConfig as any,
                                     }),
                                 {
-                                    maxRetries: 2,
-                                    initialDelayMs: 2000,
+                                    maxRetries: 1,
+                                    initialDelayMs: 1500,
                                     retryableErrors: (error: any) =>
                                         !error?.status || error.status === 429 || (error.status >= 500 && error.status < 600),
                                 }
                             ),
                         'Failed to generate design variation'
                     );
+                };
 
                 let response = await generateOnce(variationPrompt);
 

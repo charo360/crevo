@@ -23,6 +23,12 @@ import { saveImageToLibrary } from '../../services/libraryService';
 import { consumeSharedText, exportOrShareImage, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 import { CarouselBuilder } from './CarouselBuilder';
 import {
+    CarouselAspectRatio,
+    CarouselTextPosition,
+    getOverlayThemeSpec,
+    renderCarouselSlideWithOverlay,
+} from './carouselOverlayRenderer';
+import {
     PhotoFinishBar,
     PhotoFinishState,
     DEFAULT_PHOTO_FINISH,
@@ -442,6 +448,23 @@ function extractTextFromAiResponse(res: any): string {
     return typeof res?.text === 'string' ? res.text.trim() : '';
 }
 
+function mapDailyStyleToOverlayTemplate(styleId: string): string {
+    switch (styleId) {
+        case 'magazine':
+            return 'magazine';
+        case 'bold_viral':
+            return 'viral_pop';
+        case 'luxury_minimal':
+            return 'dark_luxury';
+        case 'frosted_glass':
+            return 'clean_card';
+        case 'editorial_quote':
+        case 'auto':
+        default:
+            return 'editorial_photo';
+    }
+}
+
 export const DailyPostView: FC<DailyPostViewProps> = ({
     ai,
     savedCharacters,
@@ -471,6 +494,10 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [topic, setTopic] = useState<string>('');
     const [headlineOnImage, setHeadlineOnImage] = useState<string>('');
     const [textDesignStyleId, setTextDesignStyleId] = useState<string>('auto');
+    const [liveTextOverlay, setLiveTextOverlay] = useState<boolean>(true);
+    const [overlayPosition, setOverlayPosition] = useState<CarouselTextPosition>('bottom');
+    const [overlayFontScale, setOverlayFontScale] = useState<number>(1);
+    const [createBestOfTwo, setCreateBestOfTwo] = useState<boolean>(false);
     const [includeLogo, setIncludeLogo] = useState<boolean>(false);
     const [useBrandColors, setUseBrandColors] = useState<boolean>(false);
     const [attachedImages, setAttachedImages] = useState<ImageAsset[]>([]);
@@ -1222,6 +1249,7 @@ Return STRICT JSON only:
         if (isGenerating) return;
         const cleanTopic = topic.trim();
         const cleanHeadline = headlineOnImage.trim();
+        const useLiveOverlay = dailyMode === 'create' && liveTextOverlay && cleanHeadline.length > 0;
 
         if (dailyMode === 'retouch') {
             if (!retouchPhoto) {
@@ -1237,7 +1265,10 @@ Return STRICT JSON only:
             return;
         }
 
-        const requiredCredits = CREDIT_COSTS.DESIGN_PER_VARIATION;
+        const requiredCredits =
+            dailyMode === 'create' && createBestOfTwo
+                ? 2 * CREDIT_COSTS.DESIGN_PER_VARIATION
+                : CREDIT_COSTS.DESIGN_PER_VARIATION;
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
@@ -1381,9 +1412,11 @@ Return STRICT JSON only:
                         ? `EXACT PHOTOGRAPHY SHOT SHEET TO FOLLOW: ${extractedShotSheet}${outfitGuard} `
                         : ''
                 }Topic & scene: ${cleanTopic || cleanHeadline || 'Create a brand-new real-camera photograph of the Primary Subject following the shot sheet above'}.${createTouchDirective} ${
-                    cleanHeadline
-                        ? `Render ONLY this clean, readable headline on the graphic: "${cleanHeadline}".`
-                        : 'Do NOT render any text overlay on the image — make it a clean, authentic, photo-only social post.'
+                    useLiveOverlay
+                        ? `Do NOT render any text, letters, or typography on the image — generate a clean, text-free photograph with calm, uncluttered negative space in the ${overlayPosition} area for a crisp headline overlay.`
+                        : cleanHeadline
+                          ? `Render ONLY this clean, readable headline on the graphic: "${cleanHeadline}".`
+                          : 'Do NOT render any text overlay on the image — make it a clean, authentic, photo-only social post.'
                 }`;
                 captionContext = cleanTopic || cleanHeadline || extractedShotSheet.slice(0, 180) || 'Styled social photo';
             }
@@ -1397,7 +1430,7 @@ Return STRICT JSON only:
                 : { url: null, base64: null, mimeType: null, size: 15, opacity: 100, position: 'top-right' };
 
             const postTextState: TextState = {
-                headline: cleanHeadline,
+                headline: useLiveOverlay ? '' : cleanHeadline,
                 headlineFont: 'Montserrat',
                 headlineSize: 64,
                 headlineWeight: 'bold',
@@ -1409,7 +1442,7 @@ Return STRICT JSON only:
                 subheadlineWeight: 'normal',
                 subheadlineItalic: false,
                 subheadlineColor: '#f3f4f6',
-                body: `${bodyPrompt}${cleanHeadline ? ` [TEXT_DESIGN_STYLE: ${selectedTextDesignStyle.directive}]` : ''}`,
+                body: `${bodyPrompt}${!useLiveOverlay && cleanHeadline ? ` [TEXT_DESIGN_STYLE: ${selectedTextDesignStyle.directive}]` : ''}`,
                 author: '',
             };
 
@@ -1551,31 +1584,51 @@ Return STRICT JSON only:
                 setActiveCandidateIdx(winnerIndex);
                 setCandidateScores(scoresList);
             } else {
-                const designResults = await generateDesign(
-                    ai,
-                    imagesForGen,
-                    effectiveLogo,
-                    effectiveColors,
-                    dailyPrefs,
-                    'daily_post',
-                    null,
-                    '',
-                    postTextState,
-                    'improve',
-                    null,
-                    selectedTarget.aspectRatio
+                const candidateCalls = createBestOfTwo ? [0, 1] : [0];
+                const createSettled = await Promise.allSettled(
+                    candidateCalls.map(() =>
+                        generateDesign(
+                            ai,
+                            imagesForGen,
+                            effectiveLogo,
+                            effectiveColors,
+                            dailyPrefs,
+                            'daily_post',
+                            null,
+                            '',
+                            postTextState,
+                            'improve',
+                            null,
+                            selectedTarget.aspectRatio
+                        )
+                    )
                 );
 
-                const first = designResults?.[0];
-                if (!first?.image?.url) {
-                    throw new Error('No image was returned. Please try again.');
+                const createCandidates: ImageAsset[] = [];
+                createSettled.forEach((outcome, idx) => {
+                    if (outcome.status === 'fulfilled') {
+                        const img = outcome.value?.[0]?.image;
+                        if (img?.url) {
+                            createCandidates.push({
+                                ...img,
+                                id: `${img.id || 'create'}_c${idx}_${Date.now()}`,
+                            });
+                        }
+                    }
+                });
+
+                if (createCandidates.length === 0) {
+                    const firstRejected = createSettled.find((s) => s.status === 'rejected') as
+                        | PromiseRejectedResult
+                        | undefined;
+                    throw new Error(firstRejected?.reason?.message || 'No image was returned. Please try again.');
                 }
 
-                finalImage = first.image;
+                finalImage = createCandidates[0];
                 setGenerationStage('Auditing face likeness, outfit & photo quality...');
                 const audit = await auditGeneratedDailyPost(finalImage, imagesForGen, {
                     mode: dailyMode,
-                    requestedHeadline: cleanHeadline,
+                    requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
                     requestedOutfit: requestedOutfitSummary,
                     sceneSummary: captionContext,
                     requestedTouches: requestedTouchLabels,
@@ -1608,7 +1661,7 @@ Return STRICT JSON only:
                             // Only swap in the retry if it actually passes the same audit (never replace with something worse)
                             const retryAudit = await auditGeneratedDailyPost(retryImage, imagesForGen, {
                                 mode: dailyMode,
-                                requestedHeadline: cleanHeadline,
+                                requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
                                 requestedOutfit: requestedOutfitSummary,
                                 sceneSummary: captionContext,
                                 requestedTouches: requestedTouchLabels,
@@ -1616,11 +1669,17 @@ Return STRICT JSON only:
                             });
                             if (retryAudit.passed) {
                                 finalImage = retryImage;
+                                createCandidates[0] = retryImage;
                             }
                         }
                     } catch (retryErr) {
                         console.warn('Quality audit auto-retry skipped, keeping initial image:', retryErr);
                     }
+                }
+
+                if (createCandidates.length > 1) {
+                    setRetouchCandidates(createCandidates);
+                    setActiveCandidateIdx(0);
                 }
             }
 
@@ -1641,8 +1700,11 @@ Return STRICT JSON only:
                     aspectRatio: selectedTarget.aspectRatio,
                 });
                 await refreshCredits();
+                const savedUrl = useLiveOverlay
+                    ? await buildExportDataUrl(finalImage.url, DEFAULT_PHOTO_FINISH).catch(() => finalImage.url)
+                    : finalImage.url;
                 saveImageToLibrary({
-                    dataUrl: finalImage.url,
+                    dataUrl: savedUrl,
                     type: 'thumbnail',
                     platform: 'daily_post',
                     title: cleanHeadline || captionContext.slice(0, 60) || actionTitle,
@@ -1763,10 +1825,31 @@ Return STRICT JSON only:
         }
     };
 
+    const overlayTemplateId = mapDailyStyleToOverlayTemplate(textDesignStyleId);
+
+    const buildExportDataUrl = async (baseUrl: string, finishOverride?: PhotoFinishState): Promise<string> => {
+        const finished = await renderFinishedImageDataUrl(baseUrl, finishOverride ?? photoFinish);
+        if (dailyMode === 'create' && liveTextOverlay && headlineOnImage.trim()) {
+            return renderCarouselSlideWithOverlay(finished, {
+                headline: headlineOnImage.trim(),
+                subtext: '',
+                templateId: overlayTemplateId,
+                aspectRatio: selectedTarget.aspectRatio as CarouselAspectRatio,
+                slideNumber: 1,
+                totalSlides: 1,
+                creatorHandle: '',
+                showSwipeCue: false,
+                textPosition: overlayPosition,
+                fontScale: overlayFontScale,
+            });
+        }
+        return finished;
+    };
+
     const handleDownloadImage = async () => {
         if (!generatedImageUrl) return;
         try {
-            const finalUrl = await renderFinishedImageDataUrl(generatedImageUrl, photoFinish);
+            const finalUrl = await buildExportDataUrl(generatedImageUrl);
             const mode = await exportOrShareImage({
                 imageUrl: finalUrl,
                 filename: `crevo-daily-post-${selectedTarget.id}-${Date.now()}.png`,
@@ -1783,7 +1866,7 @@ Return STRICT JSON only:
         if (!generatedImageUrl || isSharingImage) return;
         setIsSharingImage(true);
         try {
-            const finalUrl = await renderFinishedImageDataUrl(generatedImageUrl, photoFinish);
+            const finalUrl = await buildExportDataUrl(generatedImageUrl);
             const fullCaption = [caption.trim(), hashtags.join(' ')].filter(Boolean).join('\n\n');
             await exportOrShareImage({
                 imageUrl: finalUrl,
@@ -2578,7 +2661,42 @@ Return STRICT JSON only:
                                 }}
                             />
                             {headlineOnImage.trim().length > 0 && (
-                                <div style={{ marginTop: '8px' }}>
+                                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLiveTextOverlay(true)}
+                                            style={{
+                                                padding: '5px 10px',
+                                                borderRadius: '8px',
+                                                border: liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                background: liveTextOverlay ? '#faf5ff' : '#ffffff',
+                                                color: liveTextOverlay ? '#571c86' : '#4b5563',
+                                                fontSize: '11.5px',
+                                                fontWeight: 800,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            ✨ Live Editable Text (0% typos)
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLiveTextOverlay(false)}
+                                            style={{
+                                                padding: '5px 10px',
+                                                borderRadius: '8px',
+                                                border: !liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                background: !liveTextOverlay ? '#faf5ff' : '#ffffff',
+                                                color: !liveTextOverlay ? '#571c86' : '#4b5563',
+                                                fontSize: '11.5px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            🎨 Bake Into AI Image
+                                        </button>
+                                    </div>
+                                    <div>
                                     <div style={{ fontSize: '11px', fontWeight: 800, color: '#571c86', marginBottom: '5px' }}>
                                         🎨 Text Design Style
                                     </div>
@@ -2605,6 +2723,7 @@ Return STRICT JSON only:
                                                 </button>
                                             );
                                         })}
+                                    </div>
                                     </div>
                                 </div>
                             )}
@@ -2874,6 +2993,34 @@ Return STRICT JSON only:
                             </>
                         )}
 
+                        {dailyMode === 'create' && (
+                            <label
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '8px',
+                                    padding: '9px 12px',
+                                    borderRadius: '10px',
+                                    border: createBestOfTwo ? '1.5px solid #7e22ce' : '1px solid #e4dcf2',
+                                    background: createBestOfTwo ? '#faf5ff' : '#ffffff',
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 700, color: '#374151' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={createBestOfTwo}
+                                        onChange={(e) => setCreateBestOfTwo(e.target.checked)}
+                                    />
+                                    ✨ Generate 2 Options (Best of 2)
+                                </span>
+                                <span style={{ fontSize: '11px', fontWeight: 700, color: '#6b7280' }}>
+                                    {createBestOfTwo ? `${2 * CREDIT_COSTS.DESIGN_PER_VARIATION} cr` : 'Optional'}
+                                </span>
+                            </label>
+                        )}
+
                         {/* Generate CTA */}
                         <button
                             type="button"
@@ -2899,8 +3046,8 @@ Return STRICT JSON only:
                                     ? 'Retouching Your Photo...'
                                     : 'Creating Your Daily Post...'
                                 : dailyMode === 'retouch'
-                                  ? '🪄 Retouch My Photo (2 Credits)'
-                                  : '✨ Generate Daily Post (2 Credits)'}
+                                  ? `🪄 Retouch My Photo (${CREDIT_COSTS.DESIGN_PER_VARIATION} Credits)`
+                                  : `✨ Generate Daily Post (${(createBestOfTwo ? 2 : 1) * CREDIT_COSTS.DESIGN_PER_VARIATION} Credits)`}
                         </button>
                     </div>
 
@@ -3212,19 +3359,79 @@ Return STRICT JSON only:
                                             />
                                         </div>
                                     ) : (
-                                        <img
-                                            src={generatedImageUrl}
-                                            alt="Generated Daily Social Post"
+                                        <div
                                             style={{
+                                                position: 'relative',
+                                                display: 'inline-block',
                                                 maxWidth: '100%',
                                                 maxHeight: '520px',
-                                                objectFit: 'contain',
-                                                display: 'block',
-                                                filter: buildPhotoFinishCssFilter(photoFinish),
-                                                opacity: isEditing || isUpscaling ? 0.5 : 1,
-                                                transition: 'opacity 0.2s ease',
                                             }}
-                                        />
+                                        >
+                                            <img
+                                                src={generatedImageUrl}
+                                                alt="Generated Daily Social Post"
+                                                style={{
+                                                    maxWidth: '100%',
+                                                    maxHeight: '520px',
+                                                    objectFit: 'contain',
+                                                    display: 'block',
+                                                    filter: buildPhotoFinishCssFilter(photoFinish),
+                                                    opacity: isEditing || isUpscaling ? 0.5 : 1,
+                                                    transition: 'opacity 0.2s ease',
+                                                }}
+                                            />
+                                            {dailyMode === 'create' &&
+                                                liveTextOverlay &&
+                                                headlineOnImage.trim() &&
+                                                (() => {
+                                                    const theme = getOverlayThemeSpec(overlayTemplateId);
+                                                    const scrimGradient =
+                                                        overlayPosition === 'top'
+                                                            ? `linear-gradient(180deg, rgba(${theme.scrimRgb}, 0.82) 0%, rgba(${theme.scrimRgb}, 0.45) 45%, rgba(${theme.scrimRgb}, 0) 75%)`
+                                                            : overlayPosition === 'center'
+                                                              ? `linear-gradient(180deg, rgba(${theme.scrimRgb}, 0) 15%, rgba(${theme.scrimRgb}, 0.62) 50%, rgba(${theme.scrimRgb}, 0) 85%)`
+                                                              : `linear-gradient(0deg, rgba(${theme.scrimRgb}, 0.86) 0%, rgba(${theme.scrimRgb}, 0.48) 45%, rgba(${theme.scrimRgb}, 0) 78%)`;
+                                                    return (
+                                                        <div
+                                                            style={{
+                                                                position: 'absolute',
+                                                                inset: 0,
+                                                                pointerEvents: 'none',
+                                                                background: theme.isLightCard ? 'transparent' : scrimGradient,
+                                                                display: 'flex',
+                                                                flexDirection: 'column',
+                                                                justifyContent:
+                                                                    overlayPosition === 'top'
+                                                                        ? 'flex-start'
+                                                                        : overlayPosition === 'center'
+                                                                          ? 'center'
+                                                                          : 'flex-end',
+                                                                padding: '18px',
+                                                            }}
+                                                        >
+                                                            <div
+                                                                style={{
+                                                                    fontFamily: theme.fontFamily,
+                                                                    fontWeight: 800,
+                                                                    fontSize: `${Math.round(21 * overlayFontScale)}px`,
+                                                                    lineHeight: 1.15,
+                                                                    color: theme.isLightCard ? '#111827' : theme.headlineColor,
+                                                                    background: theme.isLightCard
+                                                                        ? 'rgba(250, 250, 247, 0.92)'
+                                                                        : 'transparent',
+                                                                    padding: theme.isLightCard ? '10px 12px' : 0,
+                                                                    borderRadius: theme.isLightCard ? '10px' : 0,
+                                                                    textShadow: theme.isLightCard
+                                                                        ? 'none'
+                                                                        : '0 2px 12px rgba(0,0,0,0.65)',
+                                                                }}
+                                                            >
+                                                                {headlineOnImage.trim()}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })()}
+                                        </div>
                                     )}
                                     {(isEditing || isUpscaling) && (
                                         <div
@@ -3248,7 +3455,7 @@ Return STRICT JSON only:
                                     )}
                                 </div>
 
-                                {dailyMode === 'retouch' && retouchCandidates.length > 1 && (
+                                {retouchCandidates.length > 1 && (
                                     <div
                                         style={{
                                             display: 'flex',
@@ -3261,7 +3468,11 @@ Return STRICT JSON only:
                                             const active = idx === activeCandidateIdx;
                                             const score = candidateScores[idx];
                                             const topScore = candidateScores.length ? Math.max(...candidateScores) : null;
-                                            const isBest = topScore !== null && score === topScore && candidateScores.indexOf(topScore) === idx;
+                                            const isBest =
+                                                dailyMode === 'retouch' &&
+                                                topScore !== null &&
+                                                score === topScore &&
+                                                candidateScores.indexOf(topScore) === idx;
                                             return (
                                                 <button
                                                     key={cand.id || idx}
@@ -3286,6 +3497,120 @@ Return STRICT JSON only:
                                                 </button>
                                             );
                                         })}
+                                    </div>
+                                )}
+
+                                {dailyMode === 'create' && liveTextOverlay && (
+                                    <div
+                                        style={{
+                                            padding: '10px 12px',
+                                            borderRadius: '11px',
+                                            background: '#faf7ff',
+                                            border: '1px solid #e4dcf2',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            gap: '8px',
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                            <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#571c86' }}>
+                                                ✏️ Live Headline Overlay (0 credits to edit)
+                                            </span>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                {(['top', 'center', 'bottom'] as CarouselTextPosition[]).map((pos) => (
+                                                    <button
+                                                        key={pos}
+                                                        type="button"
+                                                        onClick={() => setOverlayPosition(pos)}
+                                                        style={{
+                                                            padding: '3px 7px',
+                                                            borderRadius: '6px',
+                                                            border: overlayPosition === pos ? '1.5px solid #571c86' : '1px solid #d8ccf0',
+                                                            background: overlayPosition === pos ? '#571c86' : '#ffffff',
+                                                            color: overlayPosition === pos ? '#ffffff' : '#374151',
+                                                            fontSize: '10.5px',
+                                                            fontWeight: 700,
+                                                            cursor: 'pointer',
+                                                            textTransform: 'capitalize',
+                                                        }}
+                                                    >
+                                                        {pos}
+                                                    </button>
+                                                ))}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setOverlayFontScale((s) => Math.max(0.8, Number((s - 0.1).toFixed(2))))}
+                                                    style={{
+                                                        padding: '3px 7px',
+                                                        borderRadius: '6px',
+                                                        border: '1px solid #d8ccf0',
+                                                        background: '#ffffff',
+                                                        color: '#374151',
+                                                        fontSize: '10.5px',
+                                                        fontWeight: 800,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    A-
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setOverlayFontScale((s) => Math.min(1.3, Number((s + 0.1).toFixed(2))))}
+                                                    style={{
+                                                        padding: '3px 7px',
+                                                        borderRadius: '6px',
+                                                        border: '1px solid #d8ccf0',
+                                                        background: '#ffffff',
+                                                        color: '#374151',
+                                                        fontSize: '10.5px',
+                                                        fontWeight: 800,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    A+
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <input
+                                            type="text"
+                                            value={headlineOnImage}
+                                            onChange={(e) => setHeadlineOnImage(e.target.value)}
+                                            placeholder="Type or edit headline (leave blank for photo-only)..."
+                                            maxLength={90}
+                                            style={{
+                                                width: '100%',
+                                                padding: '7px 10px',
+                                                borderRadius: '8px',
+                                                border: '1px solid #d8ccf0',
+                                                fontSize: '12.5px',
+                                                fontWeight: 600,
+                                                color: '#111827',
+                                            }}
+                                        />
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                                            {TEXT_DESIGN_STYLES.map((st) => {
+                                                const active = textDesignStyleId === st.id;
+                                                return (
+                                                    <button
+                                                        key={st.id}
+                                                        type="button"
+                                                        onClick={() => setTextDesignStyleId(st.id)}
+                                                        style={{
+                                                            padding: '3px 8px',
+                                                            borderRadius: '999px',
+                                                            border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                            background: active ? '#571c86' : '#ffffff',
+                                                            color: active ? '#ffffff' : '#374151',
+                                                            fontSize: '10.5px',
+                                                            fontWeight: 700,
+                                                            cursor: 'pointer',
+                                                        }}
+                                                    >
+                                                        {st.label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
                                     </div>
                                 )}
 

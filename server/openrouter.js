@@ -331,7 +331,7 @@ export async function generateWithOpenRouter({ model, contents, config = {} }) {
         if (response.status === 402) {
             console.error('OpenRouter billing/credit 402:', message);
             const err = new Error('AI assistant is temporarily unavailable. Please try again in a moment.');
-            err.status = 503;
+            err.status = 402;
             throw err;
         }
         const err = new Error(message);

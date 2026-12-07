@@ -1298,12 +1298,27 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                 console.warn(
                     `fal.ai (${model}) failed (${safeErrMsg}); falling back to OpenRouter ${fallbackModel}...`
                 );
-                const fallbackResult = await generateWithOpenRouter({
-                    model: fallbackModel,
-                    contents,
-                    config,
-                });
-                return res.json(fallbackResult);
+                try {
+                    const fallbackResult = await generateWithOpenRouter({
+                        model: fallbackModel,
+                        contents,
+                        config,
+                    });
+                    return res.json(fallbackResult);
+                } catch (openRouterErr) {
+                    const isPolicyBlock = /content_policy_violation|model_moderated|safety/i.test(safeErrMsg);
+                    if (isPolicyBlock) {
+                        return res.status(422).json({
+                            error: 'The photo or prompt triggered a safety filter. Try adjusting wording or using a different photo.',
+                        });
+                    }
+                    const status = openRouterErr?.status && openRouterErr.status >= 400 && openRouterErr.status < 600
+                        ? openRouterErr.status
+                        : falErr?.status || 502;
+                    return res.status(status).json({
+                        error: openRouterErr?.message || 'Image generation failed. Please try again.',
+                    });
+                }
             }
         }
 

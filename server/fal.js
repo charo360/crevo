@@ -1,12 +1,24 @@
 const FAL_RUN_BASE_URL = 'https://fal.run';
 const DEFAULT_FAL_RETOUCH_ENDPOINT = 'microsoft/mai-image-2.7/edit';
 const DEFAULT_FAL_T2I_ENDPOINT = 'microsoft/mai-image-2.7/text-to-image';
+const DEFAULT_FAL_EDIT_FALLBACK = 'fal-ai/nano-banana-2/edit';
+const DEFAULT_FAL_T2I_FALLBACK = 'fal-ai/nano-banana-2';
 const DEFAULT_FAL_UPSCALE_PRIMARY = 'fal-ai/seedvr/upscale/image';
 const DEFAULT_FAL_UPSCALE_FALLBACK = 'fal-ai/recraft/upscale/crisp';
 const DEFAULT_FAL_TEXT_ENDPOINT = 'openrouter/router';
 const DEFAULT_FAL_VISION_ENDPOINT = 'openrouter/router/vision';
 const DEFAULT_FAL_TEXT_PRIMARY_MODEL = 'openai/gpt-4o-mini';
 const DEFAULT_FAL_TEXT_SECONDARY_MODEL = 'google/gemini-3.5-flash';
+
+function normalizeFalAspectRatio(aspectRatio) {
+    if (!aspectRatio) return undefined;
+    const norm = String(aspectRatio).trim();
+    if (norm === '1.91:1') return '16:9';
+    if (['16:9', '9:16', '1:1', '4:5', '4:3', '3:4', '3:2', '2:3'].includes(norm)) {
+        return norm;
+    }
+    return undefined;
+}
 
 function mapAspectRatioToFalImageSize(aspectRatio) {
     if (!aspectRatio) return undefined;
@@ -332,18 +344,41 @@ export async function generateWithFal({ model, contents, config = {} }) {
         }
     }
 
-    const data = await postFalJson(endpoint, payload, apiKey, 95000);
+    let usedEndpoint = endpoint;
+    let data;
+    try {
+        data = await postFalJson(endpoint, payload, apiKey, 95000);
+    } catch (primaryErr) {
+        if (!/^microsoft\/mai-image-2\.7/i.test(endpoint)) {
+            throw primaryErr;
+        }
+        usedEndpoint =
+            imageUrls.length > 0
+                ? process.env.FAL_EDIT_FALLBACK_MODEL || DEFAULT_FAL_EDIT_FALLBACK
+                : process.env.FAL_T2I_FALLBACK_MODEL || DEFAULT_FAL_T2I_FALLBACK;
+        const normalizedRatio = normalizeFalAspectRatio(rawAspectRatio);
+        const fallbackPayload = {
+            prompt: payload.prompt,
+            resolution: payload.resolution,
+            output_format: 'png',
+            sync_mode: true,
+            ...(imageUrls.length > 0 ? { image_urls: imageUrls } : {}),
+            ...(normalizedRatio && (isAutoMode || imageUrls.length === 0) ? { aspect_ratio: normalizedRatio } : {}),
+        };
+        console.warn(`fal.ai (${endpoint}) failed (${primaryErr.message}); retrying on ${usedEndpoint}...`);
+        data = await postFalJson(usedEndpoint, fallbackPayload, apiKey, 95000);
+    }
     const firstImage = Array.isArray(data?.images) ? data.images[0] : data?.image;
     const inlineData = await resolveOutputImage(firstImage);
     if (!inlineData) {
-        const err = new Error(`fal.ai (${endpoint}) did not return a valid output image.`);
+        const err = new Error(`fal.ai (${usedEndpoint}) did not return a valid output image.`);
         err.status = 502;
         throw err;
     }
 
     return {
         text: '',
-        model: `fal:${endpoint}`,
+        model: `fal:${usedEndpoint}`,
         candidates: [
             {
                 content: {
