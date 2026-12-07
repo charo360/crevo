@@ -45,6 +45,9 @@ interface DailyIdeaCard {
     postTypeId: string;
 }
 
+const isAcceptedImageFile = (file: File): boolean =>
+    file.type.startsWith('image/') || /\.(heic|heif|jpg|jpeg|png|webp|gif)$/i.test(file.name || '');
+
 const getTodayDateKey = () => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -498,11 +501,14 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [nicheText, setNicheText] = useState<string>(brandNicheBio);
     const [topic, setTopic] = useState<string>('');
     const [headlineOnImage, setHeadlineOnImage] = useState<string>('');
+    const [retouchHeadline, setRetouchHeadline] = useState<string>('');
     const [textDesignStyleId, setTextDesignStyleId] = useState<string>('auto');
     const [liveTextOverlay, setLiveTextOverlay] = useState<boolean>(true);
     const [overlayPosition, setOverlayPosition] = useState<CarouselTextPosition>('bottom');
     const [overlayFontScale, setOverlayFontScale] = useState<number>(1);
     const [createBestOfTwo, setCreateBestOfTwo] = useState<boolean>(false);
+    const activeHeadline = dailyMode === 'retouch' ? retouchHeadline : headlineOnImage;
+    const setActiveHeadline = dailyMode === 'retouch' ? setRetouchHeadline : setHeadlineOnImage;
     const [includeLogo, setIncludeLogo] = useState<boolean>(false);
     const [useBrandColors, setUseBrandColors] = useState<boolean>(false);
     const [attachedImages, setAttachedImages] = useState<ImageAsset[]>([]);
@@ -539,6 +545,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [dailyIdeas, setDailyIdeas] = useState<DailyIdeaCard[]>([]);
     const [isLoadingDailyIdeas, setIsLoadingDailyIdeas] = useState<boolean>(false);
     const [isSavingNiche, setIsSavingNiche] = useState<boolean>(false);
+    const [isSavingLibrary, setIsSavingLibrary] = useState<boolean>(false);
     const [isSharingImage, setIsSharingImage] = useState<boolean>(false);
     const [isGenerating, setIsGenerating] = useState<boolean>(false);
     const [generationStage, setGenerationStage] = useState<string>('');
@@ -657,8 +664,12 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         if (files.length === 0) return;
         try {
             const added: ImageAsset[] = [];
+            let skipped = 0;
             for (const file of files.slice(0, 3)) {
-                if (!file.type.startsWith('image/')) continue;
+                if (!isAcceptedImageFile(file)) {
+                    skipped++;
+                    continue;
+                }
                 const { base64, mimeType } = await fileToBase64(file);
                 added.push({
                     id: `dp_img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -669,6 +680,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
             }
             if (added.length > 0) {
                 setAttachedImages((prev) => [...prev, ...added]);
+            } else if (skipped > 0) {
+                toast.warning('Please select a JPG, PNG, WebP, or HEIC photo.');
             }
         } catch (err: any) {
             toast.error(err?.message || 'Could not read selected photo.');
@@ -721,7 +734,11 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const handleReferencePostUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = '';
-        if (!file || !file.type.startsWith('image/')) return;
+        if (!file) return;
+        if (!isAcceptedImageFile(file)) {
+            toast.warning('Please select a JPG, PNG, WebP, or HEIC image.');
+            return;
+        }
         try {
             const { base64, mimeType } = await fileToBase64(file);
             setReferencePost({
@@ -739,7 +756,11 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const handleRetouchPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = '';
-        if (!file || !file.type.startsWith('image/')) return;
+        if (!file) return;
+        if (!isAcceptedImageFile(file)) {
+            toast.warning('Please select a JPG, PNG, WebP, or HEIC photo.');
+            return;
+        }
         try {
             const { base64, mimeType } = await fileToBase64(file);
             setRetouchPhoto({
@@ -1305,8 +1326,8 @@ Return STRICT JSON only:
     const handleGenerateDailyPost = async () => {
         if (isGenerating) return;
         const cleanTopic = topic.trim();
-        const cleanHeadline = headlineOnImage.trim();
-        const useLiveOverlay = dailyMode === 'create' && liveTextOverlay && cleanHeadline.length > 0;
+        const cleanHeadline = activeHeadline.trim();
+        const useLiveOverlay = liveTextOverlay && cleanHeadline.length > 0;
 
         if (dailyMode === 'retouch') {
             if (!retouchPhoto) {
@@ -1789,11 +1810,11 @@ Return STRICT JSON only:
                 ? retouchStyle === 'change_bg' && retouchLocation.trim()
                     ? `Personal social photo at ${retouchLocation.trim()}`
                     : topic.trim() || 'Personal everyday photo shared with friends & followers'
-                : topic.trim() || headlineOnImage.trim();
+                : topic.trim() || headlineOnImage.trim() || (generatedImage ? 'Styled social photo' : '');
         if (!captionCtx) return;
         setIsRegeneratingCaption(true);
         try {
-            await generateSocialCaption(captionCtx, headlineOnImage.trim(), generatedImage);
+            await generateSocialCaption(captionCtx, activeHeadline.trim(), generatedImage);
             toast.success('Fresh caption ready!');
         } catch {
             toast.error('Could not refresh caption.');
@@ -1831,15 +1852,17 @@ Return STRICT JSON only:
             if (user) {
                 await deductCredits(user.id, 'Daily Post AI Edit', CREDIT_COSTS.AI_EDIT, { feature: 'daily_post_edit' });
                 await refreshCredits();
+                const savedUrl = await buildExportDataUrl(edited.url).catch(() => edited.url);
                 saveImageToLibrary({
-                    dataUrl: edited.url,
+                    dataUrl: savedUrl,
                     type: 'thumbnail',
                     platform: 'daily_post',
-                    title: `${headlineOnImage.trim() || 'Daily Post'} (Edited)`,
+                    title: `${activeHeadline.trim() || 'Daily Post'} (Edited)`,
                     aspectRatio: selectedTarget.aspectRatio,
                 }).catch(() => {});
             }
             setGeneratedImage(edited);
+            setRetouchCandidates((prev) => prev.map((c, i) => (i === activeCandidateIdx ? edited : c)));
             toast.success('Photo edited successfully!');
         } catch (err: any) {
             toast.error(err?.message || 'Failed to edit photo.');
@@ -1865,15 +1888,17 @@ Return STRICT JSON only:
             if (user) {
                 await deductCredits(user.id, 'Daily Post Upscale', CREDIT_COSTS.AI_UPSCALE, { feature: 'daily_post_upscale' });
                 await refreshCredits();
+                const savedUrl = await buildExportDataUrl(upscaled.url).catch(() => upscaled.url);
                 saveImageToLibrary({
-                    dataUrl: upscaled.url,
+                    dataUrl: savedUrl,
                     type: 'thumbnail',
                     platform: 'daily_post',
-                    title: `${headlineOnImage.trim() || 'Daily Post'} (Upscaled HD)`,
+                    title: `${activeHeadline.trim() || 'Daily Post'} (Upscaled HD)`,
                     aspectRatio: selectedTarget.aspectRatio,
                 }).catch(() => {});
             }
             setGeneratedImage(upscaled);
+            setRetouchCandidates((prev) => prev.map((c, i) => (i === activeCandidateIdx ? upscaled : c)));
             toast.success('Photo upscaled to crisp HD!');
         } catch (err: any) {
             toast.error(err?.message || 'Failed to upscale photo.');
@@ -1886,9 +1911,9 @@ Return STRICT JSON only:
 
     const buildExportDataUrl = async (baseUrl: string, finishOverride?: PhotoFinishState): Promise<string> => {
         const finished = await renderFinishedImageDataUrl(baseUrl, finishOverride ?? photoFinish);
-        if (dailyMode === 'create' && liveTextOverlay && headlineOnImage.trim()) {
+        if (liveTextOverlay && activeHeadline.trim()) {
             return renderCarouselSlideWithOverlay(finished, {
-                headline: headlineOnImage.trim(),
+                headline: activeHeadline.trim(),
                 subtext: '',
                 templateId: overlayTemplateId,
                 aspectRatio: selectedTarget.aspectRatio as CarouselAspectRatio,
@@ -1898,9 +1923,34 @@ Return STRICT JSON only:
                 showSwipeCue: false,
                 textPosition: overlayPosition,
                 fontScale: overlayFontScale,
+                preserveSourceAspect: dailyMode === 'retouch',
             });
         }
         return finished;
+    };
+
+    const handleSavePostToLibrary = async () => {
+        if (!user || !generatedImageUrl || isSavingLibrary) return;
+        setIsSavingLibrary(true);
+        try {
+            const finalUrl = await buildExportDataUrl(generatedImageUrl);
+            const saved = await saveImageToLibrary({
+                dataUrl: finalUrl,
+                type: 'thumbnail',
+                platform: 'daily_post',
+                title: `${activeHeadline.trim() || topic.trim() || 'Daily Post'}`.slice(0, 80),
+                aspectRatio: selectedTarget.aspectRatio,
+            });
+            if (saved) {
+                toast.success('Finished post saved to My Library!');
+            } else {
+                toast.error('Could not save post to Library.');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not save post to Library.');
+        } finally {
+            setIsSavingLibrary(false);
+        }
     };
 
     const handleDownloadImage = async () => {
@@ -2100,7 +2150,7 @@ Return STRICT JSON only:
                                     <input
                                         ref={retouchInputRef}
                                         type="file"
-                                        accept="image/*"
+                                        accept="image/*,.heic,.heif"
                                         onChange={handleRetouchPhotoUpload}
                                         style={{ display: 'none' }}
                                     />
@@ -2435,8 +2485,8 @@ Return STRICT JSON only:
                                     </label>
                                     <input
                                         type="text"
-                                        value={headlineOnImage}
-                                        onChange={(e) => setHeadlineOnImage(e.target.value)}
+                                        value={retouchHeadline}
+                                        onChange={(e) => setRetouchHeadline(e.target.value)}
                                         placeholder="Optional short headline..."
                                         maxLength={90}
                                         style={{
@@ -2449,8 +2499,43 @@ Return STRICT JSON only:
                                             color: '#111827',
                                         }}
                                     />
-                                    {headlineOnImage.trim().length > 0 && (
-                                        <div style={{ marginTop: '8px' }}>
+                                    {retouchHeadline.trim().length > 0 && (
+                                        <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setLiveTextOverlay(true)}
+                                                    style={{
+                                                        padding: '5px 10px',
+                                                        borderRadius: '8px',
+                                                        border: liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                        background: liveTextOverlay ? '#faf5ff' : '#ffffff',
+                                                        color: liveTextOverlay ? '#571c86' : '#4b5563',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 800,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    ✨ Live Editable Text (0% typos)
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setLiveTextOverlay(false)}
+                                                    style={{
+                                                        padding: '5px 10px',
+                                                        borderRadius: '8px',
+                                                        border: !liveTextOverlay ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                        background: !liveTextOverlay ? '#faf5ff' : '#ffffff',
+                                                        color: !liveTextOverlay ? '#571c86' : '#4b5563',
+                                                        fontSize: '11.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    🎨 Bake Into AI Image
+                                                </button>
+                                            </div>
+                                            <div>
                                             <div style={{ fontSize: '11px', fontWeight: 800, color: '#571c86', marginBottom: '5px' }}>
                                                 🎨 Text Design Style
                                             </div>
@@ -2477,6 +2562,7 @@ Return STRICT JSON only:
                                                         </button>
                                                     );
                                                 })}
+                                            </div>
                                             </div>
                                         </div>
                                     )}
@@ -2823,7 +2909,7 @@ Return STRICT JSON only:
                                 <input
                                     ref={uploadInputRef}
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/*,.heic,.heif"
                                     multiple
                                     onChange={handleUploadPhotos}
                                     style={{ display: 'none' }}
@@ -2960,7 +3046,7 @@ Return STRICT JSON only:
                                 <input
                                     ref={referenceInputRef}
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/*,.heic,.heif"
                                     onChange={handleReferencePostUpload}
                                     style={{ display: 'none' }}
                                 />
@@ -3458,9 +3544,8 @@ Return STRICT JSON only:
                                                     transition: 'opacity 0.2s ease',
                                                 }}
                                             />
-                                            {dailyMode === 'create' &&
-                                                liveTextOverlay &&
-                                                headlineOnImage.trim() &&
+                                            {liveTextOverlay &&
+                                                activeHeadline.trim() &&
                                                 (() => {
                                                     const theme = getOverlayThemeSpec(overlayTemplateId);
                                                     const scrimGradient =
@@ -3504,7 +3589,7 @@ Return STRICT JSON only:
                                                                         : '0 2px 12px rgba(0,0,0,0.65)',
                                                                 }}
                                                             >
-                                                                {headlineOnImage.trim()}
+                                                                {activeHeadline.trim()}
                                                             </div>
                                                         </div>
                                                     );
@@ -3578,7 +3663,7 @@ Return STRICT JSON only:
                                     </div>
                                 )}
 
-                                {dailyMode === 'create' && liveTextOverlay && (
+                                {liveTextOverlay && (
                                     <div
                                         style={{
                                             padding: '10px 12px',
@@ -3594,7 +3679,7 @@ Return STRICT JSON only:
                                             <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#571c86' }}>
                                                 ✏️ Live Headline Overlay (0 credits to edit)
                                             </span>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                                                 {(['top', 'center', 'bottom'] as CarouselTextPosition[]).map((pos) => (
                                                     <button
                                                         key={pos}
@@ -3651,8 +3736,8 @@ Return STRICT JSON only:
                                         </div>
                                         <input
                                             type="text"
-                                            value={headlineOnImage}
-                                            onChange={(e) => setHeadlineOnImage(e.target.value)}
+                                            value={activeHeadline}
+                                            onChange={(e) => setActiveHeadline(e.target.value)}
                                             placeholder="Type or edit headline (leave blank for photo-only)..."
                                             maxLength={90}
                                             style={{
@@ -3665,34 +3750,77 @@ Return STRICT JSON only:
                                                 color: '#111827',
                                             }}
                                         />
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                                            {TEXT_DESIGN_STYLES.map((st) => {
-                                                const active = textDesignStyleId === st.id;
-                                                return (
-                                                    <button
-                                                        key={st.id}
-                                                        type="button"
-                                                        onClick={() => setTextDesignStyleId(st.id)}
-                                                        style={{
-                                                            padding: '3px 8px',
-                                                            borderRadius: '999px',
-                                                            border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
-                                                            background: active ? '#571c86' : '#ffffff',
-                                                            color: active ? '#ffffff' : '#374151',
-                                                            fontSize: '10.5px',
-                                                            fontWeight: 700,
-                                                            cursor: 'pointer',
-                                                        }}
-                                                    >
-                                                        {st.label}
-                                                    </button>
-                                                );
-                                            })}
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center', justifyContent: 'space-between' }}>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                                                {TEXT_DESIGN_STYLES.map((st) => {
+                                                    const active = textDesignStyleId === st.id;
+                                                    return (
+                                                        <button
+                                                            key={st.id}
+                                                            type="button"
+                                                            onClick={() => setTextDesignStyleId(st.id)}
+                                                            style={{
+                                                                padding: '3px 8px',
+                                                                borderRadius: '999px',
+                                                                border: active ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                                                background: active ? '#571c86' : '#ffffff',
+                                                                color: active ? '#ffffff' : '#374151',
+                                                                fontSize: '10.5px',
+                                                                fontWeight: 700,
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            {st.label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            {user && generatedImage && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleSavePostToLibrary}
+                                                    disabled={isSavingLibrary}
+                                                    style={{
+                                                        padding: '4px 10px',
+                                                        borderRadius: '8px',
+                                                        border: '1px solid #571c86',
+                                                        background: '#571c86',
+                                                        color: '#ffffff',
+                                                        fontSize: '10.5px',
+                                                        fontWeight: 700,
+                                                        cursor: isSavingLibrary ? 'wait' : 'pointer',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {isSavingLibrary ? 'Saving...' : '💾 Save to Library'}
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 )}
 
                                 <PhotoFinishBar value={photoFinish} onChange={setPhotoFinish} />
+                                {user && generatedImage && !liveTextOverlay && (
+                                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                        <button
+                                            type="button"
+                                            onClick={handleSavePostToLibrary}
+                                            disabled={isSavingLibrary}
+                                            style={{
+                                                padding: '5px 11px',
+                                                borderRadius: '8px',
+                                                border: '1px solid #571c86',
+                                                background: '#faf5ff',
+                                                color: '#571c86',
+                                                fontSize: '11px',
+                                                fontWeight: 700,
+                                                cursor: isSavingLibrary ? 'wait' : 'pointer',
+                                            }}
+                                        >
+                                            {isSavingLibrary ? 'Saving...' : '💾 Save Photo Finish to Library'}
+                                        </button>
+                                    </div>
+                                )}
 
                                 {/* Caption & Hashtags Box */}
                                 <div

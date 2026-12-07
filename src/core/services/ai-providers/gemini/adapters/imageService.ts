@@ -120,11 +120,11 @@ export const editImage = async (
             
             parts.push({ text: finalPrompt });
 
-            const response = await callWithFallback(
-                // Primary: fal.ai MAI-Image-2.7 Edit (server also falls back to Nano Banana Pro if needed)
-                () => retryWithBackoff(
+            const primaryEditModel = getModelWithFallback('RETOUCH_IMAGE', false);
+            const runPrimaryEdit = () =>
+                retryWithBackoff(
                     () => ai.models.generateContent({
-                        model: getModelWithFallback('RETOUCH_IMAGE', false),
+                        model: primaryEditModel,
                         contents: { parts },
                         config: {
                             responseModalities: [Modality.IMAGE],
@@ -132,31 +132,35 @@ export const editImage = async (
                     }),
                     {
                         maxRetries: 1,
-                        initialDelayMs: 2000,
+                        initialDelayMs: 1500,
                         retryableErrors: (error: any) => {
                             return error.status === 429 || (error.status >= 500 && error.status < 600);
                         },
                     }
-                ),
-                // Fallback: Nano Banana 2.1 via OpenRouter
-                () => retryWithBackoff(
-                    () => ai.models.generateContent({
-                        model: getModelWithFallback('IMAGE', false),
-                        contents: { parts },
-                        config: {
-                            responseModalities: [Modality.IMAGE],
-                        },
-                    }),
-                    {
-                        maxRetries: 2,
-                        initialDelayMs: 2000,
-                        retryableErrors: (error: any) => {
-                            return error.status === 429 || (error.status >= 500 && error.status < 600);
-                        },
-                    }
-                ),
-                'Failed to edit image'
-            );
+                );
+
+            const response = primaryEditModel.startsWith('fal:')
+                ? await runPrimaryEdit()
+                : await callWithFallback(
+                      runPrimaryEdit,
+                      () => retryWithBackoff(
+                          () => ai.models.generateContent({
+                              model: getModelWithFallback('IMAGE', true),
+                              contents: { parts },
+                              config: {
+                                  responseModalities: [Modality.IMAGE],
+                              },
+                          }),
+                          {
+                              maxRetries: 1,
+                              initialDelayMs: 1500,
+                              retryableErrors: (error: any) => {
+                                  return error.status === 429 || (error.status >= 500 && error.status < 600);
+                              },
+                          }
+                      ),
+                      'Failed to edit image'
+                  );
             if (response.candidates?.[0]?.content?.parts) {
                 for (const part of response.candidates[0].content.parts) {
                     if (part.inlineData && part.inlineData.mimeType.startsWith('image/')) {
@@ -196,38 +200,20 @@ export const upscaleImage = async (ai: GoogleGenAI, image: ImageAsset): Promise<
                 { text: upscalePrompt },
             ];
 
-            const response = await callWithFallback(
+            // Server already handles seedvr -> recraft -> OpenRouter fallback for fal:upscale
+            const response = await retryWithBackoff(
                 () =>
-                    retryWithBackoff(
-                        () =>
-                            ai.models.generateContent({
-                                model: 'fal:upscale',
-                                contents: { parts },
-                                config: { responseModalities: [Modality.IMAGE], upscaleFactor: 2 } as any,
-                            }),
-                        {
-                            maxRetries: 1,
-                            initialDelayMs: 2000,
-                            retryableErrors: (error: any) =>
-                                error.status === 429 || (error.status >= 500 && error.status < 600),
-                        }
-                    ),
-                () =>
-                    retryWithBackoff(
-                        () =>
-                            ai.models.generateContent({
-                                model: getModelWithFallback('IMAGE', false),
-                                contents: { parts },
-                                config: { responseModalities: [Modality.IMAGE] } as any,
-                            }),
-                        {
-                            maxRetries: 2,
-                            initialDelayMs: 2000,
-                            retryableErrors: (error: any) =>
-                                error.status === 429 || (error.status >= 500 && error.status < 600),
-                        }
-                    ),
-                'Failed to upscale image'
+                    ai.models.generateContent({
+                        model: 'fal:upscale',
+                        contents: { parts },
+                        config: { responseModalities: [Modality.IMAGE], upscaleFactor: 2 } as any,
+                    }),
+                {
+                    maxRetries: 1,
+                    initialDelayMs: 1500,
+                    retryableErrors: (error: any) =>
+                        error.status === 429 || (error.status >= 500 && error.status < 600),
+                }
             );
 
             if (response.candidates?.[0]?.content?.parts) {

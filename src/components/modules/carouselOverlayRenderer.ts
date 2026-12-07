@@ -12,6 +12,7 @@ export interface CarouselOverlayOptions {
     showSwipeCue: boolean;
     textPosition: CarouselTextPosition;
     fontScale?: number;
+    preserveSourceAspect?: boolean;
 }
 
 export interface OverlayThemeSpec {
@@ -174,16 +175,17 @@ export async function renderCarouselSlideWithOverlay(
     opts: CarouselOverlayOptions
 ): Promise<string> {
     const img = await loadCanvasImage(imageUrl);
-    const isWide = opts.aspectRatio === '16:9';
-    const W = isWide ? 1280 : 1080;
-    const H =
-        opts.aspectRatio === '9:16'
-            ? 1920
-            : opts.aspectRatio === '1:1'
-              ? 1080
-              : isWide
-                ? 720
-                : 1350;
+    const isWide = !opts.preserveSourceAspect && opts.aspectRatio === '16:9';
+    const W = opts.preserveSourceAspect ? 1080 : isWide ? 1280 : 1080;
+    const H = opts.preserveSourceAspect
+        ? Math.max(600, Math.min(1920, Math.round(W * (img.height / Math.max(1, img.width)))))
+        : opts.aspectRatio === '9:16'
+          ? 1920
+          : opts.aspectRatio === '1:1'
+            ? 1080
+            : isWide
+              ? 720
+              : 1350;
 
     const canvas = document.createElement('canvas');
     canvas.width = W;
