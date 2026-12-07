@@ -4,7 +4,7 @@
  */
 
 import React, { FC, Suspense, lazy } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ProtectedRoute } from '../components/ProtectedRoute';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { RouteSEO } from '../components/SEO';
@@ -12,91 +12,129 @@ import { AppRoutePaths } from './paths';
 import { isAppShellMode } from '../lib/capacitor';
 import { NativeWelcomePage } from '../pages/NativeWelcomePage';
 
+function isChunkError(err: unknown): boolean {
+  const msg = `${(err as any)?.name || ''} ${(err as any)?.message || err || ''}`.toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('failed to load module script') ||
+    msg.includes('unable to preload css') ||
+    msg.includes('chunkloaderror') ||
+    msg.includes('loading chunk') ||
+    msg.includes('loading css chunk')
+  );
+}
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(() =>
+    factory().catch((err) => {
+      if (typeof window !== 'undefined' && isChunkError(err)) {
+        try {
+          const lastReload = Number(sessionStorage.getItem('crevo_chunk_reload_at') || '0');
+          if (Date.now() - lastReload > 10000) {
+            sessionStorage.setItem('crevo_chunk_reload_at', String(Date.now()));
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {});
+          }
+        } catch {
+          window.location.reload();
+          return new Promise<{ default: T }>(() => {});
+        }
+      }
+      throw err;
+    })
+  );
+}
+
 // ==================== Lazy Loading Components ====================
 // Public Pages
-const LandingPage = lazy(() => 
+const LandingPage = lazyWithRetry(() => 
   import('../pages/LandingPage').then(m => ({ default: m.LandingPage }))
 );
-const LoginPage = lazy(() => 
+const LoginPage = lazyWithRetry(() => 
   import('../pages/LoginPage').then(m => ({ default: m.LoginPage }))
 );
-const SignupPage = lazy(() => 
+const SignupPage = lazyWithRetry(() => 
   import('../pages/SignupPage').then(m => ({ default: m.SignupPage }))
 );
-const ForgotPasswordPage = lazy(() =>
+const ForgotPasswordPage = lazyWithRetry(() =>
   import('../pages/ForgotPasswordPage').then(m => ({ default: m.ForgotPasswordPage }))
 );
-const ResetPasswordPage = lazy(() =>
+const ResetPasswordPage = lazyWithRetry(() =>
   import('../pages/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage }))
 );
-const FeaturesPage = lazy(() => 
+const FeaturesPage = lazyWithRetry(() => 
   import('../pages/FeaturesPage').then(m => ({ default: m.FeaturesPage }))
 );
-const PricingPage = lazy(() => 
+const PricingPage = lazyWithRetry(() => 
   import('../pages/PricingPage').then(m => ({ default: m.PricingPage }))
 );
-const BusinessPage = lazy(() => 
+const BusinessPage = lazyWithRetry(() => 
   import('../pages/BusinessPage').then(m => ({ default: m.BusinessPage }))
 );
-const PrivacyPolicyPage = lazy(() =>
+const PrivacyPolicyPage = lazyWithRetry(() =>
   import('../pages/PrivacyPolicyPage').then(m => ({ default: m.PrivacyPolicyPage }))
 );
-const TermsPage = lazy(() =>
+const TermsPage = lazyWithRetry(() =>
   import('../pages/TermsPage').then(m => ({ default: m.TermsPage }))
 );
-const ContactPage = lazy(() =>
+const ContactPage = lazyWithRetry(() =>
   import('../pages/ContactPage').then(m => ({ default: m.ContactPage }))
 );
-const AffiliatesPage = lazy(() =>
+const AffiliatesPage = lazyWithRetry(() =>
   import('../pages/AffiliatesPage').then(m => ({ default: m.AffiliatesPage }))
 );
-const DailyPostLandingPage = lazy(() =>
+const DailyPostLandingPage = lazyWithRetry(() =>
   import('../pages/DailyPostLandingPage').then(m => ({ default: m.DailyPostLandingPage }))
 );
-const PhotoRetouchLandingPage = lazy(() =>
+const PhotoRetouchLandingPage = lazyWithRetry(() =>
   import('../pages/PhotoRetouchLandingPage').then(m => ({ default: m.PhotoRetouchLandingPage }))
 );
 
 // Platform Pages
-const YouTubePage = lazy(() => 
+const YouTubePage = lazyWithRetry(() => 
   import('../pages/platforms/YouTubePage').then(m => ({ default: m.YouTubePage }))
 );
-const PodcastPage = lazy(() => 
+const PodcastPage = lazyWithRetry(() => 
   import('../pages/platforms/PodcastPage').then(m => ({ default: m.PodcastPage }))
 );
-const TikTokPage = lazy(() => 
+const TikTokPage = lazyWithRetry(() => 
   import('../pages/platforms/TikTokPage').then(m => ({ default: m.TikTokPage }))
 );
-const TwitterPage = lazy(() => 
+const TwitterPage = lazyWithRetry(() => 
   import('../pages/platforms/TwitterPage').then(m => ({ default: m.TwitterPage }))
 );
-const RepurposePage = lazy(() => 
+const RepurposePage = lazyWithRetry(() => 
   import('../pages/platforms/RepurposePage').then(m => ({ default: m.RepurposePage }))
 );
-const YouTubeTranscriptToolPage = lazy(() =>
+const YouTubeTranscriptToolPage = lazyWithRetry(() =>
   import('../pages/tools/YouTubeTranscriptToolPage').then(m => ({ default: m.YouTubeTranscriptToolPage }))
 );
-const ImageResizerToolPage = lazy(() =>
+const ImageResizerToolPage = lazyWithRetry(() =>
   import('../pages/tools/ImageResizerToolPage').then(m => ({ default: m.ImageResizerToolPage }))
 );
 
 // Protected Pages
-const StudioPage = lazy(() => 
+const StudioPage = lazyWithRetry(() => 
   import('../pages/StudioPage').then(m => ({ default: m.StudioPage }))
 );
-const ProfilePage = lazy(() => 
+const ProfilePage = lazyWithRetry(() => 
   import('../pages/ProfilePage').then(m => ({ default: m.ProfilePage }))
 );
-const CreditManagementPage = lazy(() => 
+const CreditManagementPage = lazyWithRetry(() => 
   import('../pages/CreditManagementPage').then(m => ({ default: m.CreditManagementPage }))
 );
-const AdminPage = lazy(() =>
+const AdminPage = lazyWithRetry(() =>
   import('../pages/AdminPage').then(m => ({ default: m.AdminPage }))
 );
-const LibraryPage = lazy(() =>
+const LibraryPage = lazyWithRetry(() =>
   import('../pages/LibraryPage').then(m => ({ default: m.LibraryPage }))
 );
-const BrandKitPage = lazy(() =>
+const BrandKitPage = lazyWithRetry(() =>
   import('../pages/BrandKitPage').then(m => ({ default: m.BrandKitPage }))
 );
 
@@ -125,9 +163,10 @@ const LoadingFallback: FC = () => (
 // ==================== App Routes Component ====================
 export const AppRoutes: FC = () => {
   const isAppMode = isAppShellMode();
+  const location = useLocation();
 
   return (
-    <ErrorBoundary>
+    <ErrorBoundary resetKey={location.pathname}>
       <RouteSEO />
       <Suspense fallback={<LoadingFallback />}>
         <Routes>

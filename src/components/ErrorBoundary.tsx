@@ -5,6 +5,7 @@ interface Props {
     children: ReactNode;
     fallback?: ReactNode;
     onError?: (error: Error, errorInfo: ErrorInfo) => void;
+    resetKey?: string;
 }
 
 interface State {
@@ -39,11 +40,25 @@ export class ErrorBoundary extends Component<Props, State> {
         const msg = `${error.name || ''} ${error.message || ''}`.toLowerCase();
         return (
             msg.includes('failed to fetch dynamically imported module') ||
+            msg.includes('error loading dynamically imported module') ||
+            msg.includes('dynamically imported module') ||
             msg.includes('importing a module script failed') ||
+            msg.includes('failed to load module script') ||
+            msg.includes('unable to preload css') ||
             msg.includes('chunkloaderror') ||
             msg.includes('loading chunk') ||
             msg.includes('loading css chunk')
         );
+    }
+
+    componentDidUpdate(prevProps: Props): void {
+        if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+            this.setState({
+                hasError: false,
+                error: null,
+                errorInfo: null,
+            });
+        }
     }
 
     componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
@@ -130,20 +145,36 @@ export class ErrorBoundary extends Component<Props, State> {
                             </pre>
                         </details>
                     )}
-                    <button
-                        onClick={this.handleReset}
-                        style={{
-                            backgroundColor: '#1976d2',
-                            color: 'white',
-                            border: 'none',
-                            padding: '0.75rem 1.5rem',
-                            borderRadius: '4px',
-                            cursor: 'pointer',
-                            fontSize: '1rem',
-                        }}
-                    >
-                        Try Again
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                        <button
+                            onClick={this.handleReset}
+                            style={{
+                                backgroundColor: '#1976d2',
+                                color: 'white',
+                                border: 'none',
+                                padding: '0.75rem 1.5rem',
+                                borderRadius: '4px',
+                                cursor: 'pointer',
+                                fontSize: '1rem',
+                            }}
+                        >
+                            Try Again
+                        </button>
+                        <button
+                            onClick={() => window.location.reload()}
+                            style={{
+                                backgroundColor: '#f3f4f6',
+                                color: '#374151',
+                                border: '1px solid #d1d5db',
+                                padding: '0.75rem 1.5rem',
+                                borderRadius: '4px',
+                                cursor: 'pointer',
+                                fontSize: '1rem',
+                            }}
+                        >
+                            Reload Page
+                        </button>
+                    </div>
                 </div>
             );
         }

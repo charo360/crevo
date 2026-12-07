@@ -247,10 +247,10 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     };
 
     useEffect(() => {
-        if (isOpen && user) {
+        if (user) {
             refreshSavedPacksList();
         }
-    }, [isOpen, user]);
+    }, [user]);
 
     const persistPackToAccount = async (packToSave: LaunchPackResult, jobIdOverride?: string) => {
         if (!user) return;
@@ -601,7 +601,7 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     const startViralClipsJob = async (
         topicTitle: string,
         clipHooks: ClipHookIdea[]
-    ): Promise<{ frames: ImageAsset[] }> => {
+    ): Promise<{ frames: ImageAsset[]; jobId?: string }> => {
         let uploadId = '';
         let duration = uploadedVideoDuration || 120;
         const serverFrames: ImageAsset[] = [];
