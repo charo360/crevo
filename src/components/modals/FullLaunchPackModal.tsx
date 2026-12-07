@@ -12,7 +12,7 @@ import { saveImageToLibrary } from '../../services/libraryService';
 import { exportOrShareFile, exportOrShareImage, exportOrShareImages, getApiBaseUrl, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 
 const resolveApiUrl = (p: string) => `${getApiBaseUrl()}${p}`;
-import { imageUrlToBase64 } from '../../shared/utils/image-utils';
+import { fileToBase64, imageUrlToBase64 } from '../../shared/utils/image-utils';
 import { fetchTranscript } from '../../shared/utils/youtube-utils';
 
 interface FullLaunchPackModalProps {
@@ -31,6 +31,9 @@ interface ClipHookIdea {
     title: string;
     hook: string;
     payoff: string;
+    startRatio?: number;
+    durationSec?: number;
+    viralityScore?: number;
 }
 
 interface CarouselSlideResult {
@@ -38,6 +41,7 @@ interface CarouselSlideResult {
     headline: string;
     caption: string;
     image?: ImageAsset;
+    error?: string;
 }
 
 interface RenderedViralClip {
@@ -61,8 +65,9 @@ interface RepurposeJobState {
 interface LaunchPackResult {
     videoTopic: string;
     viralTitles: string[];
-    thumbnails: { kind: 'improved' | 'concept'; label: string; headline: string; image?: ImageAsset }[];
+    thumbnails: { kind: 'improved' | 'concept'; label: string; headline: string; image?: ImageAsset; error?: string }[];
     shortsCover?: ImageAsset;
+    shortsCoverError?: string;
     carouselSlides: CarouselSlideResult[];
     clipHooks: ClipHookIdea[];
     socialPosts: {
@@ -157,12 +162,16 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
 }) => {
     const { user, refreshCredits } = useAuth();
     const videoFileInputRef = useRef<HTMLInputElement>(null);
+    const faceFileInputRef = useRef<HTMLInputElement>(null);
 
     const [videoInput, setVideoInput] = useState(defaultInput);
     const [uploadedVideoFile, setUploadedVideoFile] = useState<File | null>(null);
     const [uploadedVideoDuration, setUploadedVideoDuration] = useState<number>(0);
     const [videoSnapshots, setVideoSnapshots] = useState<ImageAsset[]>([]);
-    const [useFaceLock, setUseFaceLock] = useState(savedCharacters.length > 0);
+    const [selectedCharIds, setSelectedCharIds] = useState<string[]>(() =>
+        savedCharacters.length > 0 ? [savedCharacters[0].id] : []
+    );
+    const [customFacePhotos, setCustomFacePhotos] = useState<ImageAsset[]>([]);
     const [useVideoVisuals, setUseVideoVisuals] = useState(true);
     const [keepExactWords, setKeepExactWords] = useState(false);
     const [matchDesignAcrossFormats, setMatchDesignAcrossFormats] = useState(false);
@@ -208,7 +217,39 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
     const [pack, setPack] = useState<LaunchPackResult | null>(null);
     const [repurposeJob, setRepurposeJob] = useState<RepurposeJobState | null>(null);
 
-    const primaryFacePhotos = useFaceLock && savedCharacters.length > 0 ? savedCharacters[0].photos : [];
+    const primaryFacePhotos: ImageAsset[] = [
+        ...savedCharacters.filter((c) => selectedCharIds.includes(c.id)).flatMap((c) => c.photos),
+        ...customFacePhotos,
+    ];
+    const toggleSelectedCharacter = (charId: string) => {
+        setSelectedCharIds((prev) =>
+            prev.includes(charId) ? prev.filter((id) => id !== charId) : [...prev, charId]
+        );
+    };
+    const handleCustomFaceSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files: File[] = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length === 0) return;
+        try {
+            const added: ImageAsset[] = [];
+            for (const f of files.slice(0, 3)) {
+                if (!f.type.startsWith('image/') && !/\.(heic|heif)$/i.test(f.name)) continue;
+                const { base64, mimeType } = await fileToBase64(f);
+                added.push({
+                    id: `pack_face_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    base64,
+                    mimeType,
+                    url: `data:${mimeType};base64,${base64}`,
+                });
+            }
+            if (added.length > 0) {
+                setCustomFacePhotos((prev) => [...prev, ...added].slice(0, 4));
+                toast.success('Face photo added to Full Pack!');
+            }
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not read face photo.');
+        }
+    };
     const looksLikeYouTubeUrl = /(?:youtube\.com|youtu\.be)/i.test(videoInput.trim());
     const hasVideoSource = Boolean(uploadedVideoFile || looksLikeYouTubeUrl);
 
@@ -409,23 +450,34 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
 
         if (!uploadId) return { frames: serverFrames };
 
-        // Build 3 well-spaced viral clip windows across the video
+        // Build 3 viral clip windows using transcript hook timestamps when available, avoiding overlaps
         const safeDur = Math.max(duration, 45);
-        const clipLen = Math.min(35, Math.max(15, Math.floor(safeDur / 4)));
-        const starts = [
-            Math.min(5, Math.floor(safeDur * 0.08)),
-            Math.floor(safeDur * 0.36),
-            Math.floor(safeDur * 0.66),
-        ];
-        const clipSpecs = starts.map((s, idx) => {
-            const startTime = Math.max(0, Math.min(s, Math.max(0, safeDur - clipLen)));
+        const fallbackRatios = [0.08, 0.36, 0.66];
+        const usedWindows: Array<{ start: number; end: number }> = [];
+        const clipSpecs = [0, 1, 2].map((idx) => {
+            const hook = clipHooks[idx];
+            const clipLen = Math.min(
+                45,
+                Math.max(15, Number(hook?.durationSec) || Math.floor(safeDur / 4))
+            );
+            const rawRatio =
+                typeof hook?.startRatio === 'number' && Number.isFinite(hook.startRatio)
+                    ? Math.max(0.02, Math.min(0.9, hook.startRatio))
+                    : fallbackRatios[idx];
+            let startTime = Math.max(0, Math.min(Math.floor(safeDur * rawRatio), Math.max(0, safeDur - clipLen)));
+            for (const prev of usedWindows) {
+                if (startTime < prev.end && startTime + clipLen > prev.start) {
+                    startTime = Math.min(Math.max(0, prev.end + 2), Math.max(0, safeDur - clipLen));
+                }
+            }
             const endTime = Math.min(safeDur, startTime + clipLen);
+            usedWindows.push({ start: startTime, end: endTime });
             return {
-                title: clipHooks[idx]?.title || `Viral Clip ${idx + 1}`,
+                title: hook?.title || `Viral Clip ${idx + 1}`,
                 startTime,
                 endTime,
-                viralityScore: 92 - idx * 3,
-                hookText: clipHooks[idx]?.hook || '',
+                viralityScore: Math.max(70, Math.min(99, Number(hook?.viralityScore) || 94 - idx * 3)),
+                hookText: hook?.hook || '',
             };
         });
 
@@ -497,7 +549,14 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
                 : { title: videoInput.trim() || uploadedVideoFile?.name || 'My Video', thumbnail: null, transcript: null };
 
             const resolvedTopic = ytAssets.title || videoInput.trim();
-            const transcriptSnippet = ytAssets.transcript ? ytAssets.transcript.slice(0, 4000) : null;
+            const rawTranscript = ytAssets.transcript ? ytAssets.transcript.trim() : '';
+            const transcriptSnippet = rawTranscript ? rawTranscript.slice(0, 6000) : null;
+            const annotatedTranscript = rawTranscript
+                ? (() => {
+                      const third = Math.max(1, Math.floor(rawTranscript.length / 3));
+                      return `[EARLY ~10-35%]: ${rawTranscript.slice(0, Math.min(1800, third))}\n[MIDDLE ~35-65%]: ${rawTranscript.slice(third, Math.min(third * 2, third + 1800))}\n[LATE ~65-90%]: ${rawTranscript.slice(third * 2, Math.min(rawTranscript.length, third * 2 + 1800))}`;
+                  })()
+                : null;
             let workingSnapshots: ImageAsset[] = [...videoSnapshots];
 
             // Gather visual preview frames for blueprint AI
@@ -518,8 +577,8 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
                 text: `You are an elite 1M-subscriber YouTube & multi-platform creator strategist.
 Create a complete, ready-to-post Full Launch Pack for this video: "${resolvedTopic}".
 Creator context: ${brandChannelName || ''} ${brandNicheBio || ''}.${
-                    transcriptSnippet
-                        ? `\n\nActual Video Transcript Excerpt (extract real quotes, numbers, stories, and high-retention hooks from this):\n${transcriptSnippet}`
+                    annotatedTranscript
+                        ? `\n\nActual Video Transcript Excerpt with Timeline Sections (extract real quotes, numbers, stories, high-retention hooks, and estimate where each clip occurs via startRatio 0.05..0.85):\n${annotatedTranscript}`
                         : ''
                 }${
                     primarySourceVisual
@@ -550,9 +609,9 @@ Return STRICT JSON only (no markdown fences):
     {"headline": "SLIDE 3 THE PAYOFF", "caption": "Result + direct CTA to watch the full video", "scene": "Visual direction for slide 3 closing the loop"}
   ],
   "clipHooks": [
-    {"title": "Clip 1 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist"},
-    {"title": "Clip 2 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist"},
-    {"title": "Clip 3 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist"}
+    {"title": "Clip 1 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist", "startRatio": 0.12, "durationSec": 28, "viralityScore": 95},
+    {"title": "Clip 2 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist", "startRatio": 0.44, "durationSec": 30, "viralityScore": 92},
+    {"title": "Clip 3 Title", "hook": "Exact 0-3s spoken hook line", "payoff": "Key viral moment / twist", "startRatio": 0.74, "durationSec": 26, "viralityScore": 90}
   ],
   "socialPosts": {
     "instagram": "Human, high-engagement Instagram/Facebook launch post with clean line breaks and a genuine comment question",
@@ -586,6 +645,9 @@ Return STRICT JSON only (no markdown fences):
                     title: String(c?.title || `Viral Clip ${idx + 1}`),
                     hook: String(c?.hook || ''),
                     payoff: String(c?.payoff || ''),
+                    startRatio: typeof c?.startRatio === 'number' ? c.startRatio : undefined,
+                    durationSec: typeof c?.durationSec === 'number' ? c.durationSec : undefined,
+                    viralityScore: typeof c?.viralityScore === 'number' ? c.viralityScore : undefined,
                 }));
 
             // Kick off background 1080p viral clips job early (also pulls extra frames for YouTube!)
@@ -727,6 +789,8 @@ Return STRICT JSON only (no markdown fences):
                               ...(sourceImg ? [{ ...sourceImg, id: `pack_concept_snap_${Date.now()}` }] : []),
                           ];
 
+                    const thumbScene = isImproved ? improvedConcept.scene || resolvedTopic : newConcept.scene || resolvedTopic;
+                    const thumbBrief = `${keepExactWords ? '[KEEP_EXACT_WORDS] ' : ''}${resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsDirective} Visual concept: ${thumbScene}`;
                     const res = await generateDesign(
                         ai,
                         imgs,
@@ -735,9 +799,7 @@ Return STRICT JSON only (no markdown fences):
                         { ...preferences, variations: 1 },
                         isImproved && sourceImg ? 'youtube_improve' : 'youtube',
                         transcriptSnippet,
-                        `${resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsDirective} Visual concept: ${
-                            isImproved ? improvedConcept.scene || resolvedTopic : newConcept.scene || resolvedTopic
-                        }`,
+                        thumbBrief,
                         {
                             headline: item.headline.trim(),
                             headlineFont: 'Montserrat',
@@ -751,6 +813,7 @@ Return STRICT JSON only (no markdown fences):
                             subheadlineWeight: 'normal',
                             subheadlineItalic: false,
                             subheadlineColor: '#FFFFFF',
+                            body: thumbBrief,
                             author: '',
                         },
                         isImproved ? 'improve' : 'reimagine',
@@ -763,7 +826,7 @@ Return STRICT JSON only (no markdown fences):
                             heroDesignImage = img;
                             if (packContextRef.current) packContextRef.current.heroDesignImage = img;
                         }
-                        workingPack.thumbnails[i] = { ...workingPack.thumbnails[i], image: img };
+                        workingPack.thumbnails[i] = { ...workingPack.thumbnails[i], image: img, error: undefined };
                         visualsGenerated++;
                         setPack({ ...workingPack, thumbnails: [...workingPack.thumbnails] });
                         if (user && img.url?.startsWith('data:image/')) {
@@ -775,9 +838,14 @@ Return STRICT JSON only (no markdown fences):
                                 aspectRatio: '16:9',
                             });
                         }
+                    } else {
+                        workingPack.thumbnails[i] = { ...workingPack.thumbnails[i], error: 'No thumbnail returned.' };
+                        setPack({ ...workingPack, thumbnails: [...workingPack.thumbnails] });
                     }
-                } catch (e) {
+                } catch (e: any) {
                     console.error('Launch pack thumbnail error:', e);
+                    workingPack.thumbnails[i] = { ...workingPack.thumbnails[i], error: e?.message || 'Generation failed.' };
+                    setPack({ ...workingPack, thumbnails: [...workingPack.thumbnails] });
                 }
             }
 
@@ -803,6 +871,7 @@ Return STRICT JSON only (no markdown fences):
                             ...primaryFacePhotos,
                             ...(snap2 ? [{ ...snap2, id: `pack_shorts_snap_${Date.now()}` }] : []),
                         ];
+                        const shortsBrief = `${resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsDirective} Recompose the real video subject cleanly into a vertical 9:16 Shorts/Reels cover: ${shortsCoverScene}`;
                         const shortRes = await generateDesign(
                             ai,
                             shortsImgs,
@@ -811,7 +880,7 @@ Return STRICT JSON only (no markdown fences):
                             { ...preferences, variations: 1 },
                             'tiktok',
                             transcriptSnippet,
-                            `${resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsDirective} Recompose the real video subject cleanly into a vertical 9:16 Shorts/Reels cover: ${shortsCoverScene}`,
+                            shortsBrief,
                             {
                                 headline: shortsCoverHeadline,
                                 headlineFont: 'Montserrat',
@@ -825,6 +894,7 @@ Return STRICT JSON only (no markdown fences):
                                 subheadlineWeight: 'normal',
                                 subheadlineItalic: false,
                                 subheadlineColor: '#FFFFFF',
+                                body: shortsBrief,
                                 author: '',
                             },
                             'improve',
@@ -835,6 +905,7 @@ Return STRICT JSON only (no markdown fences):
                     }
                     if (shortImg) {
                         workingPack.shortsCover = shortImg;
+                        workingPack.shortsCoverError = undefined;
                         visualsGenerated++;
                         setPack({ ...workingPack });
                         if (user && shortImg.url?.startsWith('data:image/')) {
@@ -846,9 +917,14 @@ Return STRICT JSON only (no markdown fences):
                                 aspectRatio: '9:16',
                             });
                         }
+                    } else {
+                        workingPack.shortsCoverError = 'No cover returned.';
+                        setPack({ ...workingPack });
                     }
-                } catch (e) {
+                } catch (e: any) {
                     console.error('Launch pack shorts cover error:', e);
+                    workingPack.shortsCoverError = e?.message || 'Generation failed.';
+                    setPack({ ...workingPack });
                 }
             }
 
@@ -886,6 +962,11 @@ Return STRICT JSON only (no markdown fences):
                                 matchDesignAcrossFormats && heroDesignImage
                                     ? ' MATCH THE EXACT SAME VISUAL DESIGN SYSTEM, COLOR PALETTE, TYPOGRAPHY STYLE, AND LIGHTING as the attached hero thumbnail so this slide looks like part of the exact same unified campaign.'
                                     : '';
+                            const slide1Anchor = sIdx > 0 ? workingPack.carouselSlides[0]?.image || heroDesignImage || null : null;
+                            const anchorRules = slide1Anchor
+                                ? ' [REF_COPY_RULES: Match Slide 1 typography font family, color palette, lighting grade, and layout grid while creating a fresh visual scene and rendering ONLY this slide’s exact headline & subtext.]'
+                                : '';
+                            const slideBrief = `Instagram/LinkedIn 4:5 Carousel Slide ${sIdx + 1} of 3 for "${resolvedTopic}". ${PHYSIQUE_IDENTITY_LOCK}${cohesiveNote} Visual scene: ${carouselScenes[sIdx]}. Clean bold editorial typography, high mobile readability.${anchorRules}`;
                             const slideRes = await generateDesign(
                                 ai,
                                 slideImgs,
@@ -894,7 +975,7 @@ Return STRICT JSON only (no markdown fences):
                                 { ...preferences, variations: 1 },
                                 'daily_post',
                                 transcriptSnippet,
-                                `Instagram/LinkedIn 4:5 Carousel Slide ${sIdx + 1} of 3 for "${resolvedTopic}". ${PHYSIQUE_IDENTITY_LOCK}${cohesiveNote} Visual scene: ${carouselScenes[sIdx]}. Clean bold editorial typography, high mobile readability.`,
+                                slideBrief,
                                 {
                                     headline: slide.headline,
                                     headlineFont: 'Montserrat',
@@ -908,16 +989,17 @@ Return STRICT JSON only (no markdown fences):
                                     subheadlineWeight: 'normal',
                                     subheadlineItalic: false,
                                     subheadlineColor: '#F3F4F6',
+                                    body: slideBrief,
                                     author: '',
                                 },
                                 'improve',
-                                null,
+                                slide1Anchor,
                                 '4:5'
                             );
                             slideImg = slideRes?.[0]?.image;
                         }
                         if (slideImg) {
-                            workingPack.carouselSlides[sIdx] = { ...workingPack.carouselSlides[sIdx], image: slideImg };
+                            workingPack.carouselSlides[sIdx] = { ...workingPack.carouselSlides[sIdx], image: slideImg, error: undefined };
                             visualsGenerated++;
                             setPack({ ...workingPack, carouselSlides: [...workingPack.carouselSlides] });
                             if (user && slideImg.url?.startsWith('data:image/')) {
@@ -929,9 +1011,14 @@ Return STRICT JSON only (no markdown fences):
                                     aspectRatio: '4:5',
                                 });
                             }
+                        } else {
+                            workingPack.carouselSlides[sIdx] = { ...workingPack.carouselSlides[sIdx], error: 'No slide returned.' };
+                            setPack({ ...workingPack, carouselSlides: [...workingPack.carouselSlides] });
                         }
-                    } catch (e) {
+                    } catch (e: any) {
                         console.error('Launch pack carousel slide error:', e);
+                        workingPack.carouselSlides[sIdx] = { ...workingPack.carouselSlides[sIdx], error: e?.message || 'Generation failed.' };
+                        setPack({ ...workingPack, carouselSlides: [...workingPack.carouselSlides] });
                     }
                 }
             }
@@ -1102,7 +1189,7 @@ Return STRICT JSON only (no markdown fences):
                     requiredCredits: CREDIT_COSTS.DESIGN_PER_VARIATION,
                     actionLabel: 'Regenerating Launch Pack Asset',
                 });
-                toast.error(`You need ${CREDIT_COSTS.DESIGN_PER_VARIATION} credit to regenerate this asset.`);
+                toast.error(`You need ${CREDIT_COSTS.DESIGN_PER_VARIATION} credits to regenerate this asset.`);
                 return;
             }
         }
@@ -1131,6 +1218,9 @@ Return STRICT JSON only (no markdown fences):
                           ...primaryFacePhotos,
                           ...(sourceImg ? [{ ...sourceImg, id: `pack_concept_snap_${Date.now()}` }] : []),
                       ];
+                const thumbBrief = `${keepExactWords ? '[KEEP_EXACT_WORDS] ' : ''}${ctx.resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsNote} Fresh variation of: ${
+                    isImproved ? ctx.improvedScene : ctx.newConceptScene
+                }`;
                 const res = await generateDesign(
                     ai,
                     imgs,
@@ -1139,9 +1229,7 @@ Return STRICT JSON only (no markdown fences):
                     { ...preferences, variations: 1 },
                     isImproved && sourceImg ? 'youtube_improve' : 'youtube',
                     ctx.transcriptSnippet,
-                    `${ctx.resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsNote} Fresh variation of: ${
-                        isImproved ? ctx.improvedScene : ctx.newConceptScene
-                    }`,
+                    thumbBrief,
                     {
                         headline: item.headline.trim(),
                         headlineFont: 'Montserrat',
@@ -1155,6 +1243,7 @@ Return STRICT JSON only (no markdown fences):
                         subheadlineWeight: 'normal',
                         subheadlineItalic: false,
                         subheadlineColor: '#FFFFFF',
+                        body: thumbBrief,
                         author: '',
                     },
                     isImproved ? 'improve' : 'reimagine',
@@ -1169,7 +1258,7 @@ Return STRICT JSON only (no markdown fences):
                             ? {
                                   ...prev,
                                   thumbnails: prev.thumbnails.map((t, idx) =>
-                                      idx === target.index ? { ...t, image: newImg } : t
+                                      idx === target.index ? { ...t, image: newImg, error: undefined } : t
                                   ),
                               }
                             : prev
@@ -1189,6 +1278,7 @@ Return STRICT JSON only (no markdown fences):
                         ...primaryFacePhotos,
                         ...(ctx.snap2 ? [{ ...ctx.snap2, id: `pack_shorts_snap_${Date.now()}` }] : []),
                     ];
+                    const shortsBrief = `${ctx.resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsNote} Fresh 9:16 Shorts/Reels cover: ${ctx.shortsCoverScene}`;
                     const shortRes = await generateDesign(
                         ai,
                         shortsImgs,
@@ -1197,7 +1287,7 @@ Return STRICT JSON only (no markdown fences):
                         { ...preferences, variations: 1 },
                         'tiktok',
                         ctx.transcriptSnippet,
-                        `${ctx.resolvedTopic}. ${PHYSIQUE_IDENTITY_LOCK}${keepWordsNote} Fresh 9:16 Shorts/Reels cover: ${ctx.shortsCoverScene}`,
+                        shortsBrief,
                         {
                             headline: ctx.shortsCoverHeadline,
                             headlineFont: 'Montserrat',
@@ -1211,6 +1301,7 @@ Return STRICT JSON only (no markdown fences):
                             subheadlineWeight: 'normal',
                             subheadlineItalic: false,
                             subheadlineColor: '#FFFFFF',
+                            body: shortsBrief,
                             author: '',
                         },
                         'improve',
@@ -1220,7 +1311,7 @@ Return STRICT JSON only (no markdown fences):
                     newImg = shortRes?.[0]?.image;
                 }
                 if (newImg) {
-                    setPack((prev) => (prev ? { ...prev, shortsCover: newImg } : prev));
+                    setPack((prev) => (prev ? { ...prev, shortsCover: newImg, shortsCoverError: undefined } : prev));
                 }
             } else if (target.type === 'slide') {
                 const slide = pack.carouselSlides[target.index];
@@ -1246,6 +1337,11 @@ Return STRICT JSON only (no markdown fences):
                         matchDesignAcrossFormats && ctx.heroDesignImage
                             ? ' MATCH THE EXACT SAME VISUAL DESIGN SYSTEM, COLOR PALETTE, TYPOGRAPHY STYLE, AND LIGHTING as the attached hero thumbnail.'
                             : '';
+                    const slide1Anchor = target.index > 0 ? pack.carouselSlides[0]?.image || ctx.heroDesignImage || null : null;
+                    const anchorRules = slide1Anchor
+                        ? ' [REF_COPY_RULES: Match Slide 1 typography font family, color palette, lighting grade, and layout grid while creating a fresh scene and rendering ONLY this slide’s exact headline & subtext.]'
+                        : '';
+                    const slideBrief = `Instagram/LinkedIn 4:5 Carousel Slide ${slide.slideNumber} of 3 for "${ctx.resolvedTopic}". ${PHYSIQUE_IDENTITY_LOCK}${cohesiveNote} Fresh variation: ${ctx.carouselScenes[target.index] || slide.caption}.${anchorRules}`;
                     const slideRes = await generateDesign(
                         ai,
                         slideImgs,
@@ -1254,7 +1350,7 @@ Return STRICT JSON only (no markdown fences):
                         { ...preferences, variations: 1 },
                         'daily_post',
                         ctx.transcriptSnippet,
-                        `Instagram/LinkedIn 4:5 Carousel Slide ${slide.slideNumber} of 3 for "${ctx.resolvedTopic}". ${PHYSIQUE_IDENTITY_LOCK}${cohesiveNote} Fresh variation: ${ctx.carouselScenes[target.index] || slide.caption}.`,
+                        slideBrief,
                         {
                             headline: slide.headline,
                             headlineFont: 'Montserrat',
@@ -1268,10 +1364,11 @@ Return STRICT JSON only (no markdown fences):
                             subheadlineWeight: 'normal',
                             subheadlineItalic: false,
                             subheadlineColor: '#F3F4F6',
+                            body: slideBrief,
                             author: '',
                         },
                         'improve',
-                        null,
+                        slide1Anchor,
                         '4:5'
                     );
                     newImg = slideRes?.[0]?.image;
@@ -1282,7 +1379,7 @@ Return STRICT JSON only (no markdown fences):
                             ? {
                                   ...prev,
                                   carouselSlides: prev.carouselSlides.map((s, idx) =>
-                                      idx === target.index ? { ...s, image: newImg } : s
+                                      idx === target.index ? { ...s, image: newImg, error: undefined } : s
                                   ),
                               }
                             : prev
@@ -1725,16 +1822,6 @@ Return STRICT JSON only (no markdown fences):
                                 checked: matchDesignAcrossFormats,
                                 toggle: () => setMatchDesignAcrossFormats((p) => !p),
                             },
-                            ...(savedCharacters.length > 0
-                                ? [
-                                      {
-                                          label: `👤 Face & physique lock (${savedCharacters[0].name})`,
-                                          hint: 'Lock identity from your Brand Kit',
-                                          checked: useFaceLock,
-                                          toggle: () => setUseFaceLock((p) => !p),
-                                      },
-                                  ]
-                                : []),
                         ].map((row, idx, arr) => (
                             <button
                                 key={row.label}
@@ -1745,7 +1832,7 @@ Return STRICT JSON only (no markdown fences):
                                     padding: '10px 12px',
                                     background: 'transparent',
                                     border: 'none',
-                                    borderBottom: idx < arr.length - 1 ? '1px solid #f3f0fa' : 'none',
+                                    borderBottom: '1px solid #f3f0fa',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'space-between',
@@ -1784,6 +1871,110 @@ Return STRICT JSON only (no markdown fences):
                                 </div>
                             </button>
                         ))}
+                        <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <input
+                                ref={faceFileInputRef}
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                style={{ display: 'none' }}
+                                onChange={handleCustomFaceSelected}
+                            />
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <div>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1f2937' }}>👤 Face &amp; physique lock</div>
+                                    <div style={{ fontSize: '11px', color: '#6b7280' }}>Pick Brand Kit characters or upload face photos</div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => faceFileInputRef.current?.click()}
+                                    style={{
+                                        padding: '5px 10px',
+                                        borderRadius: '999px',
+                                        border: '1px dashed #c4b5fd',
+                                        background: '#faf7ff',
+                                        color: '#571c86',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    + Face Photo
+                                </button>
+                            </div>
+                            {(savedCharacters.length > 0 || customFacePhotos.length > 0) && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                                    {savedCharacters.map((char) => {
+                                        const active = selectedCharIds.includes(char.id);
+                                        return (
+                                            <button
+                                                key={char.id}
+                                                type="button"
+                                                onClick={() => toggleSelectedCharacter(char.id)}
+                                                style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '5px',
+                                                    padding: '3px 9px 3px 4px',
+                                                    borderRadius: '999px',
+                                                    border: active ? '1.5px solid #571c86' : '1px solid #d1d5db',
+                                                    background: active ? '#f5efff' : '#ffffff',
+                                                    color: active ? '#4c1d95' : '#374151',
+                                                    fontSize: '11.5px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                {char.photos[0]?.url && (
+                                                    <img
+                                                        src={char.photos[0].url}
+                                                        alt={char.name}
+                                                        style={{ width: '18px', height: '18px', borderRadius: '50%', objectFit: 'cover' }}
+                                                    />
+                                                )}
+                                                {char.name}
+                                            </button>
+                                        );
+                                    })}
+                                    {customFacePhotos.map((photo, idx) => (
+                                        <div
+                                            key={photo.id}
+                                            style={{
+                                                position: 'relative',
+                                                width: '30px',
+                                                height: '30px',
+                                                borderRadius: '8px',
+                                                overflow: 'hidden',
+                                                border: '1.5px solid #571c86',
+                                            }}
+                                        >
+                                            <img src={photo.url} alt={`Face ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                            <button
+                                                type="button"
+                                                aria-label="Remove face photo"
+                                                onClick={() => setCustomFacePhotos((prev) => prev.filter((p) => p.id !== photo.id))}
+                                                style={{
+                                                    position: 'absolute',
+                                                    top: 0,
+                                                    right: 0,
+                                                    width: '14px',
+                                                    height: '14px',
+                                                    border: 'none',
+                                                    background: 'rgba(17,24,39,0.8)',
+                                                    color: '#fff',
+                                                    fontSize: '10px',
+                                                    lineHeight: 1,
+                                                    cursor: 'pointer',
+                                                    padding: 0,
+                                                }}
+                                            >
+                                                ×
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     </div>
 
                     {/* PRIMARY ACTION CTA AT BOTTOM OF CONTROLS (Natural Thumb Zone!) */}
@@ -1881,9 +2072,23 @@ Return STRICT JSON only (no markdown fences):
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '14px' }}>
                                         {pack.thumbnails.map((thumb, idx) => (
                                             <div key={idx} style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>
-                                                <div style={{ aspectRatio: '16 / 9', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                <div style={{ aspectRatio: '16 / 9', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '10px', textAlign: 'center' }}>
                                                     {thumb.image?.url ? (
                                                         <img src={thumb.image.url} alt={thumb.label} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                    ) : thumb.error || !isGenerating ? (
+                                                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                                                            <span style={{ fontSize: '12px', color: '#b91c1c', fontWeight: 700 }}>
+                                                                {thumb.error || 'Thumbnail did not finish'}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleReloadSingleAsset({ type: 'thumb', index: idx })}
+                                                                disabled={Boolean(reloadingKey) || isGenerating}
+                                                                style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                            >
+                                                                {reloadingKey === `thumb_${idx}` ? 'Retrying...' : `🔄 Retry (${CREDIT_COSTS.DESIGN_PER_VARIATION} cr)`}
+                                                            </button>
+                                                        </div>
                                                     ) : (
                                                         <span style={{ fontSize: '12px', color: '#6b7280', fontWeight: 600 }}>Generating...</span>
                                                     )}
@@ -1899,7 +2104,7 @@ Return STRICT JSON only (no markdown fences):
                                                                 type="button"
                                                                 onClick={() => handleReloadSingleAsset({ type: 'thumb', index: idx })}
                                                                 disabled={Boolean(reloadingKey) || isGenerating}
-                                                                title="Regenerate this thumbnail (1 credit)"
+                                                                title={`Regenerate this thumbnail (${CREDIT_COSTS.DESIGN_PER_VARIATION} credits)`}
                                                                 style={{ padding: '6px 9px', borderRadius: '8px', border: '1px solid #d8ccf0', background: '#ffffff', color: '#571c86', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                                                             >
                                                                 {reloadingKey === `thumb_${idx}` ? '...' : '🔄'}
@@ -1993,9 +2198,23 @@ Return STRICT JSON only (no markdown fences):
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '16px', alignItems: 'start' }}>
                                         {checklist.shortsCover && (
                                             <div style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>
-                                                <div style={{ aspectRatio: '9 / 16', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                <div style={{ aspectRatio: '9 / 16', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '10px', textAlign: 'center' }}>
                                                     {pack.shortsCover?.url ? (
                                                         <img src={pack.shortsCover.url} alt="9:16 Shorts Cover" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                    ) : pack.shortsCoverError || !isGenerating ? (
+                                                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                                                            <span style={{ fontSize: '12px', color: '#b91c1c', fontWeight: 700 }}>
+                                                                {pack.shortsCoverError || 'Cover did not finish'}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleReloadSingleAsset({ type: 'shorts' })}
+                                                                disabled={Boolean(reloadingKey) || isGenerating}
+                                                                style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                            >
+                                                                {reloadingKey === 'shorts' ? 'Retrying...' : `🔄 Retry (${CREDIT_COSTS.DESIGN_PER_VARIATION} cr)`}
+                                                            </button>
+                                                        </div>
                                                     ) : (
                                                         <span style={{ fontSize: '12px', color: '#6b7280' }}>Generating 9:16...</span>
                                                     )}
@@ -2006,7 +2225,7 @@ Return STRICT JSON only (no markdown fences):
                                                             type="button"
                                                             onClick={() => handleReloadSingleAsset({ type: 'shorts' })}
                                                             disabled={Boolean(reloadingKey) || isGenerating}
-                                                            title="Regenerate 9:16 Cover (1 credit)"
+                                                            title={`Regenerate 9:16 Cover (${CREDIT_COSTS.DESIGN_PER_VARIATION} credits)`}
                                                             style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #d8ccf0', background: '#ffffff', color: '#571c86', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                                                         >
                                                             {reloadingKey === 'shorts' ? '...' : '🔄'}
@@ -2050,9 +2269,23 @@ Return STRICT JSON only (no markdown fences):
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
                                     {pack.carouselSlides.map((slide) => (
                                         <div key={slide.slideNumber} style={{ border: '1px solid #e4dcf2', borderRadius: '14px', overflow: 'hidden', background: '#faf8fd' }}>
-                                            <div style={{ aspectRatio: '4 / 5', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                            <div style={{ aspectRatio: '4 / 5', background: '#ede6fa', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '10px', textAlign: 'center' }}>
                                                 {slide.image?.url ? (
                                                     <img src={slide.image.url} alt={`Slide ${slide.slideNumber}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                ) : slide.error || !isGenerating ? (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                                                        <span style={{ fontSize: '12px', color: '#b91c1c', fontWeight: 700 }}>
+                                                            {slide.error || `Slide ${slide.slideNumber} did not finish`}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleReloadSingleAsset({ type: 'slide', index: slide.slideNumber - 1 })}
+                                                            disabled={Boolean(reloadingKey) || isGenerating}
+                                                            style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: '#571c86', color: '#ffffff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                                        >
+                                                            {reloadingKey === `slide_${slide.slideNumber - 1}` ? 'Retrying...' : `🔄 Retry (${CREDIT_COSTS.DESIGN_PER_VARIATION} cr)`}
+                                                        </button>
+                                                    </div>
                                                 ) : (
                                                     <span style={{ fontSize: '12px', color: '#6b7280', fontWeight: 600 }}>Generating slide {slide.slideNumber}...</span>
                                                 )}
@@ -2070,7 +2303,7 @@ Return STRICT JSON only (no markdown fences):
                                                             type="button"
                                                             onClick={() => handleReloadSingleAsset({ type: 'slide', index: slide.slideNumber - 1 })}
                                                             disabled={Boolean(reloadingKey) || isGenerating}
-                                                            title={`Regenerate Slide ${slide.slideNumber} (1 credit)`}
+                                                            title={`Regenerate Slide ${slide.slideNumber} (${CREDIT_COSTS.DESIGN_PER_VARIATION} credits)`}
                                                             style={{ padding: '5px 8px', borderRadius: '8px', border: '1px solid #d8ccf0', background: '#ffffff', color: '#571c86', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
                                                         >
                                                             {reloadingKey === `slide_${slide.slideNumber - 1}` ? '...' : '🔄'}

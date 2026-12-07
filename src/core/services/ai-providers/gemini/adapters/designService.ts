@@ -399,9 +399,11 @@ export const generateDesign = async (
                 } catch (error) {
                     console.warn('Failed to optimize reference thumbnail, using original:', error);
                 }
-                allImageParts.push({
-                    text: 'SECONDARY STYLE / COMPOSITION REFERENCE ONLY (DO NOT reprint this image directly! NEVER copy this person’s face, identity, gender, or body! Use ONLY as inspiration for the specific elements requested in the Reference Blueprint rules below, and generate a BRAND-NEW photograph of the PRIMARY REAL SUBJECT above):',
-                });
+                const refLabel =
+                    optimizedImages.length > 0
+                        ? 'SECONDARY STYLE / COMPOSITION REFERENCE ONLY (DO NOT reprint this image directly! NEVER copy this person’s face, identity, gender, or body! Use ONLY as inspiration for the specific elements requested in the Reference Blueprint rules below, and generate a BRAND-NEW photograph of the PRIMARY REAL SUBJECT above):'
+                        : 'STYLE & CONTINUITY ANCHOR (SLIDE 1): Match this exact visual design system, typography styling, color palette, lighting grade, and consistent subject/character appearance across the carousel, while creating a fresh scene and rendering ONLY this slide’s exact text (never reprint Slide 1).';
+                allImageParts.push({ text: refLabel });
                 allImageParts.push({ inlineData: { data: optimizedRef.base64, mimeType: optimizedRef.mimeType } });
             }
             if (logoPart) {
@@ -550,8 +552,10 @@ ${weaknessesList}
         `;
             } else if (platform === 'tiktok') {
                 const tiktokHeadline = currentText.headline ? `\n*   **Headline Hook:** "${currentText.headline}"` : '';
+            const tiktokSceneBrief = (currentText.body || originalTitle || '').trim();
+            const tiktokBriefLine = tiktokSceneBrief ? `\n            *   **Topic, Identity & Scene Direction:** ${tiktokSceneBrief}` : '';
 
-                finalPrompt = `
+            finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE TECHNICAL REQUIREMENTS]
             1.  **OUTPUT ASPECT RATIO:** The generated image's aspect ratio MUST BE EXACTLY 9:16 (VERTICAL). This is the single most important rule. Failure to produce a 9:16 image means the entire task has failed.
             2.  **TEXT RENDERING:** A headline MUST be rendered directly and cleanly onto the final image. The text must be bold, trendy, and instantly readable on a mobile device.
@@ -580,7 +584,7 @@ ${weaknessesList}
 
             4.  **THE 1-SECOND TEST:** Before finalizing, imagine seeing this cover for one second while scrolling. Does it make you stop? Does it make you curious? Is the text instantly readable? If not, the design fails. AVOID small text, complex layouts, and subtle color palettes.
 
-            **User-Provided Creative Brief:**${tiktokHeadline}
+            **User-Provided Creative Brief:**${tiktokHeadline}${tiktokBriefLine}
             *   **Core Theme/Vibe:** "${preferences.style}"
             *   **Inspirational Color Palette:** Primary: ${colors.primary}, Secondary: ${colors.secondary}, Accent: ${colors.accent}.
             *   **Provided Video Frames/Images:** Analyze these assets to find the most compelling moment to use as the base for the cover.
@@ -591,6 +595,10 @@ ${weaknessesList}
             } else if (platform === 'youtube') {
                 const subheadlineLine = currentText.subheadline
                     ? `\n            - **Subheadline / Secondary Tag:** "${currentText.subheadline}"`
+                    : '';
+                const youtubeSceneBrief = (currentText.body || originalTitle || '').trim();
+                const youtubeBriefLine = youtubeSceneBrief
+                    ? `\n            - **Topic, Identity & Scene Direction:** ${youtubeSceneBrief}`
                     : '';
 
                 finalPrompt = `
@@ -617,7 +625,7 @@ ${weaknessesList}
             4.  **AVOID THE "AI LOOK":** Make lighting, skin tones, and edges look like a professionally lit studio photograph and retouched graphic—not plastic or over-processed.
 
             **User Creative Brief:**
-            - **Headline:** ${currentText.headline?.trim() ? `"${currentText.headline.trim()}"` : 'NONE (do not add text)'}${subheadlineLine}
+            - **Headline:** ${currentText.headline?.trim() ? `"${currentText.headline.trim()}"` : 'NONE (do not add text)'}${subheadlineLine}${youtubeBriefLine}
             - **Overall Vibe & Style:** ${preferences.style}
             - **Color Palette Inspiration:** Primary: ${colors.primary}, Secondary: ${colors.secondary}, Accent: ${colors.accent}, Background: ${colors.background}
             - **Visual Drama Level:** ${preferences.drama}/5
@@ -628,18 +636,20 @@ ${weaknessesList}
         `;
             } else if (platform === 'daily_post') {
                 const hasHeadline = Boolean(currentText.headline && currentText.headline.trim());
+                const hasSubheadline = Boolean(currentText.subheadline && currentText.subheadline.trim());
                 const hasBrandColors = Boolean(colors.primary && colors.primary.trim());
-                const isRetouchMode = Boolean(currentText.body && currentText.body.startsWith('[RETOUCH_MY_PHOTO]'));
-                const textStyleMatch = currentText.body?.match(/\[TEXT_DESIGN_STYLE:\s*([^\]]+)\]/);
+                const rawBodySource = (currentText.body || '').trim() || (originalTitle || '').trim();
+                const isRetouchMode = Boolean(rawBodySource.startsWith('[RETOUCH_MY_PHOTO]'));
+                const textStyleMatch = rawBodySource.match(/\[TEXT_DESIGN_STYLE:\s*([^\]]+)\]/);
                 const customTextStyleDirection = textStyleMatch?.[1]?.trim() || '';
-                const extraTouchesMatch = currentText.body?.match(/\[EXTRA_TOUCHES:\s*([\s\S]*?)\]/);
+                const extraTouchesMatch = rawBodySource.match(/\[EXTRA_TOUCHES:\s*([\s\S]*?)\]/);
                 const extraTouchesList = extraTouchesMatch?.[1]
                     ? extraTouchesMatch[1]
                           .split('||')
                           .map((s) => s.replace(/\[SKIN_FINISH:GLOW\]/g, '').trim())
                           .filter(Boolean)
                     : [];
-                const cleanBody = (currentText.body || '')
+                const cleanBody = rawBodySource
                     .replace('[RETOUCH_MY_PHOTO]', '')
                     .replace(/\[TEXT_DESIGN_STYLE:\s*[^\]]+\]/, '')
                     .replace(/\[REF_COPY_RULES:\s*[^\]]+\]/, '')
@@ -647,13 +657,21 @@ ${weaknessesList}
                     .replace(/\[SKIN_FINISH:GLOW\]/g, '')
                     .trim();
 
-                const textDesignRule = hasHeadline
-                    ? `The user explicitly wants designed typography on this photo. Apply agency-grade editorial graphic-design rules:
-                - Render ONLY this exact text with 100% spelling accuracy: "${currentText.headline.trim()}" (do NOT add extra words, labels, or watermarks).
+                const textDesignRule = hasHeadline && hasSubheadline
+                    ? `The user explicitly wants designed typography on this slide/post. Apply agency-grade editorial graphic-design rules:
+                - Render ONLY these two exact text blocks with 100% spelling accuracy (zero typos, zero clipped letters, zero extra words or labels):
+                  1. Primary Headline (${currentText.headlineFont || 'Montserrat'}, bold, color ${currentText.headlineColor || '#FFFFFF'}): "${currentText.headline.trim()}"
+                  2. Supporting Subtext (${currentText.subheadlineFont || 'Inter'}, smaller clean readable text directly beneath the headline, color ${currentText.subheadlineColor || '#F3F4F6'}): "${currentText.subheadline.trim()}"
+                ${customTextStyleDirection ? `- CHOSEN TEXT DESIGN STYLE (MANDATORY): ${customTextStyleDirection}` : '- Match the typography hierarchy, spacing, and contrast cleanly to the visual template.'}
+                - Place both text blocks cleanly in open negative space with generous safe margins — NEVER cover the person's face or clip near the edges.`
+                    : hasHeadline || hasSubheadline
+                      ? `The user explicitly wants designed typography on this photo. Apply agency-grade editorial graphic-design rules:
+                - Render ONLY this exact text with 100% spelling accuracy: "${(hasHeadline ? currentText.headline : currentText.subheadline || '').trim()}" (do NOT add extra words, labels, or watermarks).
+                - Typography style hint: ${currentText.headlineFont || 'Montserrat'}, color ${currentText.headlineColor || '#FFFFFF'}.
                 ${customTextStyleDirection ? `- CHOSEN TEXT DESIGN STYLE (MANDATORY): ${customTextStyleDirection}` : '- Match the typography weight, spacing, and visual hierarchy to the niche and mood of the photo.'}
                 - Place the text cleanly in natural negative space (upper third, lower third, or clean side margin) — NEVER cover or overlap the person's face, eyes, or key focal area.
                 - Ensure effortless mobile readability with strong figure-ground contrast — the text and photograph must feel professionally art-directed together, never like plain slapped-on default text.`
-                    : 'STRICTLY ZERO TEXT on the image — pure, clean, authentic photography with NO captions, NO letters, NO graphics, and NO watermarks anywhere.';
+                      : 'STRICTLY ZERO TEXT on the image — pure, clean, authentic photography with NO captions, NO letters, NO graphics, and NO watermarks anywhere.';
 
                 if (isRetouchMode) {
                     const wantsGlassGlow = Boolean(currentText.body && currentText.body.includes('[SKIN_FINISH:GLOW]'));
@@ -742,12 +760,22 @@ ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos,
                 let variationLabel = `Variation ${i + 1}`;
                 let variationHookText: string | undefined;
 
+                const lockExactWords = Boolean(
+                    currentText.body?.includes('[KEEP_EXACT_WORDS]') ||
+                    originalTitle?.includes('KEEP EXACT ORIGINAL WORDS')
+                );
                 if (platform === 'youtube_improve' && originalYouTubeThumbnail) {
                     const plan = improvePlans[i % improvePlans.length];
-                    variationHookText = plan.hookText?.trim() || undefined;
-                    const hookDirective = variationHookText
-                        ? `\n- **EXACT THUMBNAIL TEXT TO RENDER (NON-NEGOTIABLE):** Render ONLY this short, ultra-readable viral hook text cleanly with zero spelling errors, thick outline, and high contrast: "${variationHookText}"`
-                        : '';
+                    variationHookText = lockExactWords
+                        ? currentText.headline?.trim() || undefined
+                        : plan.hookText?.trim() || undefined;
+                    const hookDirective = lockExactWords
+                        ? variationHookText
+                            ? `\n- **KEEP EXACT ORIGINAL WORDS VERBATIM (NON-NEGOTIABLE):** Render ONLY "${variationHookText}" with 100% accurate spelling — do NOT rewrite or invent new words.`
+                            : '\n- **KEEP EXACT ORIGINAL WORDS VERBATIM:** Keep the exact existing words on the original thumbnail unchanged — do NOT rewrite them.'
+                        : variationHookText
+                          ? `\n- **EXACT THUMBNAIL TEXT TO RENDER (NON-NEGOTIABLE):** Render ONLY this short, ultra-readable viral hook text cleanly with zero spelling errors, thick outline, and high contrast: "${variationHookText}"`
+                          : '';
 
                     if (isImproveMode) {
                         variationLabel = plan.label;
@@ -776,12 +804,21 @@ ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos,
 
                 const refCopyRulesMatch = currentText.body?.match(/\[REF_COPY_RULES:\s*([^\]]+)\]/);
                 const refCopyRulesText = refCopyRulesMatch?.[1]?.trim() || '';
+                const referenceTextSwap = currentText.headline?.trim()
+                    ? ` Render ONLY the user's headline "${currentText.headline.trim()}"${currentText.subheadline?.trim() ? ` and subtext "${currentText.subheadline.trim()}"` : ''}.`
+                    : currentText.subheadline?.trim()
+                      ? ` Render ONLY "${currentText.subheadline.trim()}".`
+                      : ' Do NOT copy any text from the reference image.';
                 const referenceBlueprintDirective = referenceThumbnail
                     ? `\n\n[SECONDARY REFERENCE INSPIRATION RULES — STRICT SUBJECT PROTECTION (NON-NEGOTIABLE)]
 - **NEVER Reprint the Reference Image:** Generate a BRAND-NEW photograph/design. NEVER return or lightly filter the reference image itself.
-- **100% Primary Subject Identity Lock:** Completely DISCARD the person, face, gender, hair, and body from the secondary reference image. The person in the final image MUST be 100% the PRIMARY REAL SUBJECT from the first attached user photos (exact face, exact skin tone, exact hair, exact gender, exact body proportions).
+- **Subject Continuity Rule:** ${
+                          optimizedImages.length > 0
+                              ? 'Completely DISCARD the person, face, gender, hair, and body from the secondary reference image. The person in the final image MUST be 100% the PRIMARY REAL SUBJECT from the first attached user photos (exact face, exact skin tone, exact hair, exact gender, exact body proportions).'
+                              : 'Keep visual and character continuity with the anchor while creating a brand-new scene/angle for this slide.'
+                      }
 ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${refCopyRulesText}` : '- **Elements to Inspire From Reference:** Adapt the pose, camera framing, composition, background mood, lighting, and layout style naturally to the Primary Real Subject.'}
-- **100% Text & Branding Swap:** Completely REMOVE any original text, logos, or watermarks from the reference image.${currentText.headline?.trim() ? ` Render ONLY the user's text: "${currentText.headline.trim()}".` : ' Do NOT copy any text from the reference image.'}`
+- **100% Text & Branding Swap:** Completely REMOVE any original text, logos, or watermarks from the reference image.${referenceTextSwap}`
                     : '';
 
                 const aspectOverrideDirective =
@@ -1118,7 +1155,7 @@ export const resizeThumbnailForSize = async (
 
             let optimizedImage = sourceImage;
             try {
-                const optimized = await optimizeImageForAI(sourceImage.base64, sourceImage.mimeType);
+                const optimized = await optimizeImageForRetouch(sourceImage.base64, sourceImage.mimeType);
                 optimizedImage = { ...sourceImage, base64: optimized.base64, mimeType: optimized.mimeType };
             } catch (error) {
                 console.warn('Failed to optimize image for resize, using original:', error);
