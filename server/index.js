@@ -27,6 +27,7 @@ import {
     FreeTrialUsage,
     UserWork,
     LaunchPack,
+    CarouselDeck,
     AffiliateClick,
     AffiliateCommission,
 } from './models.js';
@@ -3699,7 +3700,7 @@ app.post('/api/library/save-image', requireAuth, async (req, res) => {
         const fileName = `${crypto.randomUUID()}.${ext}`;
         fs.writeFileSync(path.join(LIBRARY_DIR, fileName), buffer);
 
-        const safeType = type === 'resize' ? 'resize' : 'thumbnail';
+        const safeType = type === 'resize' ? 'resize' : type === 'carousel_bg' ? 'carousel_bg' : 'thumbnail';
         const doc = await UserWork.create({
             user_id: req.user.id,
             type: safeType,
@@ -3800,6 +3801,7 @@ app.get('/api/library', requireAuth, async (req, res) => {
         const now = new Date();
         const items = await UserWork.find({
             user_id: req.user.id,
+            type: { $ne: 'carousel_bg' },
             expires_at: { $gt: now },
         })
             .sort({ created_at: -1 })
@@ -3990,6 +3992,100 @@ app.delete('/api/launch-packs/:id', requireAuth, async (req, res) => {
     } catch (err) {
         console.error('Delete launch pack error:', err);
         return res.status(500).json({ error: 'Failed to delete launch pack' });
+    }
+});
+
+// ==================== SAVED CAROUSEL DECKS ====================
+
+app.post('/api/carousels', requireAuth, async (req, res) => {
+    try {
+        const { id, topic, deck_data } = req.body || {};
+        if (!deck_data || typeof deck_data !== 'object') {
+            return res.status(400).json({ error: 'deck_data object is required' });
+        }
+
+        const expiresAt = new Date(Date.now() + LIBRARY_TTL_MS);
+        const cleanTopic = String(topic || deck_data?.topic || 'Untitled Carousel').slice(0, 140);
+
+        if (id && mongoose.Types.ObjectId.isValid(String(id))) {
+            const existing = await CarouselDeck.findOneAndUpdate(
+                { _id: id, user_id: req.user.id },
+                {
+                    topic: cleanTopic,
+                    deck_data,
+                    expires_at: expiresAt,
+                },
+                { returnDocument: 'after' }
+            );
+            if (existing) {
+                return res.json({
+                    id: existing._id.toString(),
+                    created_at: existing.created_at,
+                    expires_at: existing.expires_at,
+                });
+            }
+        }
+
+        const doc = await CarouselDeck.create({
+            user_id: req.user.id,
+            topic: cleanTopic,
+            deck_data,
+            expires_at: expiresAt,
+        });
+
+        return res.status(201).json({
+            id: doc._id.toString(),
+            created_at: doc.created_at,
+            expires_at: doc.expires_at,
+        });
+    } catch (err) {
+        console.error('Save carousel deck error:', err);
+        return res.status(500).json({ error: 'Failed to save carousel' });
+    }
+});
+
+app.get('/api/carousels', requireAuth, async (req, res) => {
+    try {
+        const now = new Date();
+        const docs = await CarouselDeck.find({
+            user_id: req.user.id,
+            expires_at: { $gt: now },
+        })
+            .sort({ created_at: -1 })
+            .limit(20)
+            .lean();
+
+        const decks = docs.map((d) => ({
+            id: d._id.toString(),
+            topic: d.topic,
+            deck_data: d.deck_data,
+            created_at: d.created_at,
+            expires_at: d.expires_at,
+        }));
+
+        return res.json({ decks });
+    } catch (err) {
+        console.error('Fetch carousel decks error:', err);
+        return res.status(500).json({ error: 'Failed to load carousels' });
+    }
+});
+
+app.delete('/api/carousels/:id', requireAuth, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) {
+            return res.status(404).json({ error: 'Carousel not found' });
+        }
+        const deleted = await CarouselDeck.findOneAndDelete({
+            _id: req.params.id,
+            user_id: req.user.id,
+        });
+        if (!deleted) {
+            return res.status(404).json({ error: 'Carousel not found' });
+        }
+        return res.json({ ok: true });
+    } catch (err) {
+        console.error('Delete carousel error:', err);
+        return res.status(500).json({ error: 'Failed to delete carousel' });
     }
 });
 

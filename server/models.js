@@ -316,7 +316,7 @@ freeTrialUsageSchema.index({ tool: 1, fingerprint: 1 });
 const userWorkSchema = new mongoose.Schema(
     {
         user_id: { type: String, required: true, index: true },
-        type: { type: String, enum: ['thumbnail', 'resize', 'clip'], default: 'thumbnail', index: true },
+        type: { type: String, enum: ['thumbnail', 'resize', 'clip', 'carousel_bg'], default: 'thumbnail', index: true },
         title: { type: String, default: 'Untitled Design' },
         platform: { type: String, default: '' },
         aspect_ratio: { type: String, default: '' },
@@ -402,10 +402,25 @@ const launchPackSchema = new mongoose.Schema(
 );
 launchPackSchema.index({ user_id: 1, created_at: -1 });
 
+const carouselDeckSchema = new mongoose.Schema(
+    {
+        user_id: { type: String, required: true, index: true },
+        topic: { type: String, default: 'Untitled Carousel' },
+        deck_data: { type: mongoose.Schema.Types.Mixed, required: true },
+        expires_at: { type: Date, required: true, index: { expireAfterSeconds: 0 } },
+    },
+    {
+        timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+    }
+);
+carouselDeckSchema.index({ user_id: 1, created_at: -1 });
+
 export const UserWork =
     mongoose.models.UserWork || mongoose.model('UserWork', userWorkSchema);
 export const LaunchPack =
     mongoose.models.LaunchPack || mongoose.model('LaunchPack', launchPackSchema);
+export const CarouselDeck =
+    mongoose.models.CarouselDeck || mongoose.model('CarouselDeck', carouselDeckSchema);
 export const AffiliateClick =
     mongoose.models.AffiliateClick || mongoose.model('AffiliateClick', affiliateClickSchema);
 export const AffiliateCommission =

@@ -19,7 +19,7 @@ export interface LibraryItem {
 
 export async function saveImageToLibrary(params: {
     dataUrl: string;
-    type?: 'thumbnail' | 'resize';
+    type?: 'thumbnail' | 'resize' | 'carousel_bg';
     title?: string;
     platform?: string;
     aspectRatio?: string;
@@ -115,4 +115,38 @@ export async function fetchLaunchPacks(): Promise<{ packs: SavedLaunchPackRecord
 
 export async function deleteLaunchPack(id: string): Promise<void> {
     await apiRequest(`/api/launch-packs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export interface SavedCarouselRecord {
+    id: string;
+    topic: string;
+    deck_data: any;
+    created_at: string;
+    expires_at: string;
+}
+
+export async function saveCarouselDeck(params: {
+    id?: string;
+    topic: string;
+    deck_data: any;
+}): Promise<{ id: string; created_at?: string; expires_at?: string } | null> {
+    const token = getAuthToken();
+    if (!token) return null;
+    try {
+        return await apiRequest('/api/carousels', {
+            method: 'POST',
+            body: JSON.stringify(params),
+        });
+    } catch (err) {
+        console.warn('Background carousel deck save skipped:', err);
+        return null;
+    }
+}
+
+export async function fetchCarouselDecks(): Promise<{ decks: SavedCarouselRecord[] }> {
+    return apiRequest('/api/carousels');
+}
+
+export async function deleteCarouselDeck(id: string): Promise<void> {
+    await apiRequest(`/api/carousels/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

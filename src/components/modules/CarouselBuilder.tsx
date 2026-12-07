@@ -1,4 +1,4 @@
-import React, { FC, useRef, useState } from 'react';
+import React, { FC, useEffect, useRef, useState } from 'react';
 import type { GoogleGenAI } from '@google/genai';
 import { toast } from 'react-toastify';
 import { ColorsState, ImageAsset, LogoState, PreferencesState, SavedCharacter } from '../../types';
@@ -15,7 +15,14 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
-import { saveImageToLibrary } from '../../services/libraryService';
+import {
+    saveImageToLibrary,
+    SavedCarouselRecord,
+    saveCarouselDeck,
+    fetchCarouselDecks,
+    deleteCarouselDeck,
+    getAuthedLibraryFileUrl,
+} from '../../services/libraryService';
 import { exportOrShareImage, exportOrShareImages, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 
 interface CarouselSlidePlan {
@@ -246,6 +253,32 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
     const [caption, setCaption] = useState('');
     const [hashtags, setHashtags] = useState<string[]>([]);
     const [isExporting, setIsExporting] = useState(false);
+    const [savedDecks, setSavedDecks] = useState<SavedCarouselRecord[]>([]);
+    const [showSavedDecks, setShowSavedDecks] = useState(false);
+    const [isLoadingSavedDecks, setIsLoadingSavedDecks] = useState(false);
+    const [isSavingLibrary, setIsSavingLibrary] = useState(false);
+    const [currentDeckId, setCurrentDeckId] = useState<string | null>(null);
+    const currentDeckIdRef = useRef<string | null>(null);
+    const savedBgUrlsRef = useRef<Record<number, string>>({});
+
+    const refreshSavedDecksList = async () => {
+        if (!user) return;
+        setIsLoadingSavedDecks(true);
+        try {
+            const res = await fetchCarouselDecks();
+            setSavedDecks(Array.isArray(res?.decks) ? res.decks : []);
+        } catch {
+            // silent when offline
+        } finally {
+            setIsLoadingSavedDecks(false);
+        }
+    };
+
+    useEffect(() => {
+        if (user) {
+            refreshSavedDecksList();
+        }
+    }, [user]);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const angleCursorRef = useRef<number>(Math.floor(Math.random() * CAROUSEL_STORY_ANGLES.length));
     const domainCursorRef = useRef<number>(Math.floor(Math.random() * BROAD_CREATIVE_DOMAINS.length));
@@ -744,6 +777,201 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
         return img;
     };
 
+    const resolveExportableSlideUrl = async (s: GeneratedCarouselSlide, total: number): Promise<string> => {
+        if (!s.image?.url) throw new Error('Slide image not ready.');
+        if (!(s.hasLiveOverlay ?? liveEditableText)) {
+            return s.image.url;
+        }
+        return renderCarouselSlideWithOverlay(s.image.url, {
+            headline: s.headline,
+            subtext: s.subtext,
+            templateId,
+            aspectRatio: selectedFormat.aspectRatio,
+            slideNumber: s.slideNumber,
+            totalSlides: total,
+            creatorHandle,
+            showSwipeCue,
+            textPosition,
+            fontScale,
+        });
+    };
+
+    const saveSlideAssetsToLibrary = async (
+        slideObj: GeneratedCarouselSlide,
+        total: number,
+        slideIdx: number,
+        titlePrefix = ''
+    ): Promise<void> => {
+        if (!user || !slideObj.image?.url) return;
+        const usesLive = slideObj.hasLiveOverlay ?? liveEditableText;
+        let finishedUrl = slideObj.image.url;
+        if (usesLive) {
+            finishedUrl = await resolveExportableSlideUrl(slideObj, total).catch(() => slideObj.image!.url);
+        }
+        let finishedSaved: { id: string; file_url: string } | null = null;
+        if (finishedUrl.startsWith('data:image/')) {
+            finishedSaved = await saveImageToLibrary({
+                dataUrl: finishedUrl,
+                type: 'thumbnail',
+                title: `${titlePrefix}Carousel Slide ${slideObj.slideNumber}: ${slideObj.headline}`,
+                platform: 'daily_post',
+                aspectRatio: selectedFormat.aspectRatio,
+            });
+        }
+        if (usesLive && slideObj.image.url.startsWith('data:image/')) {
+            const bgSaved = await saveImageToLibrary({
+                dataUrl: slideObj.image.url,
+                type: 'carousel_bg',
+                title: `Carousel Base ${slideObj.slideNumber}`,
+                platform: 'daily_post',
+                aspectRatio: selectedFormat.aspectRatio,
+            });
+            if (bgSaved?.file_url) {
+                savedBgUrlsRef.current[slideIdx] = bgSaved.file_url;
+            }
+        } else if (finishedSaved?.file_url && !savedBgUrlsRef.current[slideIdx]) {
+            savedBgUrlsRef.current[slideIdx] = finishedSaved.file_url;
+        }
+    };
+
+    const persistCarouselDeck = async (
+        slidesList: GeneratedCarouselSlide[],
+        overrides?: { topic?: string; caption?: string; hashtags?: string[] }
+    ) => {
+        if (!user || slidesList.length === 0) return;
+        try {
+            const cleanTopic = (overrides?.topic ?? topic.trim()) || slidesList[0]?.headline || 'Saved Carousel';
+            const deckData = {
+                topic: cleanTopic,
+                formatId,
+                templateId,
+                liveEditableText,
+                creatorHandle,
+                showSwipeCue,
+                textPosition,
+                fontScale,
+                caption: overrides?.caption ?? caption,
+                hashtags: overrides?.hashtags ?? hashtags,
+                slides: slidesList.map((s, idx) => ({
+                    slideNumber: s.slideNumber,
+                    role: s.role,
+                    headline: s.headline,
+                    subtext: s.subtext,
+                    visualScene: s.visualScene,
+                    hasLiveOverlay: s.hasLiveOverlay ?? liveEditableText,
+                    bgLibraryUrl: savedBgUrlsRef.current[idx] || '',
+                })),
+            };
+            const res = await saveCarouselDeck({
+                id: currentDeckIdRef.current || undefined,
+                topic: cleanTopic,
+                deck_data: deckData,
+            });
+            if (res?.id) {
+                currentDeckIdRef.current = res.id;
+                setCurrentDeckId(res.id);
+                refreshSavedDecksList();
+            }
+        } catch {
+            // non-blocking
+        }
+    };
+
+    const handleOpenSavedDeck = (record: SavedCarouselRecord) => {
+        const d = record.deck_data || {};
+        const nextBgUrls: Record<number, string> = {};
+        if (typeof d.formatId === 'string') setFormatId(d.formatId);
+        if (typeof d.templateId === 'string') setTemplateId(d.templateId);
+        if (typeof d.liveEditableText === 'boolean') setLiveEditableText(d.liveEditableText);
+        if (typeof d.creatorHandle === 'string') setCreatorHandle(d.creatorHandle);
+        if (typeof d.showSwipeCue === 'boolean') setShowSwipeCue(d.showSwipeCue);
+        if (d.textPosition === 'top' || d.textPosition === 'center' || d.textPosition === 'bottom') {
+            setTextPosition(d.textPosition);
+        }
+        if (typeof d.fontScale === 'number') setFontScale(d.fontScale);
+        setTopic(String(d.topic || record.topic || ''));
+        setCaption(String(d.caption || ''));
+        setHashtags(Array.isArray(d.hashtags) ? d.hashtags.map(String) : []);
+
+        const restoredSlides: GeneratedCarouselSlide[] = Array.isArray(d.slides)
+            ? d.slides.map((s: any, idx: number) => {
+                  const bgUrl = typeof s.bgLibraryUrl === 'string' ? s.bgLibraryUrl : '';
+                  if (bgUrl) nextBgUrls[idx] = bgUrl;
+                  return {
+                      slideNumber: Number(s.slideNumber || idx + 1),
+                      role: String(s.role || `Slide ${idx + 1}`),
+                      headline: String(s.headline || ''),
+                      subtext: String(s.subtext || ''),
+                      visualScene: String(s.visualScene || ''),
+                      hasLiveOverlay: typeof s.hasLiveOverlay === 'boolean' ? s.hasLiveOverlay : true,
+                      image: bgUrl
+                          ? {
+                                id: `saved_carousel_${record.id}_${idx}`,
+                                base64: '',
+                                mimeType: 'image/png',
+                                url: getAuthedLibraryFileUrl(bgUrl),
+                            }
+                          : undefined,
+                  };
+              })
+            : [];
+
+        savedBgUrlsRef.current = nextBgUrls;
+        currentDeckIdRef.current = record.id;
+        setCurrentDeckId(record.id);
+        setSlides(restoredSlides);
+        setActiveSlideIdx(0);
+        setShowSavedDecks(false);
+        requestAnimationFrame(() => {
+            previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        toast.success('Opened saved carousel — edit text or export anytime!');
+    };
+
+    const handleDeleteSavedDeck = async (id: string) => {
+        try {
+            await deleteCarouselDeck(id);
+            setSavedDecks((prev) => prev.filter((d) => d.id !== id));
+            if (currentDeckIdRef.current === id) {
+                currentDeckIdRef.current = null;
+                setCurrentDeckId(null);
+            }
+            toast.success('Saved carousel deleted.');
+        } catch {
+            toast.error('Could not delete saved carousel.');
+        }
+    };
+
+    const handleSaveEditedSlidesToLibrary = async () => {
+        const ready = slides.filter((s) => s.image?.url);
+        if (!user || ready.length === 0 || isSavingLibrary) return;
+        setIsSavingLibrary(true);
+        try {
+            const total = slides.length;
+            await Promise.all(
+                slides.map(async (s) => {
+                    if (!s.image?.url) return;
+                    const exportUrl = await resolveExportableSlideUrl(s, total);
+                    if (exportUrl.startsWith('data:image/')) {
+                        await saveImageToLibrary({
+                            dataUrl: exportUrl,
+                            type: 'thumbnail',
+                            title: `Carousel Slide ${s.slideNumber}: ${s.headline}`,
+                            platform: 'daily_post',
+                            aspectRatio: selectedFormat.aspectRatio,
+                        });
+                    }
+                })
+            );
+            await persistCarouselDeck(slides);
+            toast.success('Updated slides saved to My Library!');
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not save updated slides to Library.');
+        } finally {
+            setIsSavingLibrary(false);
+        }
+    };
+
     const handleGenerateCarousel = async () => {
         if (isGenerating) return;
         const hasCustomDraft = useExactDraftWords && draftSlides.some((s) => s.headline.trim().length > 0);
@@ -771,6 +999,9 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
         setIsGenerating(true);
         setSlides([]);
         setActiveSlideIdx(0);
+        currentDeckIdRef.current = null;
+        setCurrentDeckId(null);
+        savedBgUrlsRef.current = {};
         if (!hasCustomDraft) {
             setCaption('');
             setHashtags([]);
@@ -786,6 +1017,8 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
 
         try {
             let plannedSlides: CarouselSlidePlan[] = [];
+            let resolvedCaption = caption.trim();
+            let resolvedHashtags = [...hashtags];
 
             if (hasCustomDraft) {
                 plannedSlides = draftSlides
@@ -839,14 +1072,14 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                         visualScene: String(s?.visualScene || topic.trim()).trim(),
                     }));
 
-                setCaption(String(parsed.caption || '').trim());
+                resolvedCaption = String(parsed.caption || '').trim();
+                setCaption(resolvedCaption);
                 if (Array.isArray(parsed.hashtags)) {
-                    setHashtags(
-                        parsed.hashtags
-                            .map((h: any) => String(h).trim())
-                            .filter(Boolean)
-                            .map((h: string) => (h.startsWith('#') ? h : `#${h}`))
-                    );
+                    resolvedHashtags = parsed.hashtags
+                        .map((h: any) => String(h).trim())
+                        .filter(Boolean)
+                        .map((h: string) => (h.startsWith('#') ? h : `#${h}`));
+                    setHashtags(resolvedHashtags);
                 }
             }
 
@@ -875,22 +1108,20 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                         topicLabel,
                         false
                     );
-                    workingSlides[idx] = { ...s, image: img, error: undefined, hasLiveOverlay: liveEditableText };
+                    const updatedSlide: GeneratedCarouselSlide = {
+                        ...s,
+                        image: img,
+                        error: undefined,
+                        hasLiveOverlay: liveEditableText,
+                    };
+                    workingSlides[idx] = updatedSlide;
                     if (idx === 0) {
                         slide1AnchorImage = img;
                         setActiveSlideIdx(0);
                     }
                     generatedCount++;
                     setSlides([...workingSlides]);
-                    if (user && img.url?.startsWith('data:image/')) {
-                        saveImageToLibrary({
-                            dataUrl: img.url,
-                            type: 'thumbnail',
-                            title: `Carousel Slide ${idx + 1}: ${s.headline}`,
-                            platform: 'daily_post',
-                            aspectRatio: selectedFormat.aspectRatio,
-                        });
-                    }
+                    await saveSlideAssetsToLibrary(updatedSlide, workingSlides.length, idx);
                 } catch (slideErr: any) {
                     workingSlides[idx] = { ...s, error: slideErr?.message || 'Failed to generate slide.' };
                     setSlides([...workingSlides]);
@@ -919,6 +1150,11 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                     { feature: 'carousel', slideCount: generatedCount }
                 );
                 await refreshCredits();
+                await persistCarouselDeck(workingSlides, {
+                    topic: topicLabel,
+                    caption: resolvedCaption,
+                    hashtags: resolvedHashtags,
+                });
             }
 
             if (generatedCount > 0) {
@@ -966,23 +1202,21 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                 topic.trim() || target.headline,
                 true
             );
-            setSlides((prev) =>
-                prev.map((s, i) => (i === idx ? { ...s, image: img, error: undefined, hasLiveOverlay: liveEditableText } : s))
-            );
+            const updatedSlide: GeneratedCarouselSlide = {
+                ...target,
+                image: img,
+                error: undefined,
+                hasLiveOverlay: liveEditableText,
+            };
+            const nextSlides = slides.map((s, i) => (i === idx ? updatedSlide : s));
+            setSlides(nextSlides);
             if (user) {
                 await deductCredits(user.id, `Reload Carousel Slide ${target.slideNumber}`, cost, {
                     feature: 'carousel_reload',
                 });
                 await refreshCredits();
-                if (img.url?.startsWith('data:image/')) {
-                    saveImageToLibrary({
-                        dataUrl: img.url,
-                        type: 'thumbnail',
-                        title: `Carousel Slide ${target.slideNumber}: ${target.headline}`,
-                        platform: 'daily_post',
-                        aspectRatio: selectedFormat.aspectRatio,
-                    });
-                }
+                await saveSlideAssetsToLibrary(updatedSlide, nextSlides.length, idx);
+                await persistCarouselDeck(nextSlides);
             }
             toast.success(`Slide ${target.slideNumber} reloaded!`);
         } catch (err: any) {
@@ -1035,25 +1269,6 @@ Render ONLY the exact wording above cleanly and legibly.`;
         } finally {
             setFixingTextSlideIdx(null);
         }
-    };
-
-    const resolveExportableSlideUrl = async (s: GeneratedCarouselSlide, total: number): Promise<string> => {
-        if (!s.image?.url) throw new Error('Slide image not ready.');
-        if (!(s.hasLiveOverlay ?? liveEditableText)) {
-            return s.image.url;
-        }
-        return renderCarouselSlideWithOverlay(s.image.url, {
-            headline: s.headline,
-            subtext: s.subtext,
-            templateId,
-            aspectRatio: selectedFormat.aspectRatio,
-            slideNumber: s.slideNumber,
-            totalSlides: total,
-            creatorHandle,
-            showSwipeCue,
-            textPosition,
-            fontScale,
-        });
     };
 
     const handleExportCurrentSlide = async (preferShare: boolean) => {
@@ -1154,14 +1369,138 @@ Render ONLY the exact wording above cleanly and legibly.`;
                     gap: '16px',
                 }}
             >
-                <div>
-                    <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 800, color: '#111827' }}>
-                        🎠 Face-Locked Multi-Slide Carousel
-                    </h3>
-                    <p style={{ margin: 0, fontSize: '12.5px', color: '#6b7280' }}>
-                        1 topic → cohesive swipeable slides locked to your real face &amp; brand style.
-                    </p>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                    <div>
+                        <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 800, color: '#111827' }}>
+                            🎠 Face-Locked Multi-Slide Carousel
+                        </h3>
+                        <p style={{ margin: 0, fontSize: '12.5px', color: '#6b7280' }}>
+                            1 topic → cohesive swipeable slides locked to your real face &amp; brand style.
+                        </p>
+                    </div>
+                    {user && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setShowSavedDecks((v) => !v);
+                                if (!showSavedDecks) refreshSavedDecksList();
+                            }}
+                            style={{
+                                padding: '6px 10px',
+                                borderRadius: '9px',
+                                border: showSavedDecks ? '1.5px solid #571c86' : '1px solid #d8ccf0',
+                                background: showSavedDecks ? '#571c86' : '#faf7ff',
+                                color: showSavedDecks ? '#ffffff' : '#571c86',
+                                fontSize: '11.5px',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                                whiteSpace: 'nowrap',
+                            }}
+                        >
+                            📂 Saved ({savedDecks.length})
+                        </button>
+                    )}
                 </div>
+
+                {showSavedDecks && user && (
+                    <div
+                        style={{
+                            padding: '10px 12px',
+                            borderRadius: '11px',
+                            background: '#faf7ff',
+                            border: '1px solid #d8ccf0',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '6px',
+                        }}
+                    >
+                        <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#571c86' }}>
+                            📂 Saved Carousels (kept 7 days · edit or download anytime)
+                        </div>
+                        {isLoadingSavedDecks ? (
+                            <div style={{ fontSize: '11.5px', color: '#6b7280' }}>Loading saved carousels...</div>
+                        ) : savedDecks.length === 0 ? (
+                            <div style={{ fontSize: '11.5px', color: '#6b7280' }}>
+                                No saved carousels yet. Generate one and it saves here automatically!
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', maxHeight: '185px', overflowY: 'auto' }}>
+                                {savedDecks.map((rec) => {
+                                    const count = Array.isArray(rec.deck_data?.slides) ? rec.deck_data.slides.length : 0;
+                                    return (
+                                        <div
+                                            key={rec.id}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '8px',
+                                                padding: '7px 9px',
+                                                borderRadius: '8px',
+                                                background: '#ffffff',
+                                                border: currentDeckId === rec.id ? '1.5px solid #571c86' : '1px solid #e4dcf2',
+                                            }}
+                                        >
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div
+                                                    style={{
+                                                        fontSize: '12px',
+                                                        fontWeight: 700,
+                                                        color: '#111827',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {rec.topic}
+                                                </div>
+                                                <div style={{ fontSize: '10.5px', color: '#6b7280' }}>
+                                                    {count} slides · {new Date(rec.created_at).toLocaleDateString()}
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'flex', gap: '5px', flexShrink: 0 }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleOpenSavedDeck(rec)}
+                                                    style={{
+                                                        padding: '4px 9px',
+                                                        borderRadius: '6px',
+                                                        border: 'none',
+                                                        background: '#571c86',
+                                                        color: '#ffffff',
+                                                        fontSize: '11px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    Open
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteSavedDeck(rec.id)}
+                                                    title="Delete saved carousel"
+                                                    style={{
+                                                        padding: '4px 7px',
+                                                        borderRadius: '6px',
+                                                        border: '1px solid #fecaca',
+                                                        background: '#fef2f2',
+                                                        color: '#b91c1c',
+                                                        fontSize: '11px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    🗑️
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* 1. Format & Slide Count (clean symmetric rows on mobile) */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -2328,6 +2667,25 @@ Render ONLY the exact wording above cleanly and legibly.`;
                                         >
                                             {showSwipeCue ? '✓ Swipe →' : 'Swipe → Off'}
                                         </button>
+                                        {user && currentSlide.image && (
+                                            <button
+                                                type="button"
+                                                onClick={handleSaveEditedSlidesToLibrary}
+                                                disabled={isSavingLibrary}
+                                                style={{
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    border: '1px solid #571c86',
+                                                    background: '#571c86',
+                                                    color: '#ffffff',
+                                                    fontSize: '10.5px',
+                                                    fontWeight: 700,
+                                                    cursor: isSavingLibrary ? 'wait' : 'pointer',
+                                                }}
+                                            >
+                                                {isSavingLibrary ? 'Saving...' : '💾 Save Edits to Library'}
+                                            </button>
+                                        )}
                                     </div>
                                 )}
                             </div>
