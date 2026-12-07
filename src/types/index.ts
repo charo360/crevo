@@ -17,6 +17,7 @@ export interface ImageAsset {
 export interface SavedCharacter {
     id: string;
     name: string;
+    niche?: string;
     photos: ImageAsset[];
 }
 

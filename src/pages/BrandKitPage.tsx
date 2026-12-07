@@ -23,6 +23,7 @@ interface SavedPhotoItem {
 interface SavedCharacterRecord {
     id: string;
     name: string;
+    niche?: string;
     photos: SavedPhotoItem[];
 }
 
@@ -187,6 +188,7 @@ export const BrandKitPage: FC = () => {
         const newChar: SavedCharacterRecord = {
             id: `char_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             name: '',
+            niche: '',
             photos: [],
         };
         setCharacters((prev) => [...prev, newChar]);
@@ -264,6 +266,7 @@ export const BrandKitPage: FC = () => {
                 .map((c, idx) => ({
                     ...c,
                     name: (c.name || '').trim() || `Character ${idx + 1}`,
+                    niche: (c.niche || '').trim().slice(0, 220),
                     photos: c.photos.slice(0, MAX_PHOTOS_PER_CHARACTER),
                 }));
             setCharacters(normalizedCharacters);
@@ -526,6 +529,35 @@ export const BrandKitPage: FC = () => {
                                                             Remove
                                                         </button>
                                                     </div>
+                                                </div>
+
+                                                {/* Per-profile Niche / Role for tailored AI topic suggestions */}
+                                                <div style={{ marginBottom: '12px' }}>
+                                                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#571c86', marginBottom: '4px' }}>
+                                                        Profile Niche / Role <span style={{ fontWeight: 500, color: '#6b7280' }}>(optional — tailors AI topic ideas for {char.name.trim() || 'this profile'})</span>
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={char.niche || ''}
+                                                        maxLength={220}
+                                                        onChange={(e) => {
+                                                            const nextNiche = e.target.value;
+                                                            setCharacters((prev) =>
+                                                                prev.map((c) => (c.id === char.id ? { ...c, niche: nextNiche } : c))
+                                                            );
+                                                        }}
+                                                        placeholder="e.g., Fitness coach for busy moms, Tech & AI reviewer, Real estate agent..."
+                                                        style={{
+                                                            width: '100%',
+                                                            boxSizing: 'border-box',
+                                                            padding: '7px 11px',
+                                                            borderRadius: '9px',
+                                                            border: '1px solid #d8ccf0',
+                                                            fontSize: '12.5px',
+                                                            color: '#1f1b24',
+                                                            background: '#ffffff',
+                                                        }}
+                                                    />
                                                 </div>
 
                                                 {/* 3 Simple Reference Photo Slots */}

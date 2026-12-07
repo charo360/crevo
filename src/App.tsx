@@ -161,6 +161,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                     bk.characters.forEach((c: any, cIdx: number) => {
                         const charId = String(c?.id || `brand_char_${cIdx}`);
                         const charName = (typeof c?.name === 'string' && c.name.trim()) || `Character ${cIdx + 1}`;
+                        const charNiche = typeof c?.niche === 'string' ? c.niche.trim() : '';
                         const photos: ImageAsset[] = [];
                         if (Array.isArray(c?.photos)) {
                             c.photos.slice(0, 3).forEach((p: any, pIdx: number) => {
@@ -180,7 +181,12 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                             });
                         }
                         if (photos.length > 0) {
-                            parsedCharacters.push({ id: charId, name: charName, photos });
+                            parsedCharacters.push({
+                                id: charId,
+                                name: charName,
+                                ...(charNiche ? { niche: charNiche } : {}),
+                                photos,
+                            });
                         }
                     });
                 } else if (Array.isArray(bk.face_images) && bk.face_images.length > 0) {

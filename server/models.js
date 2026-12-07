@@ -85,6 +85,7 @@ const userSchema = new mongoose.Schema(
                 {
                     id: { type: String, default: '' },
                     name: { type: String, trim: true, default: '' },
+                    niche: { type: String, trim: true, default: '' },
                     photos: [
                         {
                             id: { type: String, default: '' },

@@ -50,6 +50,11 @@ const getTodayDateKey = () => {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
+const buildDailyIdeasCacheKey = (dateKey: string, profileSig: string) => {
+    const slug = profileSig.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48);
+    return `crevo.dailyIdeas.${dateKey}.${slug || 'default'}`;
+};
+
 interface SocialTarget {
     id: string;
     label: string;
@@ -531,19 +536,9 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     }, [brandNicheBio]);
 
     const [isSuggesting, setIsSuggesting] = useState<boolean>(false);
-    const [dailyIdeas, setDailyIdeas] = useState<DailyIdeaCard[]>(() => {
-        try {
-            const cached = localStorage.getItem(`crevo.dailyIdeas.${getTodayDateKey()}`);
-            if (cached) {
-                const parsed = JSON.parse(cached);
-                if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-            }
-        } catch {
-            // Ignore storage errors
-        }
-        return [];
-    });
+    const [dailyIdeas, setDailyIdeas] = useState<DailyIdeaCard[]>([]);
     const [isLoadingDailyIdeas, setIsLoadingDailyIdeas] = useState<boolean>(false);
+    const [isSavingNiche, setIsSavingNiche] = useState<boolean>(false);
     const [isSharingImage, setIsSharingImage] = useState<boolean>(false);
     const [isGenerating, setIsGenerating] = useState<boolean>(false);
     const [generationStage, setGenerationStage] = useState<string>('');
@@ -561,6 +556,64 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const selectedPostType = POST_TYPES.find((p) => p.id === postTypeId) || POST_TYPES[0];
     const selectedTextDesignStyle =
         TEXT_DESIGN_STYLES.find((s) => s.id === textDesignStyleId) || TEXT_DESIGN_STYLES[0];
+
+    // Derive active profile/character context so every idea, topic & caption matches who is selected
+    const selectedProfileChars = savedCharacters.filter((c) =>
+        attachedImages.some((img) => img.characterId === c.id)
+    );
+    const selectedProfileContext = selectedProfileChars
+        .map((c) => (c.niche?.trim() ? `${c.name} (${c.niche.trim()})` : c.name))
+        .join(', ');
+    const activeProfileNiche =
+        selectedProfileChars
+            .map((c) => c.niche?.trim())
+            .filter(Boolean)
+            .join(' · ') ||
+        nicheText.trim() ||
+        brandNicheBio.trim();
+    const fullCreatorContext = [
+        brandChannelName?.trim() ? `Brand/Channel: ${brandChannelName.trim()}` : '',
+        selectedProfileContext ? `Selected Profile(s): ${selectedProfileContext}` : '',
+        activeProfileNiche ? `Niche/About: ${activeProfileNiche}` : '',
+    ]
+        .filter(Boolean)
+        .join(' | ');
+    const dailyIdeasCacheKey = buildDailyIdeasCacheKey(
+        getTodayDateKey(),
+        `${brandChannelName.trim()}|${selectedProfileContext}|${activeProfileNiche}`
+    );
+
+    useEffect(() => {
+        try {
+            const cached = localStorage.getItem(dailyIdeasCacheKey);
+            if (cached) {
+                const parsed = JSON.parse(cached);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    setDailyIdeas(parsed);
+                    return;
+                }
+            }
+        } catch {
+            // ignore storage errors
+        }
+        setDailyIdeas([]);
+    }, [dailyIdeasCacheKey]);
+
+    const handleSaveNicheToProfile = async () => {
+        if (!user || isSavingNiche) return;
+        setIsSavingNiche(true);
+        try {
+            await apiRequest('/api/user/brand-kit/niche', {
+                method: 'PATCH',
+                body: JSON.stringify({ niche_bio: nicheText.trim() }),
+            });
+            toast.success('Niche saved to your Brand Kit profile!');
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not save niche right now.');
+        } finally {
+            setIsSavingNiche(false);
+        }
+    };
 
     // Auto-select single saved character once
     useEffect(() => {
@@ -730,7 +783,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
 
         const prompt = `Write a genuine, real-human, ready-to-paste social media caption for ${selectedTarget.label}.
 - Caption Tone for THIS post: ${toneDirection}
-- About the Person / What They Do: ${nicheText.trim() || '(everyday personal social media user)'}
+- About the Person / What They Do: ${activeProfileNiche || nicheText.trim() || '(everyday personal social media user)'}${selectedProfileContext ? `\n- Featured Profile: ${selectedProfileContext}` : ''}${brandChannelName?.trim() ? `\n- Brand / Handle: ${brandChannelName.trim()}` : ''}
 - Context of the photo/post: ${postTopic}
 - Text on image (if any): ${onImageText || '(none — clean real photo)'}${hasVisual ? '\n- Attached Image: Look closely at the finished photo (outfit, setting, expression, mood, and vibe) and write a caption that naturally fits THIS exact moment without describing camera lighting.' : ''}
 - Platform style: ${selectedTarget.captionStyle}${avoidCaptions}
@@ -811,7 +864,10 @@ Return STRICT JSON only (no markdown fences) with this exact shape:
             const prompt = `You are a viral social media creative director helping a real creator get maximum likes, saves, and comments on ${selectedTarget.label}.
 
 First, deeply analyze this creator's niche and audience:
-- About the Creator / Niche: ${nicheText.trim() || '(personal lifestyle & social creator)'}
+- Brand / Channel: ${brandChannelName?.trim() || '(personal creator)'}
+- Selected Profile(s): ${selectedProfileContext || '(none selected)'}
+- About the Creator / Niche: ${activeProfileNiche || '(personal lifestyle & social creator)'}${nicheText.trim() && nicheText.trim() !== activeProfileNiche ? `\n- Additional Focus Note: ${nicheText.trim()}` : ''}
+- Full Context: ${fullCreatorContext || '(general creator)'}
 - Selected Post Vibe: ${selectedPostType.label}
 - Fresh Visual Direction Seed (use or adapt specifically to their niche): ${freshSceneSeed}
 - User's own rough idea (if any): ${userTypedSeed || '(none — invent a completely fresh, scroll-stopping, high-engagement idea tailored to their exact niche)'}${avoidList}
@@ -861,7 +917,8 @@ Return STRICT JSON only (no markdown fences):
 
 Creator context:
 - Channel / Brand: ${brandChannelName?.trim() || '(personal creator)'}
-- Niche / Bio: ${nicheText.trim() || '(personal lifestyle, creator growth & everyday moments)'}
+- Selected Profile(s): ${selectedProfileContext || '(none selected)'}
+- Niche / Bio: ${activeProfileNiche || '(personal lifestyle, creator growth & everyday moments)'}${nicheText.trim() && nicheText.trim() !== activeProfileNiche ? `\n- Additional Focus Note: ${nicheText.trim()}` : ''}
 
 Generate exactly 3 distinct, scroll-stopping post ideas for today:
 1. angle: "Trending Angle", emoji: "🔥", postTypeId: "tip"
@@ -903,7 +960,7 @@ Return STRICT JSON array only (no markdown fences):
             if (normalized.length > 0) {
                 setDailyIdeas(normalized);
                 try {
-                    localStorage.setItem(`crevo.dailyIdeas.${getTodayDateKey()}`, JSON.stringify(normalized));
+                    localStorage.setItem(dailyIdeasCacheKey, JSON.stringify(normalized));
                 } catch {
                     // Ignore storage errors
                 }
@@ -1973,7 +2030,7 @@ Return STRICT JSON only:
                         colors={colors}
                         preferences={preferences}
                         brandChannelName={brandChannelName}
-                        brandNicheBio={brandNicheBio}
+                        brandNicheBio={nicheText.trim() || activeProfileNiche || brandNicheBio}
                     />
                 ) : (
                 /* Main 2-column responsive grid (never overflows narrow phones) */
@@ -2468,9 +2525,30 @@ Return STRICT JSON only:
                                 <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151' }}>
                                     3. About You / Your Niche <span style={{ fontWeight: 500, color: '#9ca3af' }}>(so AI knows what to suggest)</span>
                                 </label>
-                                <Link to="/dashboard/brand-kit" style={{ fontSize: '11px', fontWeight: 700, color: '#7e22ce', textDecoration: 'none' }}>
-                                    Save in Brand Kit →
-                                </Link>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                                    {user && nicheText.trim() && (
+                                        <button
+                                            type="button"
+                                            onClick={handleSaveNicheToProfile}
+                                            disabled={isSavingNiche}
+                                            style={{
+                                                padding: '3px 8px',
+                                                borderRadius: '999px',
+                                                border: '1px solid #d8ccf0',
+                                                background: '#faf5ff',
+                                                color: '#571c86',
+                                                fontSize: '10.5px',
+                                                fontWeight: 700,
+                                                cursor: isSavingNiche ? 'wait' : 'pointer',
+                                            }}
+                                        >
+                                            {isSavingNiche ? 'Saving...' : '💾 Save to Profile'}
+                                        </button>
+                                    )}
+                                    <Link to="/dashboard/brand-kit" style={{ fontSize: '11px', fontWeight: 700, color: '#7e22ce', textDecoration: 'none' }}>
+                                        Brand Kit →
+                                    </Link>
+                                </div>
                             </div>
                             <input
                                 type="text"

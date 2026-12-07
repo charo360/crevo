@@ -1,4 +1,5 @@
 import React, { FC, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { GoogleGenAI } from '@google/genai';
 import { toast } from 'react-toastify';
 import { ColorsState, ImageAsset, LogoState, PreferencesState, SavedCharacter } from '../../types';
@@ -274,6 +275,23 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
         }
     };
 
+    const autoSelectedCharRef = useRef<boolean>(false);
+    const syncedHandleRef = useRef<boolean>(false);
+
+    useEffect(() => {
+        if (brandChannelName && !creatorHandle && !syncedHandleRef.current) {
+            syncedHandleRef.current = true;
+            setCreatorHandle(`@${brandChannelName.replace(/^@/, '').replace(/\s+/g, '').toLowerCase()}`);
+        }
+    }, [brandChannelName, creatorHandle]);
+
+    useEffect(() => {
+        if (savedCharacters.length === 1 && !autoSelectedCharRef.current) {
+            autoSelectedCharRef.current = true;
+            setSelectedPhotos((prev) => (prev.length === 0 ? savedCharacters[0].photos : prev));
+        }
+    }, [savedCharacters]);
+
     useEffect(() => {
         if (user) {
             refreshSavedDecksList();
@@ -286,6 +304,25 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
 
     const selectedFormat = CAROUSEL_FORMATS.find((f) => f.id === formatId) || CAROUSEL_FORMATS[0];
     const selectedTemplate = CAROUSEL_STYLE_TEMPLATES.find((t) => t.id === templateId) || CAROUSEL_STYLE_TEMPLATES[0];
+
+    const selectedCarouselProfiles = savedCharacters.filter((c) =>
+        selectedPhotos.some((p) => p.characterId === c.id)
+    );
+    const activeCarouselNiche = [
+        selectedCarouselProfiles
+            .map((c) => (c.niche?.trim() ? `${c.name}: ${c.niche.trim()}` : ''))
+            .filter(Boolean)
+            .join(' | '),
+        (brandNicheBio || '').trim(),
+        (brandChannelName || '').trim() ? `Brand: ${brandChannelName!.trim()}` : '',
+    ]
+        .filter(Boolean)
+        .join(' · ');
+    const shortProfileBadgeLabel =
+        selectedCarouselProfiles.find((c) => c.niche?.trim())?.niche?.trim() ||
+        (brandNicheBio || '').trim() ||
+        selectedCarouselProfiles.map((c) => c.name).join(', ') ||
+        (brandChannelName || '').trim();
 
     const toggleCharacter = (char: SavedCharacter) => {
         const exists = selectedPhotos.some((p) => p.characterId === char.id);
@@ -324,9 +361,9 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
             angleCursorRef.current = (angleCursorRef.current + 1 + Math.floor(Math.random() * 3)) % CAROUSEL_STORY_ANGLES.length;
             domainCursorRef.current = (domainCursorRef.current + 1 + Math.floor(Math.random() * 2)) % BROAD_CREATIVE_DOMAINS.length;
             const chosenAngle = CAROUSEL_STORY_ANGLES[angleCursorRef.current];
-            const customNiche = (brandNicheBio || brandChannelName || '').trim();
+            const customNiche = activeCarouselNiche.trim();
             const topicDomain = customNiche
-                ? `${customNiche} (explore a fresh, unexpected sub-angle within this niche)`
+                ? `${customNiche} (tailor specifically to this creator profile, exploring a fresh, unexpected sub-angle within this niche)`
                 : BROAD_CREATIVE_DOMAINS[domainCursorRef.current];
             const avoidBlock =
                 recentTopicsRef.current.length > 0
@@ -408,7 +445,7 @@ Rules:
                                     formatLabel: selectedFormat.label,
                                     slideCount,
                                     topic: promptContext,
-                                    creatorContext: brandNicheBio || brandChannelName || 'personal creator',
+                                    creatorContext: activeCarouselNiche || 'personal creator',
                                 }),
                             },
                         ],
@@ -480,7 +517,7 @@ Rules:
                                     formatLabel: selectedFormat.label,
                                     slideCount,
                                     topic: topic.trim(),
-                                    creatorContext: brandNicheBio || brandChannelName || 'personal creator',
+                                    creatorContext: activeCarouselNiche || 'personal creator',
                                 }),
                             },
                         ],
@@ -659,7 +696,7 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                     contents: {
                         parts: [
                             {
-                                text: `Write an engaging, human, ready-to-post ${selectedFormat.label} caption and 4-6 hashtags for a carousel with these slides:\n${summary}\nCreator niche: ${brandNicheBio || brandChannelName || 'personal creator'}.\nZero AI clichés. Return STRICT JSON only: {"caption":"...","hashtags":["#tag1","#tag2"]}`,
+                                text: `Write an engaging, human, ready-to-post ${selectedFormat.label} caption and 4-6 hashtags for a carousel with these slides:\n${summary}\nCreator niche: ${activeCarouselNiche || 'personal creator'}.\nZero AI clichés. Return STRICT JSON only: {"caption":"...","hashtags":["#tag1","#tag2"]}`,
                             },
                         ],
                     },
@@ -1046,7 +1083,7 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                                         formatLabel: selectedFormat.label,
                                         slideCount,
                                         topic: topic.trim(),
-                                        creatorContext: brandNicheBio || brandChannelName || 'personal creator',
+                                        creatorContext: activeCarouselNiche || 'personal creator',
                                     }),
                                 },
                             ],
@@ -1887,6 +1924,16 @@ Render ONLY the exact wording above cleanly and legibly.`;
                             fontFamily: 'inherit',
                         }}
                     />
+                    <div style={{ marginTop: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '11px', color: '#6b7280' }}>
+                            {shortProfileBadgeLabel
+                                ? `🎯 Tailoring topics to: ${shortProfileBadgeLabel.slice(0, 68)}${shortProfileBadgeLabel.length > 68 ? '…' : ''}`
+                                : '💡 Tip: Set your Niche/Role in Brand Kit so Suggest Topic tailors to you'}
+                        </span>
+                        <Link to="/dashboard/brand-kit" style={{ fontSize: '11px', fontWeight: 700, color: '#7e22ce', textDecoration: 'none' }}>
+                            {shortProfileBadgeLabel ? 'Edit Profile →' : 'Set in Brand Kit →'}
+                        </Link>
+                    </div>
 
                     {/* Draft & Review (Free) OR Write / Paste My Own Exact Words */}
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '8px' }}>

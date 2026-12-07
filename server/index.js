@@ -4779,9 +4779,11 @@ app.put('/api/user/brand-kit', requireAuth, async (req, res) => {
             const charName = typeof c?.name === 'string' && c.name.trim()
                 ? c.name.trim().slice(0, 40)
                 : `Character ${characters.length + 1}`;
+            const charNiche = typeof c?.niche === 'string' ? c.niche.trim().slice(0, 220) : '';
             characters.push({
                 id: String(c.id || `bk_char_${characters.length + 1}`).slice(0, 64),
                 name: charName,
+                niche: charNiche,
                 photos,
             });
         }
@@ -4825,6 +4827,21 @@ app.put('/api/user/brand-kit', requireAuth, async (req, res) => {
         return res.json({ brandKit: brand_kit });
     } catch (err) {
         return res.status(500).json({ error: err?.message || 'Failed to save Brand Kit' });
+    }
+});
+
+app.patch('/api/user/brand-kit/niche', requireAuth, async (req, res) => {
+    try {
+        const cleanNiche = typeof req.body?.niche_bio === 'string' ? req.body.niche_bio.trim().slice(0, 300) : '';
+        await User.findByIdAndUpdate(req.user.id, {
+            $set: {
+                'brand_kit.niche_bio': cleanNiche,
+                'brand_kit.updated_at': new Date(),
+            },
+        });
+        return res.json({ ok: true, niche_bio: cleanNiche });
+    } catch (err) {
+        return res.status(500).json({ error: err?.message || 'Failed to save niche' });
     }
 });
 
