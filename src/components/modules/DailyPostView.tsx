@@ -602,6 +602,11 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [showCreateOptions, setShowCreateOptions] = useState<boolean>(false);
     const [isSharingImage, setIsSharingImage] = useState<boolean>(false);
     const [isGenerating, setIsGenerating] = useState<boolean>(false);
+    // State updates are async; a same-tick double activation would slip past the
+    // state guard, so the busy flags are mirrored in refs for immediate blocking.
+    const generatingRef = useRef(false);
+    const magicEditRef = useRef(false);
+    const upscaleRef = useRef(false);
     const [generationStage, setGenerationStage] = useState<string>('');
     const [generationStep, setGenerationStep] = useState<number>(0);
     const [generationElapsedSec, setGenerationElapsedSec] = useState<number>(0);
@@ -1694,7 +1699,7 @@ Return STRICT JSON only:
     };
 
     const handleGenerateDailyPost = async () => {
-        if (isGenerating) return;
+        if (isGenerating || generatingRef.current) return;
         setEditingLibraryId(null);
         setEditingBackgroundId(null);
         const cleanTopic = topic.trim();
@@ -1722,10 +1727,12 @@ Return STRICT JSON only:
                 ? 2 * CREDIT_COSTS.DESIGN_PER_VARIATION
                 : CREDIT_COSTS.DESIGN_PER_VARIATION;
         // Latch before the async credit check so a double tap cannot start two runs.
+        generatingRef.current = true;
         setIsGenerating(true);
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                generatingRef.current = false;
                 setIsGenerating(false);
                 triggerOutOfCreditsModal({
                     requiredCredits,
@@ -2450,6 +2457,7 @@ Return STRICT JSON only:
         } catch (err: any) {
             toast.error(err?.message || 'Failed to generate Daily Post.');
         } finally {
+            generatingRef.current = false;
             setIsGenerating(false);
             setGenerationStage('');
             setGenerationStep(0);
@@ -2514,10 +2522,12 @@ Return STRICT JSON only:
     };
 
     const handleConfirmMagicEdit = async (originalImg: ImageAsset, prompt: string, mask: ImageAsset | null) => {
-        if (isEditing) return;
+        if (isEditing || magicEditRef.current) return;
+        magicEditRef.current = true;
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_EDIT);
             if (!hasCredits) {
+                magicEditRef.current = false;
                 triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.AI_EDIT, actionLabel: 'AI Photo Edit' });
                 toast.error(`Insufficient credits. AI Edit requires ${CREDIT_COSTS.AI_EDIT} credits.`);
                 return;
@@ -2548,15 +2558,18 @@ Return STRICT JSON only:
         } catch (err: any) {
             toast.error(err?.message || 'Failed to edit photo.');
         } finally {
+            magicEditRef.current = false;
             setIsEditing(false);
         }
     };
 
     const handleUpscaleDailyPost = async () => {
-        if (!generatedImage || isUpscaling || isEditing) return;
+        if (!generatedImage || isUpscaling || isEditing || upscaleRef.current) return;
+        upscaleRef.current = true;
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_UPSCALE);
             if (!hasCredits) {
+                upscaleRef.current = false;
                 triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.AI_UPSCALE, actionLabel: 'AI Photo Upscale' });
                 toast.error(`Insufficient credits. Upscaling requires ${CREDIT_COSTS.AI_UPSCALE} credits.`);
                 return;
@@ -2586,6 +2599,7 @@ Return STRICT JSON only:
         } catch (err: any) {
             toast.error(err?.message || 'Failed to upscale photo.');
         } finally {
+            upscaleRef.current = false;
             setIsUpscaling(false);
         }
     };

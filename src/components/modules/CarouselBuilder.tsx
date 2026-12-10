@@ -249,6 +249,7 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
     const [draftSlides, setDraftSlides] = useState<CarouselSlidePlan[]>([]);
     const [useExactDraftWords, setUseExactDraftWords] = useState(false);
     const [isGenerating, setIsGenerating] = useState(false);
+    const generatingRef = useRef(false);
     const [progressText, setProgressText] = useState('');
     const [progressStep, setProgressStep] = useState(0);
     const [progressElapsedSec, setProgressElapsedSec] = useState(0);
@@ -1078,10 +1079,12 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
     };
 
     const handleGenerateCarousel = async () => {
-        if (isGenerating) return;
+        if (isGenerating || generatingRef.current) return;
+        generatingRef.current = true;
         setIsGenerating(true);
         const hasCustomDraft = useExactDraftWords && draftSlides.some((s) => s.headline.trim().length > 0);
         if (!topic.trim() && !hasCustomDraft) {
+            generatingRef.current = false;
             setIsGenerating(false);
             toast.warning('Enter a carousel idea or paste your own slide words first.');
             return;
@@ -1094,6 +1097,7 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                generatingRef.current = false;
                 setIsGenerating(false);
                 triggerOutOfCreditsModal({
                     requiredCredits,
@@ -1283,6 +1287,7 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
         } catch (err: any) {
             toast.error(err?.message || 'Failed to generate carousel.');
         } finally {
+            generatingRef.current = false;
             setIsGenerating(false);
             setProgressText('');
         }

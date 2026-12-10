@@ -394,6 +394,14 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     const generationStartedAtRef = useRef(0);
     const [isBatchResizing, setIsBatchResizing] = useState(false);
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+    // State updates are async; same-tick double activation would slip past the
+    // state guards, so busy flags are mirrored in refs that flip immediately.
+    const generatingRef = useRef(false);
+    const batchResizeRef = useRef(false);
+    const generateImageRef = useRef(false);
+    const editConfirmRef = useRef(false);
+    const upscaleRef = useRef(false);
+    const adaptResizeRef = useRef(false);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
     const [editingImage, setEditingImage] = useState<ImageAsset | null>(null);
@@ -445,8 +453,9 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     }, []);
 
     const handleGenerate = async (improveMode: 'improve' | 'reimagine' = 'improve') => {
-        if (isGenerating) return;
+        if (isGenerating || generatingRef.current) return;
         // Latch before the async credit check so a double tap cannot start two runs.
+        generatingRef.current = true;
         setIsGenerating(true);
 
         const requestedVariations = Math.max(1, Number(preferences.variations || 1));
@@ -456,6 +465,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                generatingRef.current = false;
                 setIsGenerating(false);
                 triggerOutOfCreditsModal({ requiredCredits, actionLabel: `Generating ${requestedVariations} thumbnail${requestedVariations > 1 ? 's' : ''}` });
                 toast.error(`Insufficient credits. Generating ${requestedVariations} image${requestedVariations > 1 ? 's' : ''} requires ${requiredCredits} credits.`);
@@ -527,6 +537,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
             console.error(e);
             toast.error(`An error occurred: ${e.message || 'Failed to generate designs'}`);
         } finally {
+            generatingRef.current = false;
             setIsGenerating(false);
         }
     };
@@ -667,9 +678,12 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     };
 
     const handleAdaptDesign = async (sourceImage: ImageAsset, option: ResizeOption) => {
+        if (adaptResizeRef.current) return;
+        adaptResizeRef.current = true;
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.RESIZE_PER_SIZE);
             if (!hasCredits) {
+                adaptResizeRef.current = false;
                 triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.RESIZE_PER_SIZE, actionLabel: 'Smart Resize' });
                 toast.error(`Insufficient credits. Resizing requires ${CREDIT_COSTS.RESIZE_PER_SIZE} credit per size.`);
                 return;
@@ -706,17 +720,21 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
             console.error(e);
             setResults(prev => prev.filter(item => item.image?.id !== tempId));
             toast.error(`Resize failed: ${e.message || 'Unknown error'}`);
+        } finally {
+            adaptResizeRef.current = false;
         }
     };
 
     const handleBatchResize = async (sourceImage: ImageAsset, options: ResizeOption[]) => {
-        if (isBatchResizing || options.length === 0) return;
+        if (isBatchResizing || batchResizeRef.current || options.length === 0) return;
+        batchResizeRef.current = true;
         setIsBatchResizing(true);
 
         const requiredCredits = options.length * CREDIT_COSTS.RESIZE_PER_SIZE;
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                batchResizeRef.current = false;
                 setIsBatchResizing(false);
                 triggerOutOfCreditsModal({ requiredCredits, actionLabel: `Smart Resizing ${options.length} size${options.length > 1 ? 's' : ''}` });
                 toast.error(`Insufficient credits. Resizing ${options.length} size${options.length > 1 ? 's' : ''} requires ${requiredCredits} credit${requiredCredits > 1 ? 's' : ''}.`);
@@ -775,16 +793,19 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
             toast.success(`Resized into ${successCount} size${successCount > 1 ? 's' : ''}!`);
         }
 
+        batchResizeRef.current = false;
         setIsBatchResizing(false);
     };
 
     const handleGenerateImage = async (prompt: string, negativePrompt: string, aspectRatio: ImagenAspectRatio): Promise<ImageAsset | null> => {
-        if (isGeneratingImage) return null;
+        if (isGeneratingImage || generateImageRef.current) return null;
+        generateImageRef.current = true;
         setIsGeneratingImage(true);
         // Check credits before generating
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_IMAGE);
             if (!hasCredits) {
+                generateImageRef.current = false;
                 setIsGeneratingImage(false);
                 triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.AI_IMAGE, actionLabel: 'AI Image Generation' });
                 toast.error(`Insufficient credits. You need ${CREDIT_COSTS.AI_IMAGE} credits to generate images.`);
@@ -809,6 +830,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
             toast.error(`Image generation failed: ${e.message || 'Unknown error'}`);
             return null;
         } finally {
+            generateImageRef.current = false;
             setIsGeneratingImage(false);
         }
     };
@@ -816,11 +838,13 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     const handleConfirmEdit = async (originalImage: ImageAsset, prompt: string, mask: ImageAsset | null) => {
         const originalId = originalImage.id;
         const resultIndex = results.findIndex(r => r.image?.id === originalId);
-        if (resultIndex === -1) return;
+        if (resultIndex === -1 || editConfirmRef.current) return;
+        editConfirmRef.current = true;
 
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_EDIT);
             if (!hasCredits) {
+                editConfirmRef.current = false;
                 // Close the editor so it does not sit in "Processing" forever waiting
                 // for an edit that will never run.
                 setEditingImage(null);
@@ -846,6 +870,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
             console.error(e);
             toast.error(`Failed to edit image: ${e.message || 'Unknown error'}`);
         } finally {
+            editConfirmRef.current = false;
             setResults(prev => prev.map((r, i) => i === resultIndex ? { ...r, isEditing: false } : r));
         }
     };
@@ -853,11 +878,13 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     const handleUpscaleImage = async (imageToUpscale: ImageAsset) => {
         const originalId = imageToUpscale.id;
         const resultIndex = results.findIndex(r => r.image?.id === originalId);
-        if (resultIndex === -1) return;
+        if (resultIndex === -1 || upscaleRef.current) return;
+        upscaleRef.current = true;
 
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_UPSCALE);
             if (!hasCredits) {
+                upscaleRef.current = false;
                 triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.AI_UPSCALE, actionLabel: 'AI Image Upscale' });
                 toast.error(`Insufficient credits. Upscaling an image requires ${CREDIT_COSTS.AI_UPSCALE} credits.`);
                 return;
@@ -879,6 +906,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
             console.error(e);
             toast.error(`Failed to upscale image: ${e.message || 'Unknown error'}`);
         } finally {
+            upscaleRef.current = false;
             setResults(prev => prev.map((r, i) => i === resultIndex ? { ...r, isUpscaling: false } : r));
         }
     };
