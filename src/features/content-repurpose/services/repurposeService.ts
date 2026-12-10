@@ -21,6 +21,7 @@ import {
 import { analyzeVideoForViralMoments } from '../../../core/algorithms/content-analysis/viral-detection';
 import { processVideoClip, getVideoMetadata, generateThumbnail, clearCachedVideoInput, ensureServerVideoUpload } from '../../../core/processors/video';
 import { getAuthToken } from '../../../lib/api';
+import { getApiBaseUrl } from '../../../lib/capacitor';
 import { saveRepurposedVideo, saveViralClips, saveMLAnalysis } from './repurposeDatabase';
 import { saveVideoClipToLibrary } from '../../../services/libraryService';
 import { extractFramesFromVideo } from '../../../shared/utils/video-utils';
@@ -37,6 +38,9 @@ const DEFAULT_OPTIONS: ClipGenerationOptions = {
     include_transitions: true,
     virality_threshold: 65,
     overlap_prevention: true,
+    progress_bar: true,
+    dynamic_zoom: true,
+    brand_watermark: true,
 };
 
 /**
@@ -290,7 +294,7 @@ export async function recutViralClip(
         includeCaptions: options.include_captions,
         captionStyle: options.caption_style || 'hormozi',
         captionPosition: options.caption_position || 'bottom',
-        cropMode: options.crop_mode || 'center',
+        cropMode: options.crop_mode === 'auto_track' ? 'center' : options.crop_mode || 'center',
     });
 
     let thumbnailUrl = '';
@@ -364,7 +368,7 @@ async function generateClipFromMoment(
             includeCaptions: options.include_captions,
             captionStyle: options.caption_style || 'hormozi',
             captionPosition: options.caption_position || 'bottom',
-            cropMode: options.crop_mode || 'center',
+            cropMode: options.crop_mode === 'auto_track' ? 'center' : options.crop_mode || 'center',
             onUploadProgress,
         }
     );
@@ -488,7 +492,7 @@ function detectSourcePlatform(url: string): RepurposeMetadata['source_platform']
     }
 }
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = getApiBaseUrl();
 
 function attachTokenToLibraryClipUrls(clips: any[]): ViralClip[] {
     const token = getAuthToken();
@@ -655,6 +659,7 @@ export async function submitBackgroundRepurposeJob(
                 hookTitle: moment.hook_title || `Don't Miss This Moment (${Math.round(startTime)}s)`,
                 socialCaption: moment.social_caption || '',
                 hashtags: Array.isArray(moment.hashtags) ? moment.hashtags : ['#shorts', '#viral'],
+                viralityReasons: Array.isArray(moment.virality_reasons) ? moment.virality_reasons : [],
             });
         }
     }
@@ -686,6 +691,11 @@ export async function submitBackgroundRepurposeJob(
             cropMode: finalOptions.crop_mode || 'center',
             includeTransitions: finalOptions.include_transitions !== false,
             notifyByEmail,
+            polish: {
+                progressBar: finalOptions.progress_bar !== false,
+                dynamicZoom: finalOptions.dynamic_zoom !== false,
+                watermark: finalOptions.brand_watermark !== false,
+            },
         }),
     });
 

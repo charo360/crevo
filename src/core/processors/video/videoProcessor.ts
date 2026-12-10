@@ -13,8 +13,9 @@ import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile, toBlobURL } from '@ffmpeg/util';
 import { ClipMetadata } from '../../../types/repurpose';
 import { getAuthToken } from '../../../lib/api';
+import { getApiBaseUrl } from '../../../lib/capacitor';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = getApiBaseUrl();
 
 // FFmpeg instance (singleton) + cached input file to avoid rewriting 100MB+ per clip
 let ffmpegInstance: FFmpeg | null = null;

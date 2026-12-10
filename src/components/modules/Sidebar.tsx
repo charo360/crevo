@@ -1,7 +1,7 @@
 import React, { FC } from 'react';
 import {
     Platform, ImageAsset, SavedCharacter, VideoAsset, TextState, LogoState, ColorsState,
-    PreferencesState, AnalysisResult, ImagenAspectRatio, VeoAspectRatio, ResizeOption
+    PreferencesState, AnalysisResult, ImagenAspectRatio, ResizeOption
 } from '../../types';
 import { YouTubeModule } from './YouTubeModule';
 import { ResizeModule } from './ResizeModule';
@@ -43,8 +43,6 @@ interface SidebarProps {
     isGenerating: boolean;
     onGenerateImage: (p: string, np: string, ar: ImagenAspectRatio) => Promise<ImageAsset | null>;
     isGeneratingImage: boolean;
-    onGenerateVideo: (p: string, ar: VeoAspectRatio) => void;
-    isGeneratingVideo: boolean;
     onTranscriptChange: (t: string | null) => void;
     onOriginalTitleChange: (t: string) => void;
     onBatchResize?: (sourceImage: ImageAsset, options: ResizeOption[]) => Promise<void>;
@@ -100,8 +98,6 @@ export const Sidebar: FC<SidebarProps> = (props) => {
                         isExtractingFaces={props.isExtractingFaces}
                         isPrimary={['podcast', 'tiktok'].includes(props.platform)}
                         hideForImagePlatforms={false}
-                        onGenerateVideo={props.onGenerateVideo}
-                        isGeneratingVideo={props.isGeneratingVideo}
                         platform={props.platform}
                     />
                     <ImageModule

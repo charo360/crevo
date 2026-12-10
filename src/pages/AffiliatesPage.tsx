@@ -39,7 +39,17 @@ interface AffiliateDashboardData {
 
 const fmtUsd = (cents: number) => `$${((Number(cents) || 0) / 100).toFixed(2)}`;
 
-export const AffiliatesPage: FC = () => {
+interface AffiliatesPageProps {
+    embedded?: boolean;
+    backTo?: string;
+    backLabel?: string;
+}
+
+export const AffiliatesPage: FC<AffiliatesPageProps> = ({
+    embedded = false,
+    backTo = '/dashboard',
+    backLabel = '← Studio',
+}) => {
     const { user } = useAuth();
     const [calcReferrals, setCalcReferrals] = useState(25);
     const [data, setData] = useState<AffiliateDashboardData | null>(null);
@@ -138,10 +148,44 @@ export const AffiliatesPage: FC = () => {
     const yearlyProEarnings = monthlyProEarnings * 12;
 
     return (
-        <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#faf8ff' }}>
-            <Navbar />
+        <div style={{ minHeight: embedded ? 'auto' : '100vh', display: 'flex', flexDirection: 'column', background: '#faf8ff' }}>
+            {embedded ? (
+                <header
+                    style={{
+                        background: '#ffffff',
+                        borderBottom: '1px solid #e5e1f0',
+                        padding: '12px 16px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        position: 'sticky',
+                        top: 0,
+                        zIndex: 40,
+                    }}
+                >
+                    <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#111827' }}>Affiliate Program</h1>
+                    <Link
+                        to={backTo}
+                        style={{
+                            padding: '7px 12px',
+                            borderRadius: '9px',
+                            background: '#571c86',
+                            color: '#ffffff',
+                            fontWeight: 700,
+                            fontSize: '12.5px',
+                            textDecoration: 'none',
+                            whiteSpace: 'nowrap',
+                        }}
+                    >
+                        {backLabel}
+                    </Link>
+                </header>
+            ) : (
+                <Navbar />
+            )}
 
-            <main style={{ flex: 1, maxWidth: '1040px', width: '100%', margin: '0 auto', padding: '104px 20px 64px' }}>
+            <main style={{ flex: 1, maxWidth: '1040px', width: '100%', margin: '0 auto', padding: embedded ? '16px 14px 48px' : '104px 20px 64px' }}>
                 {/* Hero Header */}
                 <div
                     style={{

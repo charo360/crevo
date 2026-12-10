@@ -138,7 +138,7 @@ export const DesignCard: FC<DesignCardProps> = ({
                             {design.isEditing
                                 ? 'AI Editing thumbnail...'
                                 : design.isResizing
-                                  ? `Resizing to ${design.resizingLabel || 'new size'}...`
+                                  ? `${(design.resizeStep ?? 0) >= 1 ? 'Quality & text audit' : 'Recomposing your design'} · ${design.resizingLabel || 'new size'}...`
                                   : 'Upscaling to HD...'}
                         </p>
                     </div>

@@ -37,6 +37,14 @@ export const AppRoutePaths = {
     youtubeTools: "/dashboard/youtube-tools",
   },
   
+  // New App Shell (Today · Create · Library · Brand)
+  app: {
+    root: "/app",
+    today: "/app/today",
+    library: "/app/library",
+    brand: "/app/brand",
+  },
+
   // User Routes (Protected)
   profile: "/profile",
   settings: "/settings",

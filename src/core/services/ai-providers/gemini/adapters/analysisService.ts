@@ -12,7 +12,7 @@ export const extractFacesFromImage = async (
     const response = await callWithFallback(
         // Primary: Try Gemini 3 Pro first
         () => ai.models.generateContent({
-            model: getModelWithFallback('IMAGE', false),
+            model: getModelWithFallback('FACE_CUTOUT', false),
             contents: { parts: [
                 { inlineData: { data: sourceImage.base64, mimeType: sourceImage.mimeType } },
                 { text: prompt }
@@ -23,7 +23,7 @@ export const extractFacesFromImage = async (
         }),
         // Fallback: Use Gemini 2.5 Flash if primary fails
         () => ai.models.generateContent({
-            model: getModelWithFallback('IMAGE', true),
+            model: getModelWithFallback('FACE_CUTOUT', true),
             contents: { parts: [
                 { inlineData: { data: sourceImage.base64, mimeType: sourceImage.mimeType } },
                 { text: prompt }

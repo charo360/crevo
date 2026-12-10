@@ -151,16 +151,23 @@ export const VideoTrimmer: FC<VideoTrimmerProps> = ({
         return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}.${milliseconds.toString().padStart(2, '0')}`;
     };
 
-    // Dragging logic
-    const handleMouseDown = (handle: 'start' | 'end') => {
+    // Dragging logic — pointer events so the trim handles work with touch too
+    const handlePointerDown = (handle: 'start' | 'end', e: React.PointerEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        e.stopPropagation();
         draggingHandle.current = handle;
+        try {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+            // capture is a nicety; window listeners still track the drag
+        }
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = () => {
         draggingHandle.current = null;
     };
     
-    const handleMouseMove = (e: MouseEvent) => {
+    const handlePointerMove = (e: PointerEvent) => {
         if (!draggingHandle.current || !timelineRef.current || !videoDuration) return;
         
         const timeline = timelineRef.current;
@@ -181,13 +188,15 @@ export const VideoTrimmer: FC<VideoTrimmerProps> = ({
     };
 
     useEffect(() => {
-        document.addEventListener('mousemove', handleMouseMove);
-        document.addEventListener('mouseup', handleMouseUp);
+        document.addEventListener('pointermove', handlePointerMove);
+        document.addEventListener('pointerup', handlePointerUp);
+        document.addEventListener('pointercancel', handlePointerUp);
         return () => {
-            document.removeEventListener('mousemove', handleMouseMove);
-            document.removeEventListener('mouseup', handleMouseUp);
+            document.removeEventListener('pointermove', handlePointerMove);
+            document.removeEventListener('pointerup', handlePointerUp);
+            document.removeEventListener('pointercancel', handlePointerUp);
         };
-    }, [handleMouseMove, handleMouseUp]);
+    }, [handlePointerMove, handlePointerUp]);
 
     const safeDuration = videoDuration > 0 ? videoDuration : 1;
     const startPercent = videoDuration > 0 ? Math.max(0, Math.min(100, (trimTimes.start / safeDuration) * 100)) : 0;
@@ -297,8 +306,8 @@ export const VideoTrimmer: FC<VideoTrimmerProps> = ({
                 <div className="trimmer-timeline">
                     <div className="trimmer-timeline-progress" style={{ width: `${progressPercent}%` }}></div>
                     <div className="trimmer-timeline-range" style={{ left: `${startPercent}%`, right: `${endPercent}%` }}>
-                         <div className="trimmer-timeline-handle" style={{ left: '0%' }} onMouseDown={() => handleMouseDown('start')}></div>
-                         <div className="trimmer-timeline-handle" style={{ left: '100%' }} onMouseDown={() => handleMouseDown('end')}></div>
+                         <div className="trimmer-timeline-handle" style={{ left: '0%', touchAction: 'none' }} onPointerDown={(e) => handlePointerDown('start', e)}></div>
+                         <div className="trimmer-timeline-handle" style={{ left: '100%', touchAction: 'none' }} onPointerDown={(e) => handlePointerDown('end', e)}></div>
                     </div>
                 </div>
             </div>

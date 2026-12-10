@@ -1,4 +1,10 @@
+import fs from 'fs';
+
 const FAL_RUN_BASE_URL = 'https://fal.run';
+const FAL_STORAGE_INITIATE_URLS = [
+    'https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
+    'https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3',
+];
 const DEFAULT_FAL_RETOUCH_ENDPOINT = 'microsoft/mai-image-2.7/edit';
 const DEFAULT_FAL_T2I_ENDPOINT = 'microsoft/mai-image-2.7/text-to-image';
 const DEFAULT_FAL_EDIT_FALLBACK = 'fal-ai/nano-banana-2/edit';
@@ -56,6 +62,21 @@ export function isFalUpscaleModel(model) {
     if (!isFalModel(model)) return false;
     const lower = model.trim().toLowerCase();
     return lower === 'fal:upscale' || lower === 'fal/upscale' || lower.includes('upscale');
+}
+
+// openai/gpt-image-* exposes separate edit (needs image_urls) and text-to-image variants.
+// Keep one client-side model id and pick the right variant from the presence of reference images.
+function withGptImageVariant(endpoint, hasImages) {
+    const match = endpoint.match(/^(openai\/gpt-image-[^/]+(?:\/[^/]+)?)\/(edit|text-to-image)$/i);
+    if (!match) return endpoint;
+    return `${match[1]}/${hasImages ? 'edit' : 'text-to-image'}`;
+}
+
+// google/nano-banana-3 exposes an edit endpoint (/edit, takes image_urls) and a
+// bare text-to-image endpoint; pick the right one from the presence of references.
+function withNanoBanana3Variant(endpoint, hasImages) {
+    if (!/^google\/nano-banana-3(?:\/edit)?$/i.test(endpoint)) return endpoint;
+    return hasImages ? 'google/nano-banana-3/edit' : 'google/nano-banana-3';
 }
 
 function resolveFalEndpoint(model) {
@@ -320,53 +341,120 @@ export async function generateWithFal({ model, contents, config = {} }) {
                 : process.env.FAL_T2I_MODEL || DEFAULT_FAL_T2I_ENDPOINT;
     } else {
         endpoint = resolveFalEndpoint(rawModel);
-        if (imageUrls.length === 0 && /\/edit$/i.test(endpoint)) {
+        if (/^openai\/gpt-image-/i.test(endpoint)) {
+            endpoint = withGptImageVariant(endpoint, imageUrls.length > 0);
+        } else if (/^google\/nano-banana-3/i.test(endpoint)) {
+            endpoint = withNanoBanana3Variant(endpoint, imageUrls.length > 0);
+        } else if (imageUrls.length === 0 && /\/edit$/i.test(endpoint)) {
             endpoint = process.env.FAL_T2I_MODEL || DEFAULT_FAL_T2I_ENDPOINT;
         }
     }
 
-    const payload = {
-        prompt,
-        resolution: process.env.FAL_IMAGE_RESOLUTION || process.env.FAL_RETOUCH_RESOLUTION || '1K',
-        output_format: 'png',
-        sync_mode: true,
-    };
-
-    if (imageUrls.length > 0 && !/text-to-image/i.test(endpoint)) {
-        payload.image_urls = imageUrls;
-    }
-
     const rawAspectRatio = config?.aspectRatio || config?.imageConfig?.aspectRatio;
-    if ((isAutoMode || imageUrls.length === 0) && rawAspectRatio) {
-        const mappedSize = mapAspectRatioToFalImageSize(rawAspectRatio);
-        if (mappedSize) {
+    const mappedSize = rawAspectRatio ? mapAspectRatioToFalImageSize(rawAspectRatio) : undefined;
+    const normalizedRatio = normalizeFalAspectRatio(rawAspectRatio);
+    // In-place retouch must not be re-staged into the selected social ratio: the prompt
+    // requires identical framing, so let the edit model keep the source composition.
+    const preserveSourceFraming = imageUrls.length > 0 && /\[RETOUCH_MY_PHOTO\]/i.test(prompt);
+
+    const isGptImageFamily = /^openai\/gpt-image-/i.test(endpoint);
+    const isNb3Family = /^google\/nano-banana-3/i.test(endpoint);
+
+    const buildPayloadFor = (ep) => {
+        const isGpt = /^openai\/gpt-image-/i.test(ep);
+        const isFlux3 = /^blackforestlabs\/flux-3/i.test(ep);
+        const isSeedream = /^fal-ai\/bytedance\/seedream\//i.test(ep);
+        const isNb3 = /^google\/nano-banana-3/i.test(ep);
+        const send = imageUrls.length > 0 && !/text-to-image/i.test(ep);
+
+        if (isGpt) {
+            return {
+                prompt,
+                ...(send ? { image_urls: imageUrls } : {}),
+                image_size: (!preserveSourceFraming && mappedSize) || 'auto',
+                quality: config?.imageQuality || 'high',
+                num_images: 1,
+                output_format: 'png',
+                sync_mode: true,
+            };
+        }
+        if (isSeedream) {
+            return {
+                prompt,
+                ...(send ? { image_urls: imageUrls } : {}),
+                image_size: (!preserveSourceFraming && mappedSize) || 'auto',
+                num_images: 1,
+                enable_safety_checker: true,
+                sync_mode: true,
+            };
+        }
+        if (isFlux3) {
+            return {
+                prompt,
+                ...(send ? { image_urls: imageUrls } : {}),
+                aspect_ratio: preserveSourceFraming ? 'auto' : normalizedRatio || 'auto',
+                resolution: String(
+                    process.env.FAL_IMAGE_RESOLUTION || process.env.FAL_RETOUCH_RESOLUTION || '1k'
+                ).toLowerCase(),
+                output_format: 'png',
+                sync_mode: true,
+            };
+        }
+        if (isNb3) {
+            return {
+                prompt,
+                ...(send ? { image_urls: imageUrls } : {}),
+                aspect_ratio: preserveSourceFraming ? 'auto' : normalizedRatio || 'auto',
+                resolution: String(
+                    process.env.FAL_IMAGE_RESOLUTION || process.env.FAL_RETOUCH_RESOLUTION || '1K'
+                ).toUpperCase(),
+                num_images: 1,
+                output_format: 'png',
+                sync_mode: true,
+            };
+        }
+        const payload = {
+            prompt,
+            resolution: process.env.FAL_IMAGE_RESOLUTION || process.env.FAL_RETOUCH_RESOLUTION || '1K',
+            output_format: 'png',
+            sync_mode: true,
+        };
+        if (send) {
+            payload.image_urls = imageUrls;
+        }
+        if ((isAutoMode || imageUrls.length === 0) && mappedSize) {
             payload.image_size = mappedSize;
         }
-    }
+        return payload;
+    };
+
+    const payload = buildPayloadFor(endpoint);
 
     let usedEndpoint = endpoint;
     let data;
     try {
-        data = await postFalJson(endpoint, payload, apiKey, 95000);
+        data = await postFalJson(endpoint, payload, apiKey, isGptImageFamily ? 150000 : 95000);
     } catch (primaryErr) {
-        if (!/^microsoft\/mai-image-2\.7/i.test(endpoint)) {
-            throw primaryErr;
+        if (isNb3Family) {
+            // Nano Banana 3 is the default engine; Sunburst is the quality backstop.
+            usedEndpoint =
+                imageUrls.length > 0
+                    ? process.env.FAL_NB3_FALLBACK_MODEL || 'openai/gpt-image-2.5/sunburst/edit'
+                    : process.env.FAL_NB3_FALLBACK_MODEL || 'openai/gpt-image-2.5/sunburst/text-to-image';
+            console.warn(`fal.ai (${endpoint}) failed (${primaryErr.message}); retrying on ${usedEndpoint}...`);
+            data = await postFalJson(usedEndpoint, buildPayloadFor(usedEndpoint), apiKey, 150000);
+        } else {
+            const canFallBackToNanoBanana = isGptImageFamily || /^microsoft\/mai-image-2\.7/i.test(endpoint);
+            if (!canFallBackToNanoBanana) {
+                throw primaryErr;
+            }
+            usedEndpoint =
+                imageUrls.length > 0
+                    ? process.env.FAL_EDIT_FALLBACK_MODEL || DEFAULT_FAL_EDIT_FALLBACK
+                    : process.env.FAL_T2I_FALLBACK_MODEL || DEFAULT_FAL_T2I_FALLBACK;
+            console.warn(`fal.ai (${endpoint}) failed (${primaryErr.message}); retrying on ${usedEndpoint}...`);
+            data = await postFalJson(usedEndpoint, buildPayloadFor(usedEndpoint), apiKey, 95000);
         }
-        usedEndpoint =
-            imageUrls.length > 0
-                ? process.env.FAL_EDIT_FALLBACK_MODEL || DEFAULT_FAL_EDIT_FALLBACK
-                : process.env.FAL_T2I_FALLBACK_MODEL || DEFAULT_FAL_T2I_FALLBACK;
-        const normalizedRatio = normalizeFalAspectRatio(rawAspectRatio);
-        const fallbackPayload = {
-            prompt: payload.prompt,
-            resolution: payload.resolution,
-            output_format: 'png',
-            sync_mode: true,
-            ...(imageUrls.length > 0 ? { image_urls: imageUrls } : {}),
-            ...(normalizedRatio && (isAutoMode || imageUrls.length === 0) ? { aspect_ratio: normalizedRatio } : {}),
-        };
-        console.warn(`fal.ai (${endpoint}) failed (${primaryErr.message}); retrying on ${usedEndpoint}...`);
-        data = await postFalJson(usedEndpoint, fallbackPayload, apiKey, 95000);
     }
     const firstImage = Array.isArray(data?.images) ? data.images[0] : data?.image;
     const inlineData = await resolveOutputImage(firstImage);
@@ -427,8 +515,11 @@ export async function generateTextWithFal({ model, contents, config = {} }) {
             ? Math.min(Math.floor(requestedMaxTokens), 16384)
             : 4096;
 
+    const requestedModel =
+        typeof model === 'string' ? model.trim().replace(/^fal[:/]/i, '').trim() : '';
     const candidateModels = Array.from(
         new Set([
+            ...(requestedModel.includes('/') ? [requestedModel] : []),
             process.env.FAL_TEXT_FALLBACK_MODEL || DEFAULT_FAL_TEXT_PRIMARY_MODEL,
             DEFAULT_FAL_TEXT_SECONDARY_MODEL,
         ])
@@ -473,4 +564,95 @@ export async function generateTextWithFal({ model, contents, config = {} }) {
     const finalErr = lastErr instanceof Error ? lastErr : new Error('fal.ai text fallback failed.');
     if (!finalErr.status) finalErr.status = 502;
     throw finalErr;
+}
+
+async function uploadBufferToFalStorage(buffer, fileName, contentType, apiKey) {
+    let lastErr = null;
+    for (const initiateUrl of FAL_STORAGE_INITIATE_URLS) {
+        try {
+            const initRes = await fetch(initiateUrl, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Key ${apiKey}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ content_type: contentType, file_name: fileName }),
+            });
+            const initText = await initRes.text();
+            let initData = null;
+            try {
+                initData = JSON.parse(initText);
+            } catch {
+                initData = null;
+            }
+            if (!initRes.ok || !initData?.upload_url || !initData?.file_url) {
+                throw new Error(`storage initiate failed (${initRes.status}): ${initText.slice(0, 200)}`);
+            }
+            const putRes = await fetch(initData.upload_url, {
+                method: 'PUT',
+                headers: { 'Content-Type': contentType },
+                body: buffer,
+            });
+            if (!putRes.ok) {
+                throw new Error(`storage upload failed (${putRes.status}): ${(await putRes.text()).slice(0, 200)}`);
+            }
+            return initData.file_url;
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('fal.ai storage upload failed.');
+}
+
+// Whisper word-level transcription for karaoke-precise captions.
+// Uploads the audio to fal storage (fal-ai/whisper only accepts public URLs) and
+// returns [{ start, end, text }] per word so caption cues can use real timestamps.
+export async function transcribeAudioWithFal({ filePath, mimeType = 'audio/mpeg', language } = {}) {
+    const apiKey = getCleanFalKey();
+    if (!apiKey) {
+        const err = new Error('FAL_KEY is not configured on the server.');
+        err.status = 500;
+        throw err;
+    }
+    if (!filePath || !fs.existsSync(filePath)) {
+        const err = new Error('Audio file not found for transcription.');
+        err.status = 400;
+        throw err;
+    }
+
+    const buffer = fs.readFileSync(filePath);
+    const fileName = `clip-audio-${Date.now()}.mp3`;
+    const audioUrl = await uploadBufferToFalStorage(buffer, fileName, mimeType, apiKey);
+
+    const data = await postFalJson(
+        'fal-ai/whisper',
+        {
+            audio_url: audioUrl,
+            task: 'transcribe',
+            chunk_level: 'word',
+            version: '3',
+            batch_size: 64,
+            ...(language ? { language } : {}),
+        },
+        apiKey,
+        180000
+    );
+
+    const rawChunks = Array.isArray(data?.chunks) ? data.chunks : [];
+    const words = [];
+    for (const chunk of rawChunks) {
+        const start = Number(chunk?.timestamp?.[0]);
+        const end = Number(chunk?.timestamp?.[1]);
+        const text = String(chunk?.text || '').replace(/\s+/g, ' ').trim();
+        if (!text || !/[\p{L}\p{N}]/u.test(text)) continue;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+        words.push({ start, end, text });
+    }
+
+    return {
+        text: String(data?.text || '').trim(),
+        words,
+        language: String(data?.inferred_language || language || ''),
+        model: 'fal-ai/whisper',
+    };
 }

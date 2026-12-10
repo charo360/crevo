@@ -138,6 +138,29 @@ const BrandKitPage = lazyWithRetry(() =>
   import('../pages/BrandKitPage').then(m => ({ default: m.BrandKitPage }))
 );
 
+// New App Shell (Today · Create · Library · Brand)
+const AppShell = lazyWithRetry(() =>
+  import('../features/new-shell/AppShell').then(m => ({ default: m.AppShell }))
+);
+const TodayScreen = lazyWithRetry(() =>
+  import('../features/new-shell/TodayScreen').then(m => ({ default: m.TodayScreen }))
+);
+const ShellStudioHost = lazyWithRetry(() =>
+  import('../features/new-shell/ShellStudioHost').then(m => ({ default: m.ShellStudioHost }))
+);
+const ShellCreditsHost = lazyWithRetry(() =>
+  import('../features/new-shell/ShellCreditsHost').then(m => ({ default: m.ShellCreditsHost }))
+);
+const OnboardingScreen = lazyWithRetry(() =>
+  import('../features/new-shell/OnboardingScreen').then(m => ({ default: m.OnboardingScreen }))
+);
+const BenchmarkLooksScreen = lazyWithRetry(() =>
+  import('../features/new-shell/BenchmarkLooksScreen').then(m => ({ default: m.BenchmarkLooksScreen }))
+);
+const ModelLabScreen = lazyWithRetry(() =>
+  import('../features/new-shell/ModelLabScreen').then(m => ({ default: m.ModelLabScreen }))
+);
+
 // ==================== Loading Fallback ====================
 const LoadingFallback: FC = () => (
   <div style={{ 
@@ -230,9 +253,7 @@ export const AppRoutes: FC = () => {
             path={AppRoutePaths.dashboard.root}
             element={
               <ProtectedRoute>
-                <ErrorBoundary>
-                  <StudioPage view="home" />
-                </ErrorBoundary>
+                <Navigate to={AppRoutePaths.app.today} replace />
               </ProtectedRoute>
             }
           />
@@ -336,6 +357,54 @@ export const AppRoutes: FC = () => {
               </ProtectedRoute>
             }
           />
+
+          {/* First-run onboarding */}
+          <Route
+            path="/app/start"
+            element={
+              <ProtectedRoute>
+                <ErrorBoundary>
+                  <OnboardingScreen />
+                </ErrorBoundary>
+              </ProtectedRoute>
+            }
+          />
+
+          {/* New App Shell — Today · Create · Library · Brand */}
+          <Route
+            path={AppRoutePaths.app.root}
+            element={
+              <ProtectedRoute>
+                <ErrorBoundary>
+                  <AppShell />
+                </ErrorBoundary>
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<Navigate to={AppRoutePaths.app.today} replace />} />
+            <Route path="today" element={<TodayScreen />} />
+            {/* Internal QA screens: local builds only, never exposed in the shipped app. */}
+            {import.meta.env.DEV && (
+              <>
+                <Route path="benchmarks" element={<BenchmarkLooksScreen />} />
+                <Route path="model-lab" element={<ModelLabScreen />} />
+              </>
+            )}
+            <Route path="create/:view" element={<ShellStudioHost />} />
+            <Route path="account" element={<ProfilePage backTo={AppRoutePaths.app.today} backLabel="← Today" embedded />} />
+            <Route path="credits" element={<ShellCreditsHost />} />
+            <Route path="affiliates" element={<AffiliatesPage embedded backTo={AppRoutePaths.app.today} backLabel="← Today" />} />
+            <Route
+              path="library"
+              element={
+                <LibraryPage backTo={AppRoutePaths.app.today} backLabel="← Today" backCta="Go make something →" />
+              }
+            />
+            <Route
+              path="brand"
+              element={<BrandKitPage backTo={AppRoutePaths.app.today} backLabel="← Today" />}
+            />
+          </Route>
 
           {/* Profile & Admin Routes */}
           <Route

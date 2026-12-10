@@ -10,3 +10,10 @@ services:
     environment:
       - NODE_ENV=production
       - API_PORT=4000
+      # Netscape cookies export used by yt-dlp for YouTube URL imports.
+      # Keep cookies.txt next to this compose file on the server (never commit it).
+      - YTDLP_COOKIES_PATH=/tmp/cookies.txt
+    volumes:
+      # Read-only so yt-dlp can use the cookies without the file being baked into the image.
+      # If cookies.txt is absent, Docker mounts an empty dir and imports simply run without cookies.
+      - ./cookies.txt:/tmp/cookies.txt:ro

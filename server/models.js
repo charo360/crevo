@@ -103,6 +103,15 @@ const userSchema = new mongoose.Schema(
                     mime_type: { type: String, default: 'image/jpeg' },
                 },
             ],
+            products: [
+                {
+                    id: { type: String, default: '' },
+                    name: { type: String, trim: true, default: '' },
+                    price: { type: String, trim: true, default: '' },
+                    description: { type: String, trim: true, default: '' },
+                    photo_data_url: { type: String, default: '' },
+                },
+            ],
             logo_data_url: { type: String, default: '' },
             logo_position: { type: String, default: 'top-right' },
             colors: {
@@ -112,6 +121,9 @@ const userSchema = new mongoose.Schema(
                 background: { type: String, default: '' },
             },
             preferred_style: { type: String, default: '' },
+            content_mode: { type: String, enum: ['creator', 'business'], default: 'creator' },
+            series: { type: mongoose.Schema.Types.Mixed, default: null },
+            retouch_defaults: { type: mongoose.Schema.Types.Mixed, default: null },
             updated_at: { type: Date, default: null },
         },
         onboarding_emails: {
@@ -325,12 +337,24 @@ const userWorkSchema = new mongoose.Schema(
         file_name: { type: String, required: true },
         file_size: { type: Number, default: 0 },
         expires_at: { type: Date, required: true, index: true },
+        edit_state: { type: mongoose.Schema.Types.Mixed, default: null },
     },
     {
         timestamps: { createdAt: 'created_at', updatedAt: false },
     }
 );
 userWorkSchema.index({ user_id: 1, created_at: -1 });
+
+const postedDaySchema = new mongoose.Schema(
+    {
+        user_id: { type: String, required: true, index: true },
+        date_key: { type: String, required: true },
+    },
+    {
+        timestamps: { createdAt: 'created_at', updatedAt: false },
+    }
+);
+postedDaySchema.index({ user_id: 1, date_key: 1 }, { unique: true });
 
 const affiliateClickSchema = new mongoose.Schema(
     {
@@ -418,6 +442,8 @@ carouselDeckSchema.index({ user_id: 1, created_at: -1 });
 
 export const UserWork =
     mongoose.models.UserWork || mongoose.model('UserWork', userWorkSchema);
+export const PostedDay =
+    mongoose.models.PostedDay || mongoose.model('PostedDay', postedDaySchema);
 export const LaunchPack =
     mongoose.models.LaunchPack || mongoose.model('LaunchPack', launchPackSchema);
 export const CarouselDeck =

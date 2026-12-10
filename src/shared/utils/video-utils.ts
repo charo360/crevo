@@ -1,5 +1,6 @@
 import { ImageAsset } from '../../types';
 import { getAuthToken } from '../../lib/api';
+import { getApiBaseUrl } from '../../lib/capacitor';
 
 const MAX_FRAME_WIDTH = 1024;
 const VIDEO_EXT_RE = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|3g2|mpeg|mpg|ts|mts|m2ts|ogg|ogv|flv|wmv|hevc)$/i;
@@ -36,7 +37,7 @@ async function extractFramesViaServerFFmpeg(
         end: String(Math.max(0, endTime || 0)),
         count: String(Math.min(8, Math.max(1, frameCount || 5))),
     });
-    const res = await fetch(`/api/video/extract-frames?${params.toString()}`, {
+    const res = await fetch(`${getApiBaseUrl()}/api/video/extract-frames?${params.toString()}`, {
         method: 'POST',
         headers: {
             Authorization: `Bearer ${token}`,

@@ -32,3 +32,7 @@ android/app/*.keystore
 *.jks
 *.keystore
 
+# Sensitive cookie exports (never commit)
+cookies.txt
+*.cookies.txt
+

@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -26,6 +26,7 @@ import {
     NewsletterSubscriber,
     FreeTrialUsage,
     UserWork,
+    PostedDay,
     LaunchPack,
     CarouselDeck,
     AffiliateClick,
@@ -34,7 +35,7 @@ import {
 import { signToken, requireAuth } from './authMiddleware.js';
 import jwt from 'jsonwebtoken';
 import { generateWithOpenRouter } from './openrouter.js';
-import { generateWithFal, generateTextWithFal, hasFalKey, isFalModel, isFalUpscaleModel } from './fal.js';
+import { generateWithFal, generateTextWithFal, hasFalKey, isFalModel, isFalUpscaleModel, transcribeAudioWithFal } from './fal.js';
 import { scoreRetouchCandidates } from './retouchMetrics.js';
 import {
     sendWelcomeEmail,
@@ -86,6 +87,8 @@ app.use(
 );
 
 // Stripe webhook needs raw body before express.json()
+const processedStripeEvents = new Set();
+
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
     if (!stripe) {
         return res.status(500).json({ error: 'Stripe is not configured on the server' });
@@ -96,9 +99,13 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
 
     let event;
     try {
-        if (webhookSecret && sig) {
+        if (webhookSecret) {
+            if (!sig) {
+                return res.status(400).send('Webhook Error: missing stripe-signature');
+            }
             event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
         } else {
+            // Only reachable when the deployment has no webhook secret configured.
             event = JSON.parse(req.body.toString('utf8'));
         }
     } catch (err) {
@@ -115,6 +122,21 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
 
         if (userId && credits > 0) {
             try {
+                // Stripe retries deliveries: never grant the same checkout twice.
+                const alreadyGranted =
+                    processedStripeEvents.has(session.id) ||
+                    Boolean(await Payment.exists({ stripe_session_id: session.id })) ||
+                    Boolean(
+                        await CreditTransaction.exists({
+                            reference_id: session.id,
+                            transaction_type: 'purchase',
+                        })
+                    );
+                if (alreadyGranted) {
+                    return res.json({ received: true, duplicate: true });
+                }
+                processedStripeEvents.add(session.id);
+
                 await UserCredits.findOneAndUpdate(
                     { user_id: userId },
                     { $inc: { balance: credits, total_earned: credits } },
@@ -153,7 +175,7 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
                         buyerUserId: userId,
                         stripePaymentId: session.id,
                         amountCents: session.amount_total || 0,
-                        planName,
+                        planName: packName,
                     }).catch(() => {});
                 }
                 if (customerEmail) {
@@ -175,6 +197,7 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
                     }).catch(() => {});
                 }
             } catch (err) {
+                processedStripeEvents.delete(event.data?.object?.id || '');
                 console.error('Failed to process completed checkout session:', err);
             }
         }
@@ -192,6 +215,20 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
                 const packName = pack?.name || (amountCents >= 9000 ? 'Enterprise Plan' : 'Pro Plan');
 
                 if (user && credits > 0) {
+                    const alreadyGranted =
+                        processedStripeEvents.has(invoice.id) ||
+                        Boolean(await Payment.exists({ stripe_session_id: invoice.id })) ||
+                        Boolean(
+                            await CreditTransaction.exists({
+                                reference_id: invoice.id,
+                                transaction_type: 'purchase',
+                            })
+                        );
+                    if (alreadyGranted) {
+                        return res.json({ received: true, duplicate: true });
+                    }
+                    processedStripeEvents.add(invoice.id);
+
                     const userId = user._id.toString();
                     await UserCredits.findOneAndUpdate(
                         { user_id: userId },
@@ -219,7 +256,7 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
                         buyerUserId: userId,
                         stripePaymentId: invoice.id,
                         amountCents,
-                        planName,
+                        planName: packName,
                     }).catch(() => {});
 
                     sendPaymentReceiptEmail({
@@ -240,6 +277,7 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
                     }).catch(() => {});
                 }
             } catch (err) {
+                processedStripeEvents.delete(event.data?.object?.id || '');
                 console.error('Failed to process subscription renewal invoice:', err);
             }
         }
@@ -303,14 +341,8 @@ const DISPOSABLE_EMAIL_DOMAINS = new Set([
 ]);
 
 function getClientIp(req) {
-    const xff = req.headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim()) {
-        return xff.split(',')[0].trim();
-    }
-    const xReal = req.headers['x-real-ip'];
-    if (typeof xReal === 'string' && xReal.trim()) {
-        return xReal.trim();
-    }
+    // `trust proxy` is set to 1, so req.ip is the address Caddy saw as the peer.
+    // The raw X-Forwarded-For header is client-controllable and must not be trusted.
     return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
@@ -978,7 +1010,9 @@ app.post('/api/credits/deduct', requireAuth, async (req, res) => {
     }
 });
 
-app.post('/api/credits/add', requireAuth, async (req, res) => {
+// Credits are only minted by the Stripe webhook or the owner-only admin route.
+// This endpoint used to trust any logged-in user's `amount`, allowing unlimited free credits.
+app.post('/api/credits/add', requireAdmin, async (req, res) => {
     try {
         const { amount, description, referenceId, metadata } = req.body || {};
         const creditsToAdd = Number(amount || 0);
@@ -1157,8 +1191,18 @@ app.post('/api/stripe/create-portal-session', requireAuth, async (req, res) => {
 
 // ==================== CONTENT REPURPOSE ROUTES ====================
 
+async function userOwnsRepurposedVideo(userId, videoId) {
+    if (!videoId) return false;
+    const doc = await RepurposedVideo.findOne({ id: String(videoId), user_id: userId }).select('_id').lean();
+    return Boolean(doc);
+}
+
 app.put('/api/repurpose/videos/:id', requireAuth, async (req, res) => {
     try {
+        const existing = await RepurposedVideo.findOne({ id: req.params.id }).select('user_id').lean();
+        if (existing && existing.user_id !== req.user.id) {
+            return res.status(403).json({ error: 'Not allowed' });
+        }
         const video = { ...req.body, id: req.params.id, user_id: req.user.id };
         await RepurposedVideo.findOneAndUpdate({ id: req.params.id }, video, { upsert: true, new: true });
         return res.json({ ok: true });
@@ -1194,6 +1238,33 @@ app.put('/api/repurpose/clips', requireAuth, async (req, res) => {
     try {
         const clips = Array.isArray(req.body?.clips) ? req.body.clips : [];
         if (clips.length > 0) {
+            const clipIds = clips.map((clip) => String(clip?.id || '')).filter(Boolean);
+            const existingClips = await ViralClip.find({ id: { $in: clipIds } })
+                .select('id repurposed_video_id')
+                .lean();
+            const parentIds = new Set(
+                [
+                    ...clips.map((clip) => String(clip?.repurposed_video_id || '')),
+                    ...existingClips.map((clip) => String(clip?.repurposed_video_id || '')),
+                ].filter(Boolean)
+            );
+            if (parentIds.size > 0) {
+                const ownedParents = new Set(
+                    (
+                        await RepurposedVideo.find({
+                            user_id: req.user.id,
+                            id: { $in: [...parentIds] },
+                        })
+                            .select('id')
+                            .lean()
+                    ).map((v) => v.id)
+                );
+                for (const parentId of parentIds) {
+                    if (!ownedParents.has(parentId)) {
+                        return res.status(403).json({ error: 'Not allowed' });
+                    }
+                }
+            }
             await ViralClip.bulkWrite(
                 clips.map((clip) => ({
                     updateOne: {
@@ -1213,6 +1284,9 @@ app.put('/api/repurpose/clips', requireAuth, async (req, res) => {
 
 app.get('/api/repurpose/clips/:videoId', requireAuth, async (req, res) => {
     try {
+        if (!(await userOwnsRepurposedVideo(req.user.id, req.params.videoId))) {
+            return res.status(404).json({ error: 'Not found' });
+        }
         const clips = await ViralClip.find({ repurposed_video_id: req.params.videoId })
             .sort({ virality_score: -1 })
             .lean();
@@ -1225,6 +1299,14 @@ app.get('/api/repurpose/clips/:videoId', requireAuth, async (req, res) => {
 
 app.put('/api/repurpose/analyses/:id', requireAuth, async (req, res) => {
     try {
+        const parentId = String(req.body?.repurposed_video_id || '');
+        if (parentId && !(await userOwnsRepurposedVideo(req.user.id, parentId))) {
+            return res.status(403).json({ error: 'Not allowed' });
+        }
+        const existing = await MLAnalysis.findOne({ id: req.params.id }).select('repurposed_video_id').lean();
+        if (existing?.repurposed_video_id && !(await userOwnsRepurposedVideo(req.user.id, existing.repurposed_video_id))) {
+            return res.status(403).json({ error: 'Not allowed' });
+        }
         const analysis = { ...req.body, id: req.params.id };
         await MLAnalysis.findOneAndUpdate({ id: req.params.id }, analysis, { upsert: true, new: true });
         return res.json({ ok: true });
@@ -1236,6 +1318,9 @@ app.put('/api/repurpose/analyses/:id', requireAuth, async (req, res) => {
 
 app.get('/api/repurpose/analyses/:videoId', requireAuth, async (req, res) => {
     try {
+        if (!(await userOwnsRepurposedVideo(req.user.id, req.params.videoId))) {
+            return res.status(404).json({ error: 'Not found' });
+        }
         const analysis = await MLAnalysis.findOne({ repurposed_video_id: req.params.videoId }).lean();
         return res.json(analysis || null);
     } catch (err) {
@@ -1259,12 +1344,53 @@ app.patch('/api/repurpose/jobs/:id', requireAuth, async (req, res) => {
 
 // ==================== AI GENERATION ROUTE (OpenRouter) ====================
 
+// Only the fal endpoints the app actually ships may be called from the browser.
+// Without this, any logged-in user could route arbitrary (expensive) fal models.
+const ALLOWED_FAL_ENDPOINT =
+    /^(google\/nano-banana-3|openai\/gpt-image-[23](?:\/[^/]+)?(?:\/(edit|text-to-image))?|microsoft\/mai-image-2\.7|fal-ai\/bytedance\/seedream|blackforestlabs\/flux-3|fal-ai\/seedvr\/upscale|fal-ai\/recraft\/upscale|openrouter\/router|upscale|retouch)\b/i;
+
+function isAllowedFalModel(model) {
+    const stripped = String(model || '').trim().replace(/^fal[:/]/i, '').trim();
+    return Boolean(stripped) && ALLOWED_FAL_ENDPOINT.test(stripped);
+}
+
+// Backstop against credit bypass via direct calls: cap expensive image generations per user.
+const aiImageUsage = new Map();
+const AI_IMAGE_WINDOW_MS = 60 * 60 * 1000;
+const AI_IMAGE_WINDOW_LIMIT = 240;
+
+function isAiImageRateLimited(userId) {
+    const now = Date.now();
+    const entry = aiImageUsage.get(userId);
+    if (!entry || now - entry.startedAt > AI_IMAGE_WINDOW_MS) {
+        aiImageUsage.set(userId, { startedAt: now, count: 1 });
+        if (aiImageUsage.size > 5000) {
+            for (const [key, value] of aiImageUsage) {
+                if (now - value.startedAt > AI_IMAGE_WINDOW_MS) aiImageUsage.delete(key);
+            }
+        }
+        return false;
+    }
+    entry.count += 1;
+    return entry.count > AI_IMAGE_WINDOW_LIMIT;
+}
+
 app.post('/api/ai/generate', requireAuth, async (req, res) => {
     try {
         const { model, contents, config } = req.body || {};
         if (!contents) {
             return res.status(400).json({ error: 'contents is required' });
         }
+        if (isFalModel(model) && !isAllowedFalModel(model)) {
+            return res.status(400).json({ error: 'Unsupported model' });
+        }
+        const requestStartedAt = Date.now();
+        const sendAiResult = (payload) => {
+            console.log(
+                `[ai/generate] ${model || 'default'} -> ${payload?.model || 'n/a'} in ${Date.now() - requestStartedAt}ms`
+            );
+            return res.json(payload);
+        };
 
         // Enforce credit balance on paid image generation calls so credits cannot be bypassed from the browser
         const modalities = Array.isArray(config?.responseModalities)
@@ -1283,12 +1409,17 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                     error: 'Insufficient credits. Please add credits to generate images.',
                 });
             }
+            if (isAiImageRateLimited(req.user.id)) {
+                return res.status(429).json({
+                    error: 'Too many image generations in a short time. Please wait a moment and try again.',
+                });
+            }
         }
 
         if (isFalModel(model)) {
             try {
                 const falResult = await generateWithFal({ model, contents, config });
-                return res.json(falResult);
+                return sendAiResult(falResult);
             } catch (falErr) {
                 const useFlashImageFallback =
                     isFalUpscaleModel(model) || /\/auto$|:auto$/i.test(String(model || '').trim());
@@ -1305,7 +1436,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                         contents,
                         config,
                     });
-                    return res.json(fallbackResult);
+                    return sendAiResult(fallbackResult);
                 } catch (openRouterErr) {
                     const isPolicyBlock = /content_policy_violation|model_moderated|safety/i.test(safeErrMsg);
                     if (isPolicyBlock) {
@@ -1323,9 +1454,22 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
             }
         }
 
+        // When OpenRouter funds are depleted its 402 retry chain adds ~40s to every text/audit
+        // step, so route text straight through fal until the balance is topped up again.
+        if (hasFalKey() && openRouterRemainingUsd !== null && openRouterRemainingUsd < 0.5) {
+            try {
+                const falTextResult = await generateTextWithFal({ model, contents, config });
+                return sendAiResult(falTextResult);
+            } catch (falTextErr) {
+                console.warn(
+                    `fal.ai text fast-path failed (${falTextErr?.message || 'unknown'}); trying OpenRouter...`
+                );
+            }
+        }
+
         try {
             const result = await generateWithOpenRouter({ model, contents, config });
-            return res.json(result);
+            return sendAiResult(result);
         } catch (openRouterErr) {
             if (hasFalKey()) {
                 const safeMsg = String(openRouterErr?.message || 'unknown error');
@@ -1337,7 +1481,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
                           config,
                       })
                     : await generateTextWithFal({ model, contents, config });
-                return res.json(falFallback);
+                return sendAiResult(falFallback);
             }
             throw openRouterErr;
         }
@@ -1757,6 +1901,45 @@ function ensureVideoTmpDir() {
     }
 }
 
+// yt-dlp needs a JS runtime for YouTube's EJS challenge. Prefer bun (the production image installs it),
+// fall back to node (always present because the API itself runs on node) then deno.
+let ytdlpJsRuntimeCache;
+function resolveYtdlpJsRuntime() {
+    if (ytdlpJsRuntimeCache !== undefined) return ytdlpJsRuntimeCache;
+    const override = String(process.env.YTDLP_JS_RUNTIME || '').trim();
+    if (override) {
+        ytdlpJsRuntimeCache = override;
+        return override;
+    }
+    for (const runtime of ['bun', 'node', 'deno']) {
+        try {
+            execFileSync(runtime, ['--version'], { timeout: 5000, stdio: 'ignore', windowsHide: true });
+            ytdlpJsRuntimeCache = runtime;
+            return runtime;
+        } catch {
+            // runtime not installed, try the next one
+        }
+    }
+    ytdlpJsRuntimeCache = '';
+    return '';
+}
+
+function resolveYtdlpCookiesPath() {
+    const candidates = [
+        String(process.env.YTDLP_COOKIES_PATH || '').trim(),
+        path.join(rootDir, 'cookies.txt'),
+        '/tmp/cookies.txt',
+    ].filter(Boolean);
+    for (const candidate of candidates) {
+        try {
+            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+        } catch {
+            // ignore unreadable candidates
+        }
+    }
+    return '';
+}
+
 function cleanupOldTempVideos() {
     try {
         ensureVideoTmpDir();
@@ -1814,6 +1997,60 @@ function escapeAssText(text) {
         .trim();
 }
 
+function groupWordsIntoCues(words, duration, maxWords = 4, maxChars = 26, maxGap = 0.8) {
+    const cues = [];
+    let current = null;
+    const pushCurrent = () => {
+        if (current) {
+            cues.push(current);
+            current = null;
+        }
+    };
+
+    for (const rawWord of words || []) {
+        const word = {
+            start: Math.max(0, Math.min(duration, Number(rawWord.start) || 0)),
+            end: Math.max(0, Math.min(duration, Number(rawWord.end) || 0)),
+            text: escapeAssText(rawWord.text),
+        };
+        if (!word.text || word.end <= word.start) continue;
+
+        if (current) {
+            const gap = word.start - current.end;
+            const joinedLength = current.words.reduce((acc, w) => acc + w.text.length + 1, 0) + word.text.length;
+            if (current.words.length >= maxWords || joinedLength > maxChars || gap > maxGap) {
+                pushCurrent();
+            }
+        }
+
+        if (!current) {
+            current = { start: word.start, end: word.end, words: [word], text: word.text };
+        } else {
+            current.words.push(word);
+            current.end = Math.max(current.end, word.end);
+            current.text = `${current.text} ${word.text}`;
+        }
+
+        const last = current.words[current.words.length - 1];
+        if (/[.!?…]$/.test(last.text) && current.words.length >= 2) pushCurrent();
+        else if (/[,;:]$/.test(last.text) && current.words.length >= 3) pushCurrent();
+    }
+    pushCurrent();
+
+    // Fold a lone trailing word into the previous cue so no one-word flash remains.
+    if (cues.length >= 2 && cues[cues.length - 1].words.length === 1) {
+        const tail = cues[cues.length - 1];
+        const prev = cues[cues.length - 2];
+        if (tail.start - prev.end <= 1.0 && prev.words.length < maxWords + 1) {
+            cues.pop();
+            prev.words.push(...tail.words);
+            prev.end = tail.end;
+            prev.text = `${prev.text} ${tail.text}`;
+        }
+    }
+    return cues;
+}
+
 async function generateClipCaptionsAss(
     inputPath,
     start,
@@ -1824,7 +2061,7 @@ async function generateClipCaptionsAss(
     captionPosition = 'bottom'
 ) {
     const openrouterKey = process.env.OPENROUTER_API_KEY;
-    if (!openrouterKey) return null;
+    if (!openrouterKey && !hasFalKey()) return null;
 
     const audioPath = path.join(VIDEO_TMP_DIR, `audio_${crypto.randomUUID()}.mp3`);
     const assPath = path.join(VIDEO_TMP_DIR, `subs_${crypto.randomUUID()}.ass`);
@@ -1846,63 +2083,80 @@ async function generateClipCaptionsAss(
             return null;
         }
 
-        const audioB64 = fs.readFileSync(audioPath).toString('base64');
-        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                Authorization: `Bearer ${openrouterKey}`,
-                'Content-Type': 'application/json',
-                'HTTP-Referer': 'https://revo3.ai',
-                'X-Title': 'Revo3.ai Auto Captions',
-            },
-            body: JSON.stringify({
-                model: 'google/gemini-3.5-flash',
-                temperature: 0.1,
-                max_tokens: 2048,
-                messages: [
-                    {
-                        role: 'user',
-                        content: [
-                            {
-                                type: 'text',
-                                text: `Transcribe the spoken words in this ${duration.toFixed(1)}-second audio clip into ultra-punchy viral vertical video subtitle cues (2 to 4 words per cue, max 24 characters per cue).
+        // Primary: Whisper word timestamps (true karaoke timing). Fallback: Gemini audio cues.
+        let cues = [];
+        if (hasFalKey()) {
+            try {
+                const whisper = await transcribeAudioWithFal({ filePath: audioPath, mimeType: 'audio/mpeg' });
+                cues = groupWordsIntoCues(whisper.words, duration);
+                if (cues.length > 0) {
+                    console.log(`[Captions] Whisper word timing: ${whisper.words.length} words -> ${cues.length} cues`);
+                }
+            } catch (whisperErr) {
+                console.warn('[Captions] Whisper transcription failed, falling back to Gemini:', whisperErr?.message || whisperErr);
+            }
+        }
+
+        if (cues.length === 0 && openrouterKey) {
+            const audioB64 = fs.readFileSync(audioPath).toString('base64');
+            const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${openrouterKey}`,
+                    'Content-Type': 'application/json',
+                    'HTTP-Referer': 'https://revo3.ai',
+                    'X-Title': 'Revo3.ai Auto Captions',
+                },
+                body: JSON.stringify({
+                    model: 'google/gemini-3.5-flash',
+                    temperature: 0.1,
+                    max_tokens: 2048,
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [
+                                {
+                                    type: 'text',
+                                    text: `Transcribe the spoken words in this ${duration.toFixed(1)}-second audio clip into ultra-punchy viral vertical video subtitle cues (2 to 4 words per cue, max 24 characters per cue).
 Return ONLY valid JSON: {"cues":[{"start":0.0,"end":1.6,"text":"SHORT PUNCHY PHRASE"}]}.
 Rules:
 - Timestamps must be tight and accurate in seconds from 0.0 to ${duration.toFixed(1)} with no dead-air lag.
 - Keep each cue 2-4 words so big animated captions look crisp like Opus Clip / Submagic on 9:16 vertical video.
 - If there is only music, wind, background noise, or no clear speech, return {"cues":[]}.
 - No markdown fences, no commentary, ONLY JSON.`,
-                            },
-                            {
-                                type: 'input_audio',
-                                input_audio: {
-                                    data: audioB64,
-                                    format: 'mp3',
                                 },
-                            },
-                        ],
-                    },
-                ],
-            }),
-        });
+                                {
+                                    type: 'input_audio',
+                                    input_audio: {
+                                        data: audioB64,
+                                        format: 'mp3',
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                }),
+            });
 
-        if (!response.ok) return null;
-        const data = await response.json();
-        const raw = String(data?.choices?.[0]?.message?.content || '').trim();
-        const jsonMatch = raw.match(/\{[\s\S]*\}/);
-        if (!jsonMatch) return null;
+            if (response.ok) {
+                const data = await response.json();
+                const raw = String(data?.choices?.[0]?.message?.content || '').trim();
+                const jsonMatch = raw.match(/\{[\s\S]*\}/);
+                if (jsonMatch) {
+                    const parsed = JSON.parse(jsonMatch[0]);
+                    const rawCues = Array.isArray(parsed?.cues) ? parsed.cues : [];
+                    cues = rawCues
+                        .map((c) => ({
+                            start: Math.max(0, Math.min(duration, Number(c.start) || 0)),
+                            end: Math.max(0, Math.min(duration, Number(c.end) || 0)),
+                            text: escapeAssText(c.text),
+                        }))
+                        .filter((c) => c.text.length > 0 && c.end > c.start + 0.15);
+                }
+            }
+        }
 
-        const parsed = JSON.parse(jsonMatch[0]);
-        const cues = Array.isArray(parsed?.cues) ? parsed.cues : [];
-        const validCues = cues
-            .map((c) => ({
-                start: Math.max(0, Math.min(duration, Number(c.start) || 0)),
-                end: Math.max(0, Math.min(duration, Number(c.end) || 0)),
-                text: escapeAssText(c.text),
-            }))
-            .filter((c) => c.text.length > 0 && c.end > c.start + 0.15);
-
-        if (validCues.length === 0) return null;
+        if (cues.length === 0) return null;
 
         const isVertical = width < height;
         const resScale = isVertical ? height / 1280 : width / 1280;
@@ -1981,30 +2235,47 @@ Style: Viral,DejaVu Sans,${fontSize},${baseColor},${activeColor},${outlineColor}
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
-        // Build Opus-Clip / Submagic style word-by-word active pop-in highlight with snappy entrance bounce
+        // Opus-Clip / Submagic style active-word pop-in highlight.
+        // When cues carry Whisper word timestamps, each word highlights on its true ASR timing.
         const lines = [];
-        for (const c of validCues) {
-            const rawText = uppercase ? c.text.toUpperCase() : c.text;
-            const words = rawText.split(/\s+/).filter(Boolean);
+        for (const c of cues) {
+            const cueText = String(c.text || (Array.isArray(c.words) ? c.words.map((w) => w.text).join(' ') : ''));
+            const words = cueText.split(/\s+/).filter(Boolean);
+            const exactWords = Array.isArray(c.words) && c.words.length === words.length ? c.words : null;
+            const cueStart = Math.max(0, Math.min(duration, Number(c.start) || 0));
+            const cueEnd = Math.max(cueStart + 0.2, Math.min(duration, Number(c.end) || cueStart + 1));
+
             if (styleKey === 'minimal' || words.length <= 1) {
+                const display = uppercase ? cueText.toUpperCase() : cueText;
                 const anim = styleKey === 'minimal' ? '{\\fad(60,40)}' : '{\\fscx88\\fscy88\\t(0,85,\\fscx100\\fscy100)}';
-                lines.push(`Dialogue: 0,${formatAssTime(c.start)},${formatAssTime(c.end)},Viral,,0,0,0,,${anim}${rawText}`);
+                lines.push(`Dialogue: 0,${formatAssTime(cueStart)},${formatAssTime(cueEnd)},Viral,,0,0,0,,${anim}${display}`);
                 continue;
             }
 
-            const totalDur = Math.max(0.2, c.end - c.start);
+            const totalDur = Math.max(0.2, cueEnd - cueStart);
             const totalWeight = words.reduce((acc, w) => acc + Math.max(2, w.length), 0) || 1;
-            let cursor = c.start;
+            let cursor = cueStart;
 
             for (let wi = 0; wi < words.length; wi++) {
-                const wDur = (Math.max(2, words[wi].length) / totalWeight) * totalDur;
-                const wStart = cursor;
-                const wEnd = wi === words.length - 1 ? c.end : Math.min(c.end, cursor + wDur);
+                let wStart;
+                let wEnd;
+                if (exactWords) {
+                    wStart = Math.max(wi === 0 ? cueStart : cursor, Math.min(duration, exactWords[wi].start));
+                    const ownEnd = Math.min(duration, exactWords[wi].end);
+                    const nextStart = wi < exactWords.length - 1 ? Math.min(duration, exactWords[wi + 1].start) : null;
+                    wEnd = wi === words.length - 1
+                        ? Math.max(wStart + 0.12, Math.min(duration, cueEnd + 0.1))
+                        : Math.max(wStart + 0.1, nextStart !== null ? Math.max(ownEnd, Math.min(nextStart, ownEnd + 0.5)) : ownEnd + 0.15);
+                } else {
+                    const wDur = (Math.max(2, words[wi].length) / totalWeight) * totalDur;
+                    wStart = cursor;
+                    wEnd = wi === words.length - 1 ? cueEnd : Math.min(cueEnd, cursor + wDur);
+                }
                 cursor = wEnd;
 
-                // On the very first word of the cue, add a crisp pop-in scale bounce; highlight ONLY the active word in bold activeColor
+                const displayWords = uppercase ? words.map((w) => w.toUpperCase()) : words;
                 const cueIntro = wi === 0 ? '{\\fscx90\\fscy90\\t(0,75,\\fscx100\\fscy100)}' : '';
-                const rendered = words
+                const rendered = displayWords
                     .map((w, idx) =>
                         idx === wi
                             ? `{\\1c${activeColor}\\fscx112\\fscy112\\t(0,80,\\fscx104\\fscy104)}${w}{\\1c${baseColor}\\fscx100\\fscy100}`
@@ -2026,6 +2297,393 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             // ignore
         }
     }
+}
+
+async function probeVideoDimensions(inputPath) {
+    try {
+        const { stdout } = await execFileAsync('ffprobe', [
+            '-v', 'error',
+            '-select_streams', 'v:0',
+            '-show_entries', 'stream=width,height',
+            '-of', 'json',
+            inputPath,
+        ], { timeout: 15000 });
+        const parsed = JSON.parse(stdout || '{}');
+        const stream = Array.isArray(parsed?.streams) ? parsed.streams[0] : null;
+        const width = Number(stream?.width);
+        const height = Number(stream?.height);
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+        return { width, height };
+    } catch {
+        return null;
+    }
+}
+
+// Samples frames through Gemini vision to find the main speaker's horizontal position per frame,
+// used to pan the crop window so the active speaker stays centered on vertical reframes.
+async function detectSubjectCenters({ inputPath, start, duration }) {
+    const openrouterKey = process.env.OPENROUTER_API_KEY;
+    if (!openrouterKey) return null;
+
+    const sampleCount = Math.max(6, Math.min(18, Math.round(duration / 2) || 8));
+    const frameDir = fs.mkdtempSync(path.join(VIDEO_TMP_DIR, 'track_'));
+
+    try {
+        await execFileAsync('ffmpeg', [
+            '-y',
+            '-ss', start.toFixed(3),
+            '-i', inputPath,
+            '-t', duration.toFixed(3),
+            '-vf', `fps=${(sampleCount / Math.max(1, duration)).toFixed(4)},scale=360:-2`,
+            '-frames:v', String(sampleCount),
+            '-q:v', '5',
+            path.join(frameDir, 'f_%03d.jpg'),
+        ], { timeout: 90000, maxBuffer: 5 * 1024 * 1024 });
+
+        const files = fs.readdirSync(frameDir)
+            .filter((f) => f.startsWith('f_') && f.endsWith('.jpg'))
+            .sort();
+        if (files.length === 0) return null;
+
+        const batchSize = 6;
+        const centers = [];
+        for (let i = 0; i < files.length; i += batchSize) {
+            const batch = files.slice(i, i + batchSize);
+            const content = [];
+            batch.forEach((file, bi) => {
+                content.push({ type: 'text', text: `Frame ${i + bi + 1}:` });
+                content.push({
+                    type: 'image_url',
+                    image_url: {
+                        url: `data:image/jpeg;base64,${fs.readFileSync(path.join(frameDir, file)).toString('base64')}`,
+                    },
+                });
+            });
+            content.push({
+                type: 'text',
+                text: `Frames above are evenly spaced stills from a video, in order. For each frame, locate the main on-screen person (speaker or subject). Return ONLY JSON {"centers":[c1,c2,...]} with exactly ${batch.length} numbers where each number is the horizontal center of the main person's face from 0.0 (left edge) to 1.0 (right edge), or 0.5 if no person is visible. No commentary.`,
+            });
+
+            const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${openrouterKey}`,
+                    'Content-Type': 'application/json',
+                    'HTTP-Referer': 'https://revo3.ai',
+                    'X-Title': 'Revo3.ai Speaker Tracking',
+                },
+                body: JSON.stringify({
+                    model: 'google/gemini-3.5-flash',
+                    temperature: 0.1,
+                    max_tokens: 1500,
+                    reasoning: { effort: 'low' },
+                    messages: [{ role: 'user', content }],
+                }),
+            });
+            if (!resp.ok) {
+                console.warn(`Speaker tracking vision call failed (${resp.status})`);
+                continue;
+            }
+
+            const data = await resp.json();
+            const raw = String(data?.choices?.[0]?.message?.content || '');
+            const jsonMatch = raw.match(/\{[\s\S]*\}/);
+            if (!jsonMatch) {
+                console.warn(`Speaker tracking returned no JSON centers (finish: ${data?.choices?.[0]?.finish_reason}, content: ${raw.slice(0, 140)})`);
+                continue;
+            }
+            try {
+                const parsed = JSON.parse(jsonMatch[0]);
+                const arr = Array.isArray(parsed?.centers) ? parsed.centers : [];
+                for (const v of arr) {
+                    const n = Number(v);
+                    if (Number.isFinite(n)) centers.push(Math.max(0, Math.min(1, n)));
+                }
+            } catch {
+                // skip unparseable batch
+            }
+            while (centers.length < Math.min(files.length, i + batch.length)) {
+                centers.push(centers.length ? centers[centers.length - 1] : 0.5);
+            }
+        }
+
+        if (centers.length === 0) return null;
+        return {
+            centers: centers.slice(0, files.length),
+            interval: duration / Math.max(1, files.length),
+        };
+    } catch (err) {
+        console.warn('Speaker tracking skipped:', err?.message || err);
+        return null;
+    } finally {
+        try {
+            fs.rmSync(frameDir, { recursive: true, force: true });
+        } catch {
+            // ignore
+        }
+    }
+}
+
+// Builds the crop x(t) expression: smoothed, slew-limited piecewise-linear pan across the source frame.
+function buildPanCropExpression(centers, interval, panRange, duration) {
+    const smoothed = [];
+    let prev = Number.isFinite(centers[0]) ? centers[0] : 0.5;
+    for (const c of centers) {
+        prev += (c - prev) * 0.5;
+        smoothed.push(prev);
+    }
+    const maxStep = 0.1;
+    for (let i = 1; i < smoothed.length; i++) {
+        const delta = smoothed[i] - smoothed[i - 1];
+        if (Math.abs(delta) > maxStep) smoothed[i] = smoothed[i - 1] + Math.sign(delta) * maxStep;
+    }
+
+    const xs = smoothed.map((v) => Math.round(Math.max(0, Math.min(panRange, v * panRange))));
+    const times = xs.map((_, i) => Math.min(duration, (i + 0.5) * interval));
+
+    let expr = String(xs[xs.length - 1]);
+    for (let i = xs.length - 1; i >= 1; i--) {
+        const x0 = xs[i - 1];
+        const x1 = xs[i];
+        const t0 = times[i - 1].toFixed(2);
+        const t1 = times[i].toFixed(2);
+        const dt = Math.max(0.1, times[i] - times[i - 1]).toFixed(2);
+        const segment = `${x0}+(${x1 - x0})*(t-${t0})/${dt}`;
+        expr = `if(lt(t,${t1}),${segment},${expr})`;
+    }
+    expr = `if(lt(t,${times[0].toFixed(2)}),${xs[0]},${expr})`;
+    return `max(0,min(${panRange},${expr}))`;
+}
+
+function buildDynamicZoomFilter(outputWidth, outputHeight, duration) {
+    const d = Math.max(0.1, duration).toFixed(3);
+    // Slow push-in: frame grows 0-6% across the clip, then center-crops back to the target size.
+    return `scale=w='trunc(iw*(1+0.06*min(t/${d},1))/2)*2':h='trunc(ih*(1+0.06*min(t/${d},1))/2)*2':eval=frame:flags=bilinear,crop=${outputWidth}:${outputHeight}:(iw-${outputWidth})/2:(ih-${outputHeight})/2`;
+}
+
+function decodeBrandLogo(dataUrl) {
+    if (typeof dataUrl !== 'string') return null;
+    const match = dataUrl.match(/^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!match) return null;
+    try {
+        const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+        if (buffer.length < 64 || buffer.length > 4 * 1024 * 1024) return null;
+        const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+        const filePath = path.join(VIDEO_TMP_DIR, `logo_${crypto.randomUUID()}.${ext}`);
+        fs.writeFileSync(filePath, buffer);
+        return filePath;
+    } catch {
+        return null;
+    }
+}
+
+// Objective retention signals computed straight from the media (no AI guesswork):
+// audio loudness via volumedetect and visual pacing via scene-change detection.
+async function analyzeClipObjectiveSignals({ inputPath, start, duration }) {
+    const signals = { meanVolumeDb: null, maxVolumeDb: null, sceneCuts: 0 };
+    try {
+        const vol = await execFileAsync('ffmpeg', [
+            '-hide_banner',
+            '-ss', start.toFixed(3),
+            '-i', inputPath,
+            '-t', duration.toFixed(3),
+            '-vn',
+            '-af', 'volumedetect',
+            '-f', 'null', '-',
+        ], { timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+        const errText = String(vol?.stderr || '');
+        const meanMatch = errText.match(/mean_volume:\s*(-?[\d.]+)\s*dB/);
+        const maxMatch = errText.match(/max_volume:\s*(-?[\d.]+)\s*dB/);
+        if (meanMatch) signals.meanVolumeDb = Number(meanMatch[1]);
+        if (maxMatch) signals.maxVolumeDb = Number(maxMatch[1]);
+    } catch {
+        // signals are optional enrichment
+    }
+    try {
+        const sc = await execFileAsync('ffmpeg', [
+            '-hide_banner',
+            '-ss', start.toFixed(3),
+            '-i', inputPath,
+            '-t', duration.toFixed(3),
+            '-an',
+            '-vf', "select='gt(scene,0.3)',showinfo",
+            '-f', 'null', '-',
+        ], { timeout: 45000, maxBuffer: 4 * 1024 * 1024 });
+        const errText = String(sc?.stderr || '');
+        const matches = errText.match(/pts_time:/g);
+        signals.sceneCuts = matches ? matches.length : 0;
+    } catch {
+        // signals are optional enrichment
+    }
+    return signals;
+}
+
+// Blend the LLM hook score with measured signals so the number is defensible, not vibes.
+function blendViralityScore(baseScore, signals, duration) {
+    let score = Number(baseScore) || 85;
+    const reasons = [];
+    if (Number.isFinite(signals?.meanVolumeDb)) {
+        if (signals.meanVolumeDb > -18) {
+            score += 3;
+            reasons.push('Loud, high-energy audio throughout');
+        } else if (signals.meanVolumeDb < -30) {
+            score -= 3;
+        }
+    }
+    if (Number.isFinite(signals?.maxVolumeDb) && signals.maxVolumeDb > -1.5) {
+        score += 1;
+    }
+    const cutsPer10s = ((signals?.sceneCuts || 0) / Math.max(1, duration)) * 10;
+    if (cutsPer10s >= 2.5) {
+        score += 3;
+        reasons.push('Frequent visual cuts keep it moving');
+    }
+    return { score: Math.max(50, Math.min(99, Math.round(score))), reasons };
+}
+
+// Shared video filter graph for both the interactive clip endpoint and background job renders.
+// Handles framing (center / left / right / split / blur / auto_track), captions, polish and watermark.
+async function buildClipVideoFilterGraph({
+    inputPath,
+    start,
+    duration,
+    outputWidth,
+    outputHeight,
+    cropMode,
+    assPath,
+    includeTransitions,
+    progressBar = false,
+    dynamicZoom = false,
+    logoPath = null,
+    logoPosition = 'top-right',
+}) {
+    const postFilters = [];
+    if (assPath && fs.existsSync(assPath)) {
+        const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+        postFilters.push(`ass='${escapedAss}'`);
+    }
+    if (includeTransitions && duration >= 1.5) {
+        // Keep instant hook at 0:00 (no black opening frame!) and apply smooth outro fade
+        const fadeDur = 0.4;
+        const fadeOutStart = Math.max(0, duration - fadeDur).toFixed(3);
+        postFilters.push(`fade=t=out:st=${fadeOutStart}:d=${fadeDur}`);
+    }
+
+    const polishFilters = [];
+    if (dynamicZoom) {
+        polishFilters.push(buildDynamicZoomFilter(outputWidth, outputHeight, duration));
+    }
+
+    const chainTail = [...polishFilters, ...postFilters].join(',');
+    const tail = chainTail ? `,${chainTail}` : '';
+    const normalizedCrop = String(cropMode || 'center').toLowerCase();
+    const filterParts = [];
+    const hasLogo = Boolean(logoPath && fs.existsSync(logoPath));
+    const wantBar = Boolean(progressBar);
+    const finalLabel = hasLogo || wantBar ? '[vbase]' : '[v]';
+
+    if (normalizedCrop === 'split_podcast' && outputHeight > outputWidth) {
+        // 2-Speaker Podcast Split-Screen: stack Left Speaker on top & Right Speaker on bottom with crisp seam divider
+        const halfH = Math.floor(outputHeight / 2);
+        filterParts.push(`[0:v]split=2[left_raw][right_raw]`);
+        filterParts.push(
+            `[left_raw]crop=iw/2:ih:0:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[top_v]`
+        );
+        filterParts.push(
+            `[right_raw]crop=iw/2:ih:iw/2:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[bot_v]`
+        );
+        filterParts.push(
+            `[top_v][bot_v]vstack=inputs=2,drawbox=x=0:y=${halfH - 2}:w=${outputWidth}:h=4:color=black@0.85:t=fill${tail}${finalLabel}`
+        );
+    } else if (normalizedCrop === 'blur_fit' && outputHeight > outputWidth) {
+        // Cinematic Full-Frame Blur Fit: full uncropped 16:9 frame centered over a silky blurred vertical backdrop
+        filterParts.push(`[0:v]split=2[bg_raw][fg_raw]`);
+        filterParts.push(
+            `[bg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight},boxblur=26:5,eq=brightness=-0.12[bg_v]`
+        );
+        filterParts.push(
+            `[fg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:flags=lanczos[fg_v]`
+        );
+        filterParts.push(`[bg_v][fg_v]overlay=(W-w)/2:(H-h)/2${tail}${finalLabel}`);
+    } else if (normalizedCrop === 'auto_track' && outputHeight > outputWidth) {
+        // AI speaker tracking: scale tall enough to pan horizontally, follow the main speaker's face.
+        const dims = await probeVideoDimensions(inputPath);
+        if (dims) {
+            const scaledW = Math.max(outputWidth + 2, Math.round((dims.width * outputHeight) / dims.height / 2) * 2);
+            const panRange = Math.max(0, scaledW - outputWidth);
+            let panExpr = String(Math.round(panRange / 2));
+            if (panRange > 2) {
+                const track = await detectSubjectCenters({ inputPath, start, duration });
+                if (track && track.centers.length > 0) {
+                    panExpr = buildPanCropExpression(track.centers, track.interval, panRange, duration);
+                    console.log(`[AutoTrack] ${track.centers.length} speaker samples, pan range ${panRange}px`);
+                } else {
+                    console.warn('[AutoTrack] speaker detection unavailable; using static center crop');
+                }
+            }
+            filterParts.push(
+                `[0:v]scale=${scaledW}:${outputHeight}:flags=lanczos,crop=${outputWidth}:${outputHeight}:x='${panExpr}':y=0${tail}${finalLabel}`
+            );
+        } else {
+            console.warn('[AutoTrack] could not probe source dimensions; using center crop');
+            filterParts.push(
+                `[0:v]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight}${tail}${finalLabel}`
+            );
+        }
+    } else {
+        let cropExpr = `crop=${outputWidth}:${outputHeight}`;
+        if (normalizedCrop === 'left') {
+            cropExpr = `crop=${outputWidth}:${outputHeight}:0:(ih-${outputHeight})/2`;
+        } else if (normalizedCrop === 'right') {
+            cropExpr = `crop=${outputWidth}:${outputHeight}:iw-${outputWidth}:(ih-${outputHeight})/2`;
+        }
+        filterParts.push(
+            `[0:v]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,${cropExpr}${tail}${finalLabel}`
+        );
+    }
+
+    const extraInputs = [];
+    if (hasLogo) {
+        extraInputs.push('-i', logoPath);
+    }
+
+    let lastLabel = 'vbase';
+    if (wantBar) {
+        // Animated watch-progress bar: a solid overlay slides left->right, revealing itself at the bottom.
+        const barHeight = Math.max(6, Math.round(outputHeight * 0.006));
+        const barIdx = hasLogo ? 2 : 1;
+        const barDuration = Math.max(0.1, duration).toFixed(3);
+        extraInputs.push('-f', 'lavfi', '-i', `color=c=0x00E5FF@0.9:s=${outputWidth}x${barHeight}:r=30`);
+        filterParts.push(`[${barIdx}:v]format=rgba[bar]`);
+        const barLabel = hasLogo ? 'vbar' : 'v';
+        filterParts.push(
+            `[${lastLabel}][bar]overlay=x='-${outputWidth}+${outputWidth}*t/${barDuration}':y=${outputHeight - barHeight}[${barLabel}]`
+        );
+        lastLabel = barLabel;
+    }
+
+    if (hasLogo) {
+        const logoWidth = Math.max(24, Math.round(Math.min(outputWidth * 0.18, outputHeight * 0.14) / 2) * 2);
+        const margin = Math.round(outputWidth * 0.04);
+        const pos = String(logoPosition || 'top-right').toLowerCase();
+        let xExpr = `W-w-${margin}`;
+        let yExpr = String(margin);
+        if (pos === 'top-left') {
+            xExpr = String(margin);
+        } else if (pos === 'bottom-left') {
+            xExpr = String(margin);
+            yExpr = `H-h-${margin}`;
+        } else if (pos === 'bottom-right') {
+            yExpr = `H-h-${margin}`;
+        } else if (pos === 'center') {
+            xExpr = '(W-w)/2';
+            yExpr = '(H-h)/2';
+        }
+        filterParts.push(`[1:v]scale=${logoWidth}:-2:flags=lanczos,format=rgba,colorchannelmixer=aa=0.9[wm]`);
+        filterParts.push(`[${lastLabel}][wm]overlay=${xExpr}:${yExpr}[v]`);
+    }
+
+    return { filterComplex: filterParts.join(';'), extraInputs };
 }
 
 app.post('/api/video/upload', requireAuth, (req, res) => {
@@ -2246,7 +2904,19 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
     const filePath = path.join(VIDEO_TMP_DIR, `${uploadId}.mp4`);
     const frameFiles = [];
 
+    let tmpCookiesPath = '';
+    const cleanupCookies = () => {
+        if (!tmpCookiesPath) return;
+        try {
+            if (fs.existsSync(tmpCookiesPath)) fs.unlinkSync(tmpCookiesPath);
+        } catch {
+            // ignore
+        }
+        tmpCookiesPath = '';
+    };
+
     const cleanup = () => {
+        cleanupCookies();
         try {
             if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
         } catch {
@@ -2262,8 +2932,29 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
     };
 
     try {
+        // Copy cookies file per request so read-only mounts work and concurrent yt-dlp jobs never race
+        const configuredCookiesPath = resolveYtdlpCookiesPath();
+        if (configuredCookiesPath) {
+            tmpCookiesPath = path.join(VIDEO_TMP_DIR, `yt_cookies_${uploadId}.txt`);
+            fs.copyFileSync(configuredCookiesPath, tmpCookiesPath);
+            try {
+                fs.chmodSync(tmpCookiesPath, 0o600);
+            } catch {
+                // ignore on platforms without POSIX chmod
+            }
+        }
+
+        const jsRuntime = resolveYtdlpJsRuntime();
+        const pluginDirs = String(process.env.YTDLP_PLUGIN_DIRS || '').trim();
+        const potBaseUrl = String(process.env.YTDLP_POT_BASE_URL || '').trim();
+
         // Download up to 1080p Full HD MP4 via yt-dlp (capped at 500MB)
         const ytArgs = [
+            ...(tmpCookiesPath ? ['--cookies', tmpCookiesPath] : []),
+            ...(jsRuntime ? ['--js-runtimes', jsRuntime] : []),
+            ...(pluginDirs ? ['--plugin-dirs', pluginDirs] : []),
+            ...(potBaseUrl ? ['--extractor-args', `youtubepot-bgutilhttp:base_url=${potBaseUrl}`] : []),
+            '--remote-components', 'ejs:github',
             '--no-playlist',
             '--no-warnings',
             '--max-filesize', '500M',
@@ -2274,12 +2965,27 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
             parsedUrl.toString(),
         ];
 
-        const { stdout: ytOut } = await runWithVideoQueue(() =>
-            execFileAsync('yt-dlp', ytArgs, {
-                timeout: 180000,
-                maxBuffer: 10 * 1024 * 1024,
-            })
-        );
+        const basePath = process.env.PATH || '';
+        const ytPath =
+            process.platform === 'win32' || basePath.split(':').includes('/usr/local/bin')
+                ? basePath
+                : `/usr/local/bin${basePath ? `:${basePath}` : ''}`;
+
+        let ytOut;
+        try {
+            ({ stdout: ytOut } = await runWithVideoQueue(() =>
+                execFileAsync('yt-dlp', ytArgs, {
+                    timeout: 600000,
+                    maxBuffer: 10 * 1024 * 1024,
+                    env: {
+                        ...process.env,
+                        PATH: ytPath,
+                    },
+                })
+            ));
+        } finally {
+            cleanupCookies();
+        }
 
         if (!fs.existsSync(filePath)) {
             throw new Error('Video could not be downloaded. It may exceed 500MB or be unavailable.');
@@ -2531,6 +3237,7 @@ app.post('/api/video/clip', requireAuth, async (req, res) => {
         captionStyle = 'hormozi',
         captionPosition = 'bottom',
         cropMode = 'center',
+        polish = {},
     } = req.body || {};
 
     if (!isValidUploadId(uploadId)) {
@@ -2591,67 +3298,42 @@ app.post('/api/video/clip', requireAuth, async (req, res) => {
             );
         }
 
-        const postFilters = [];
-        if (assPath && fs.existsSync(assPath)) {
-            const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-            postFilters.push(`ass='${escapedAss}'`);
-        }
-
-        if (includeTransitions && duration >= 1.5) {
-            // Keep instant hook at 0:00 (no black opening frame!) and apply smooth outro fade
-            const fadeDur = 0.4;
-            const fadeOutStart = Math.max(0, duration - fadeDur).toFixed(3);
-            postFilters.push(`fade=t=out:st=${fadeOutStart}:d=${fadeDur}`);
-        }
-
-        const postChain = postFilters.length > 0 ? `,${postFilters.join(',')}` : '';
-        const normalizedCrop = String(cropMode || 'center').toLowerCase();
-        const filterParts = [];
-
-        if (normalizedCrop === 'split_podcast' && outputHeight > outputWidth) {
-            // 2-Speaker Podcast Split-Screen: stack Left Speaker on top & Right Speaker on bottom with crisp seam divider
-            const halfH = Math.floor(outputHeight / 2);
-            filterParts.push(`[0:v]split=2[left_raw][right_raw]`);
-            filterParts.push(
-                `[left_raw]crop=iw/2:ih:0:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[top_v]`
-            );
-            filterParts.push(
-                `[right_raw]crop=iw/2:ih:iw/2:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[bot_v]`
-            );
-            filterParts.push(
-                `[top_v][bot_v]vstack=inputs=2,drawbox=x=0:y=${halfH - 2}:w=${outputWidth}:h=4:color=black@0.85:t=fill${postChain}[v]`
-            );
-        } else if (normalizedCrop === 'blur_fit' && outputHeight > outputWidth) {
-            // Cinematic Full-Frame Blur Fit: full uncropped 16:9 frame centered over a silky blurred vertical backdrop
-            filterParts.push(`[0:v]split=2[bg_raw][fg_raw]`);
-            filterParts.push(
-                `[bg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight},boxblur=26:5,eq=brightness=-0.12[bg_v]`
-            );
-            filterParts.push(
-                `[fg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:flags=lanczos[fg_v]`
-            );
-            filterParts.push(
-                `[bg_v][fg_v]overlay=(W-w)/2:(H-h)/2${postChain}[v]`
-            );
-        } else {
-            let cropExpr = `crop=${outputWidth}:${outputHeight}`;
-            if (normalizedCrop === 'left') {
-                cropExpr = `crop=${outputWidth}:${outputHeight}:0:(ih-${outputHeight})/2`;
-            } else if (normalizedCrop === 'right') {
-                cropExpr = `crop=${outputWidth}:${outputHeight}:iw-${outputWidth}:(ih-${outputHeight})/2`;
+        const wantProgressBar = polish?.progressBar !== false;
+        const wantDynamicZoom = polish?.dynamicZoom !== false;
+        const wantWatermark = polish?.watermark !== false;
+        let logoPath = null;
+        let logoPosition = 'top-right';
+        if (wantWatermark) {
+            try {
+                const userDoc = await User.findById(req.user.id).select('brand_kit').lean();
+                logoPath = decodeBrandLogo(userDoc?.brand_kit?.logo_data_url);
+                logoPosition = userDoc?.brand_kit?.logo_position || 'top-right';
+            } catch {
+                // watermark is optional
             }
-            const baseFilters = [
-                `scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos`,
-                cropExpr,
-                ...postFilters,
-            ];
-            filterParts.push(`[0:v]${baseFilters.join(',')}[v]`);
         }
+
+        const { filterComplex, extraInputs } = await buildClipVideoFilterGraph({
+            inputPath,
+            start,
+            duration,
+            outputWidth,
+            outputHeight,
+            cropMode,
+            assPath,
+            includeTransitions,
+            progressBar: wantProgressBar,
+            dynamicZoom: wantDynamicZoom,
+            logoPath,
+            logoPosition,
+        });
+
+        let fullFilter = filterComplex;
         let useAudioFilter = false;
         if (audioAvailable && includeTransitions && duration >= 1.5) {
             const aFadeDur = 0.35;
             const aFadeOutStart = Math.max(0, duration - aFadeDur).toFixed(3);
-            filterParts.push(`[0:a]afade=t=out:st=${aFadeOutStart}:d=${aFadeDur}[a]`);
+            fullFilter += `;[0:a]afade=t=out:st=${aFadeOutStart}:d=${aFadeDur}[a]`;
             useAudioFilter = true;
         }
 
@@ -2660,8 +3342,9 @@ app.post('/api/video/clip', requireAuth, async (req, res) => {
             '-threads', String(FFMPEG_THREADS_PER_JOB),
             '-ss', start.toFixed(3),
             '-i', inputPath,
+            ...extraInputs,
             '-t', duration.toFixed(3),
-            '-filter_complex', filterParts.join(';'),
+            '-filter_complex', fullFilter,
             '-map', '[v]',
             '-c:v', 'libx264',
             '-preset', 'veryfast',
@@ -2679,7 +3362,17 @@ app.post('/api/video/clip', requireAuth, async (req, res) => {
 
         args.push(outputPath);
 
-        await runWithVideoQueue(() => execFileAsync('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024 }));
+        try {
+            await runWithVideoQueue(() => execFileAsync('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024 }));
+        } finally {
+            if (logoPath) {
+                try {
+                    if (fs.existsSync(logoPath)) fs.unlinkSync(logoPath);
+                } catch {
+                    // ignore
+                }
+            }
+        }
         const stat = fs.statSync(outputPath);
         res.setHeader('Content-Type', 'video/mp4');
         res.setHeader('Content-Length', String(stat.size));
@@ -2738,6 +3431,9 @@ async function renderClipToLibraryFile({
     captionStyle = 'hormozi',
     captionPosition = 'bottom',
     cropMode = 'center',
+    polish = {},
+    logoPath = null,
+    logoPosition = 'top-right',
 }) {
     const start = Math.max(0, Number(startTime) || 0);
     const end = Math.max(start + 1, Number(endTime) || start + 15);
@@ -2774,65 +3470,29 @@ async function renderClipToLibraryFile({
             );
         }
 
-        const postFilters = [];
-        if (assPath && fs.existsSync(assPath)) {
-            const escapedAss = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-            postFilters.push(`ass='${escapedAss}'`);
-        }
+        const wantProgressBar = polish?.progressBar !== false;
+        const wantDynamicZoom = polish?.dynamicZoom !== false;
+        const { filterComplex, extraInputs } = await buildClipVideoFilterGraph({
+            inputPath,
+            start,
+            duration,
+            outputWidth,
+            outputHeight,
+            cropMode,
+            assPath,
+            includeTransitions,
+            progressBar: wantProgressBar,
+            dynamicZoom: wantDynamicZoom,
+            logoPath,
+            logoPosition,
+        });
 
-        if (includeTransitions && duration >= 1.5) {
-            const fadeDur = 0.4;
-            const fadeOutStart = Math.max(0, duration - fadeDur).toFixed(3);
-            postFilters.push(`fade=t=out:st=${fadeOutStart}:d=${fadeDur}`);
-        }
-
-        const postChain = postFilters.length > 0 ? `,${postFilters.join(',')}` : '';
-        const normalizedCrop = String(cropMode || 'center').toLowerCase();
-        const filterParts = [];
-
-        if (normalizedCrop === 'split_podcast' && outputHeight > outputWidth) {
-            const halfH = Math.floor(outputHeight / 2);
-            filterParts.push(`[0:v]split=2[left_raw][right_raw]`);
-            filterParts.push(
-                `[left_raw]crop=iw/2:ih:0:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[top_v]`
-            );
-            filterParts.push(
-                `[right_raw]crop=iw/2:ih:iw/2:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[bot_v]`
-            );
-            filterParts.push(
-                `[top_v][bot_v]vstack=inputs=2,drawbox=x=0:y=${halfH - 2}:w=${outputWidth}:h=4:color=black@0.85:t=fill${postChain}[v]`
-            );
-        } else if (normalizedCrop === 'blur_fit' && outputHeight > outputWidth) {
-            filterParts.push(`[0:v]split=2[bg_raw][fg_raw]`);
-            filterParts.push(
-                `[bg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight},boxblur=26:5,eq=brightness=-0.12[bg_v]`
-            );
-            filterParts.push(
-                `[fg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:flags=lanczos[fg_v]`
-            );
-            filterParts.push(
-                `[bg_v][fg_v]overlay=(W-w)/2:(H-h)/2${postChain}[v]`
-            );
-        } else {
-            let cropExpr = `crop=${outputWidth}:${outputHeight}`;
-            if (normalizedCrop === 'left') {
-                cropExpr = `crop=${outputWidth}:${outputHeight}:0:(ih-${outputHeight})/2`;
-            } else if (normalizedCrop === 'right') {
-                cropExpr = `crop=${outputWidth}:${outputHeight}:iw-${outputWidth}:(ih-${outputHeight})/2`;
-            }
-            const baseFilters = [
-                `scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos`,
-                cropExpr,
-                ...postFilters,
-            ];
-            filterParts.push(`[0:v]${baseFilters.join(',')}[v]`);
-        }
-
+        let fullFilter = filterComplex;
         let useAudioFilter = false;
         if (audioAvailable && includeTransitions && duration >= 1.5) {
             const aFadeDur = 0.35;
             const aFadeOutStart = Math.max(0, duration - aFadeDur).toFixed(3);
-            filterParts.push(`[0:a]afade=t=out:st=${aFadeOutStart}:d=${aFadeDur}[a]`);
+            fullFilter += `;[0:a]afade=t=out:st=${aFadeOutStart}:d=${aFadeDur}[a]`;
             useAudioFilter = true;
         }
 
@@ -2841,8 +3501,9 @@ async function renderClipToLibraryFile({
             '-threads', String(FFMPEG_THREADS_PER_JOB),
             '-ss', start.toFixed(3),
             '-i', inputPath,
+            ...extraInputs,
             '-t', duration.toFixed(3),
-            '-filter_complex', filterParts.join(';'),
+            '-filter_complex', fullFilter,
             '-map', '[v]',
             '-c:v', 'libx264',
             '-preset', 'veryfast',
@@ -2889,6 +3550,7 @@ async function renderClipToLibraryFile({
         }
 
         const stat = fs.statSync(outputPath);
+        const objectiveSignals = await analyzeClipObjectiveSignals({ inputPath, start, duration });
         return {
             width: outputWidth,
             height: outputHeight,
@@ -2896,6 +3558,7 @@ async function renderClipToLibraryFile({
             duration,
             captionsApplied: Boolean(assPath),
             thumbnailDataUrl,
+            objectiveSignals,
         };
     } finally {
         try {
@@ -2966,6 +3629,7 @@ app.post('/api/repurpose/jobs', requireAuth, async (req, res) => {
             cropMode = 'center',
             includeTransitions = true,
             notifyByEmail = true,
+            polish = {},
         } = req.body || {};
 
         if (!isValidUploadId(uploadId)) {
@@ -3025,6 +3689,24 @@ app.post('/api/repurpose/jobs', requireAuth, async (req, res) => {
             ensureLibraryDir();
             const finishedClips = [];
 
+            // Polish layer: subtle zoom + progress bar always available, brand watermark when the
+            // user has uploaded a logo in their Brand Kit.
+            const polishOptions = {
+                progressBar: polish?.progressBar !== false,
+                dynamicZoom: polish?.dynamicZoom !== false,
+            };
+            let logoPath = null;
+            let logoPosition = 'top-right';
+            if (polish?.watermark !== false) {
+                try {
+                    const brandDoc = await User.findById(req.user.id).select('brand_kit').lean();
+                    logoPath = decodeBrandLogo(brandDoc?.brand_kit?.logo_data_url);
+                    logoPosition = brandDoc?.brand_kit?.logo_position || 'top-right';
+                } catch {
+                    // watermark is optional
+                }
+            }
+
             await RepurposeJob.updateOne(
                 { id: jobId },
                 {
@@ -3067,9 +3749,17 @@ app.post('/api/repurpose/jobs', requireAuth, async (req, res) => {
                     captionStyle,
                     captionPosition,
                     cropMode,
+                    polish: polishOptions,
+                    logoPath,
+                    logoPosition,
                 });
 
                 const hookTitle = String(spec.hookTitle || spec.title || `Viral Clip ${i + 1}`).slice(0, 120);
+                const blendedScore = blendViralityScore(spec.viralityScore, rendered.objectiveSignals, rendered.duration);
+                const viralityReasons = [
+                    ...(Array.isArray(spec.viralityReasons) ? spec.viralityReasons.map((r) => String(r)) : []),
+                    ...blendedScore.reasons,
+                ].filter(Boolean).slice(0, 4);
                 const workDoc = await UserWork.create({
                     user_id: req.user.id,
                     type: 'clip',
@@ -3091,8 +3781,8 @@ app.post('/api/repurpose/jobs', requireAuth, async (req, res) => {
                     start_time: Number(spec.startTime) || 0,
                     end_time: Number(spec.endTime) || 15,
                     duration: rendered.duration,
-                    virality_score: Number(spec.viralityScore) || 85,
-                    engagement_score: Math.min(99, Number(spec.viralityScore) || 85),
+                    virality_score: blendedScore.score,
+                    engagement_score: Math.min(99, blendedScore.score),
                     title: hookTitle,
                     hook_title: hookTitle,
                     description: String(spec.socialCaption || ''),
@@ -3110,8 +3800,23 @@ app.post('/api/repurpose/jobs', requireAuth, async (req, res) => {
                         audio_enabled: true,
                         captions_enabled: rendered.captionsApplied,
                         target_platforms: Array.isArray(spec.targetPlatforms) ? spec.targetPlatforms : [spec.platform || 'youtube_shorts'],
+                        virality_reasons: viralityReasons,
+                        objective_signals: rendered.objectiveSignals || null,
+                        polish: {
+                            progress_bar: polishOptions.progressBar,
+                            dynamic_zoom: polishOptions.dynamicZoom,
+                            watermark: Boolean(logoPath),
+                        },
                     },
                 });
+            }
+
+            if (logoPath) {
+                try {
+                    if (fs.existsSync(logoPath)) fs.unlinkSync(logoPath);
+                } catch {
+                    // ignore
+                }
             }
 
             // Deduct credits atomically on the server after clips succeed
@@ -3644,6 +4349,64 @@ app.post('/api/admin/mail/send', requireAdmin, async (req, res) => {
 
 // ==================== 7-DAY TEMPORARY USER WORK LIBRARY ====================
 
+// ==================== POSTING STREAK ====================
+const STREAK_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function computePostingStreak(daySet, todayKey) {
+    const keyOf = (dt) => dt.toISOString().slice(0, 10);
+    const cursor = new Date(`${todayKey}T12:00:00Z`);
+    if (!daySet.has(todayKey)) cursor.setUTCDate(cursor.getUTCDate() - 1);
+    let count = 0;
+    while (daySet.has(keyOf(cursor))) {
+        count += 1;
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+    return count;
+}
+
+async function buildStreakPayload(userId, todayKey) {
+    const rows = await PostedDay.find({ user_id: userId }).select('date_key').lean();
+    const days = rows.map((r) => r.date_key).filter((d) => STREAK_DATE_RE.test(d)).sort();
+    const daySet = new Set(days);
+    return {
+        count: computePostingStreak(daySet, todayKey),
+        posted_today: daySet.has(todayKey),
+        days: days.slice(-14),
+    };
+}
+
+app.get('/api/streak', requireAuth, async (req, res) => {
+    try {
+        const todayKey = STREAK_DATE_RE.test(String(req.query.today || ''))
+            ? String(req.query.today)
+            : new Date().toISOString().slice(0, 10);
+        const payload = await buildStreakPayload(req.user.id, todayKey);
+        return res.json(payload);
+    } catch (err) {
+        console.error('Streak load error:', err);
+        return res.status(500).json({ error: 'Failed to load streak' });
+    }
+});
+
+app.post('/api/streak/posted', requireAuth, async (req, res) => {
+    try {
+        const dateKey = String(req.body?.dateKey || '');
+        if (!STREAK_DATE_RE.test(dateKey)) {
+            return res.status(400).json({ error: 'Invalid date key' });
+        }
+        await PostedDay.updateOne(
+            { user_id: req.user.id, date_key: dateKey },
+            { $setOnInsert: { user_id: req.user.id, date_key: dateKey } },
+            { upsert: true }
+        );
+        const payload = await buildStreakPayload(req.user.id, dateKey);
+        return res.json(payload);
+    } catch (err) {
+        console.error('Streak post error:', err);
+        return res.status(500).json({ error: 'Failed to save posted day' });
+    }
+});
+
 const LIBRARY_DIR = process.env.USER_WORK_DIR || path.join(os.tmpdir(), 'revo3-library');
 const LIBRARY_TTL_DAYS = 7;
 const LIBRARY_TTL_MS = LIBRARY_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -3680,7 +4443,7 @@ async function cleanupExpiredUserWork() {
 app.post('/api/library/save-image', requireAuth, async (req, res) => {
     try {
         ensureLibraryDir();
-        const { dataUrl, type = 'thumbnail', title = 'Untitled Design', platform = '', aspectRatio = '' } = req.body || {};
+        const { dataUrl, type = 'thumbnail', title = 'Untitled Design', platform = '', aspectRatio = '', editState = null, replaceId = '' } = req.body || {};
         if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
             return res.status(400).json({ error: 'Valid image dataUrl is required' });
         }
@@ -3688,6 +4451,14 @@ app.post('/api/library/save-image', requireAuth, async (req, res) => {
         const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
         if (!match) {
             return res.status(400).json({ error: 'Malformed image dataUrl' });
+        }
+
+        let safeEditState = null;
+        if (editState && typeof editState === 'object') {
+            if (JSON.stringify(editState).length > 20000) {
+                return res.status(413).json({ error: 'Edit state too large' });
+            }
+            safeEditState = editState;
         }
 
         const mimeType = match[1];
@@ -3701,6 +4472,32 @@ app.post('/api/library/save-image', requireAuth, async (req, res) => {
         fs.writeFileSync(path.join(LIBRARY_DIR, fileName), buffer);
 
         const safeType = type === 'resize' ? 'resize' : type === 'carousel_bg' ? 'carousel_bg' : 'thumbnail';
+
+        if (replaceId && typeof replaceId === 'string') {
+            const existing = await UserWork.findOne({ _id: replaceId, user_id: req.user.id });
+            if (existing) {
+                const oldPath = path.join(LIBRARY_DIR, path.basename(existing.file_name));
+                try {
+                    if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+                } catch {
+                    // ignore old file cleanup error
+                }
+                existing.mime_type = mimeType;
+                existing.file_name = fileName;
+                existing.file_size = buffer.length;
+                existing.aspect_ratio = String(aspectRatio || existing.aspect_ratio || '').slice(0, 20);
+                if (title) existing.title = String(title).slice(0, 120);
+                existing.edit_state = safeEditState;
+                existing.expires_at = new Date(Date.now() + LIBRARY_TTL_MS);
+                await existing.save();
+                return res.status(200).json({
+                    id: existing._id.toString(),
+                    replaced: true,
+                    expires_at: existing.expires_at,
+                });
+            }
+        }
+
         const doc = await UserWork.create({
             user_id: req.user.id,
             type: safeType,
@@ -3711,6 +4508,7 @@ app.post('/api/library/save-image', requireAuth, async (req, res) => {
             file_name: fileName,
             file_size: buffer.length,
             expires_at: new Date(Date.now() + LIBRARY_TTL_MS),
+            edit_state: safeEditState,
         });
 
         return res.status(201).json({
@@ -3824,7 +4622,8 @@ app.get('/api/library', requireAuth, async (req, res) => {
                     created_at: item.created_at,
                     expires_at: item.expires_at,
                     days_left: daysLeft,
-                    file_url: `/api/library/file/${item._id.toString()}`,
+                    file_url: `/api/library/file/${item._id.toString()}?v=${path.basename(item.file_name || '').replace(/\.[a-z0-9]+$/i, '')}`,
+                    edit_state: item.edit_state || null,
                 };
             }),
         });
@@ -3849,7 +4648,11 @@ app.get('/api/library/file/:id', async (req, res) => {
 
         let payload;
         try {
-            payload = jwt.verify(token, process.env.JWT_SECRET || 'revo3-dev-jwt-secret-change-in-production');
+            const jwtSecret = process.env.JWT_SECRET;
+            if (!jwtSecret) {
+                return res.status(500).json({ error: 'Server auth is not configured' });
+            }
+            payload = jwt.verify(token, jwtSecret);
         } catch {
             return res.status(401).json({ error: 'Invalid or expired token' });
         }
@@ -3864,9 +4667,21 @@ app.get('/api/library/file/:id', async (req, res) => {
             return res.status(404).json({ error: 'File no longer exists on server' });
         }
 
-        res.setHeader('Content-Type', item.mime_type || 'application/octet-stream');
+        // Never serve user files with an attacker-chosen inline MIME (SVG/HTML would be stored XSS).
+        const SAFE_INLINE_MIME = new Set([
+            'image/png',
+            'image/jpeg',
+            'image/webp',
+            'image/gif',
+            'video/mp4',
+            'video/webm',
+        ]);
+        const storedMime = String(item.mime_type || '').toLowerCase().split(';')[0].trim();
+        const inlineMime = SAFE_INLINE_MIME.has(storedMime);
+        res.setHeader('Content-Type', inlineMime ? storedMime : 'application/octet-stream');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Cache-Control', 'private, max-age=3600');
-        if (req.query.download === '1') {
+        if (req.query.download === '1' || !inlineMime) {
             const safeDownloadName = path.basename(item.file_name || 'crevo-file').replace(/[^a-zA-Z0-9._-]/g, '_');
             res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
         }
@@ -4130,7 +4945,7 @@ async function resolveValidReferrer(rawCode, buyerEmail, buyerFingerprint) {
 
     // Anti-self-referral checks: block same email, same canonical email, or same hardware device fingerprint
     const buyerLower = String(buyerEmail || '').trim().toLowerCase();
-    const buyerCanon = canonicalizeEmail(buyerLower);
+    const buyerCanon = normalizeCanonicalEmail(buyerLower);
     if (affiliate.email === buyerLower || (buyerCanon && affiliate.canonicalEmail === buyerCanon)) {
         return null;
     }
@@ -4675,6 +5490,7 @@ async function start() {
 const OPENROUTER_LOW_BALANCE_THRESHOLD_USD = Number(process.env.OPENROUTER_LOW_BALANCE_USD || 2);
 const OPENROUTER_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000; // Repeat at most once every 6 hours while still low
 let lastOpenRouterLowAlertAt = 0;
+let openRouterRemainingUsd = null;
 
 async function fetchOpenRouterBalance() {
     const apiKey = process.env.OPENROUTER_API_KEY;
@@ -4719,6 +5535,7 @@ async function checkOpenRouterLowBalance() {
     try {
         const info = await fetchOpenRouterBalance();
         if (!info.configured) return;
+        openRouterRemainingUsd = info.remainingUsd;
 
         if (info.remainingUsd < info.thresholdUsd) {
             const now = Date.now();
@@ -4804,6 +5621,57 @@ app.put('/api/user/brand-kit', requireAuth, async (req, res) => {
         const rawLogo = typeof body.logo_data_url === 'string' ? body.logo_data_url.trim() : '';
         const logo_data_url = rawLogo.startsWith('data:image/') && rawLogo.length <= 600_000 ? rawLogo : '';
 
+        // Keep the saved content mode and product list when a partial save (e.g. the
+        // first-run onboarding step) omits those fields.
+        const existingKitDoc = await User.findById(req.user.id).select('brand_kit').lean();
+        const existingKit = existingKitDoc?.brand_kit || {};
+        const existingMode = existingKit.content_mode === 'business' ? 'business' : 'creator';
+        const content_mode =
+            body.content_mode === 'business' ? 'business' : body.content_mode === 'creator' ? 'creator' : existingMode;
+
+        const rawProducts = Array.isArray(body.products)
+            ? body.products.slice(0, 6)
+            : Array.isArray(existingKit.products)
+              ? existingKit.products
+              : [];
+        const products = [];
+        for (const p of rawProducts) {
+            const name = typeof p?.name === 'string' ? p.name.trim().slice(0, 80) : '';
+            if (!name) continue;
+            const photo = typeof p?.photo_data_url === 'string' ? p.photo_data_url.trim() : '';
+            products.push({
+                id: String(p?.id || `bk_product_${products.length + 1}`).slice(0, 64),
+                name,
+                price: typeof p?.price === 'string' ? p.price.trim().slice(0, 40) : '',
+                description: typeof p?.description === 'string' ? p.description.trim().slice(0, 200) : '',
+                photo_data_url: photo.startsWith('data:image/') && photo.length <= 600_000 ? photo : '',
+            });
+        }
+
+        // Signature Series: sanitize the template id, keep the season start when the template is unchanged.
+        const SERIES_TEMPLATE_IDS = new Set(['warm_editorial', 'clean_studio', 'bold_street']);
+        const existingSeries = existingKit?.series && typeof existingKit.series === 'object' ? existingKit.series : null;
+        let series = existingSeries;
+        if (body.series === null) {
+            series = null;
+        } else if (body.series && typeof body.series === 'object') {
+            const template = SERIES_TEMPLATE_IDS.has(body.series.template) ? body.series.template : '';
+            if (!template) {
+                series = null;
+            } else {
+                series = {
+                    enabled: body.series.enabled === true,
+                    name: typeof body.series.name === 'string' ? body.series.name.trim().slice(0, 40) : '',
+                    template,
+                    started_at:
+                        existingSeries?.template === template && existingSeries?.started_at
+                            ? existingSeries.started_at
+                            : new Date(),
+                    updated_at: new Date(),
+                };
+            }
+        }
+
         const safeColors = {
             primary: typeof body?.colors?.primary === 'string' ? body.colors.primary.slice(0, 20) : '',
             secondary: typeof body?.colors?.secondary === 'string' ? body.colors.secondary.slice(0, 20) : '',
@@ -4816,10 +5684,14 @@ app.put('/api/user/brand-kit', requireAuth, async (req, res) => {
             niche_bio: typeof body.niche_bio === 'string' ? body.niche_bio.trim().slice(0, 300) : '',
             characters,
             face_images,
+            products,
             logo_data_url,
             logo_position: typeof body.logo_position === 'string' ? body.logo_position.slice(0, 24) : 'top-right',
             colors: safeColors,
             preferred_style: typeof body.preferred_style === 'string' ? body.preferred_style.slice(0, 60) : '',
+            content_mode,
+            series,
+            retouch_defaults: existingKit?.retouch_defaults || null,
             updated_at: new Date(),
         };
 
@@ -4845,6 +5717,49 @@ app.patch('/api/user/brand-kit/niche', requireAuth, async (req, res) => {
     }
 });
 
+app.patch('/api/user/brand-kit/mode', requireAuth, async (req, res) => {
+    try {
+        const mode = req.body?.content_mode === 'business' ? 'business' : 'creator';
+        await User.findByIdAndUpdate(req.user.id, {
+            $set: {
+                'brand_kit.content_mode': mode,
+                'brand_kit.updated_at': new Date(),
+            },
+        });
+        return res.json({ ok: true, content_mode: mode });
+    } catch (err) {
+        return res.status(500).json({ error: err?.message || 'Failed to save content mode' });
+    }
+});
+
+app.patch('/api/user/brand-kit/retouch-defaults', requireAuth, async (req, res) => {
+    try {
+        const presetId = typeof req.body?.preset_id === 'string' ? req.body.preset_id.trim().slice(0, 40) : '';
+        const retouch_defaults = presetId
+            ? {
+                  preset_id: presetId,
+                  intensity: ['natural', 'balanced', 'bold'].includes(req.body?.intensity) ? req.body.intensity : 'balanced',
+                  touches: Array.isArray(req.body?.touches)
+                      ? Array.from(
+                            new Set(
+                                req.body.touches
+                                    .filter((t) => typeof t === 'string' && t.trim())
+                                    .map((t) => t.trim().slice(0, 40))
+                            )
+                        ).slice(0, 12)
+                      : [],
+                  updated_at: new Date(),
+              }
+            : null;
+        await User.findByIdAndUpdate(req.user.id, {
+            $set: { 'brand_kit.retouch_defaults': retouch_defaults, 'brand_kit.updated_at': new Date() },
+        });
+        return res.json({ ok: true, retouch_defaults });
+    } catch (err) {
+        return res.status(500).json({ error: err?.message || 'Failed to save retouch defaults' });
+    }
+});
+
 app.delete('/api/user/brand-kit', requireAuth, async (req, res) => {
     try {
         await User.findByIdAndUpdate(req.user.id, {
@@ -4858,6 +5773,8 @@ app.delete('/api/user/brand-kit', requireAuth, async (req, res) => {
                     logo_position: 'top-right',
                     colors: { primary: '', secondary: '', accent: '', background: '' },
                     preferred_style: '',
+                    series: null,
+                    retouch_defaults: null,
                     updated_at: null,
                 },
             },

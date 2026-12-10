@@ -51,6 +51,7 @@ function buildFallbackMoments(videoDuration: number): ViralMoment[] {
             virality_score: 82 - i * 4,
             confidence: 0.78,
             reasoning: 'High visual activity segment selected from video arc.',
+            virality_reasons: ['High visual activity across the segment'],
             clip_suggestions: [
                 {
                     start_time: start,
@@ -124,6 +125,20 @@ CRITICAL RULES FOR "social_caption":
 CRITICAL RULES FOR "hashtags":
 - Return 4 to 5 specific hashtags matching the actual video topic/niche (lowercase, starting with #).
 
+SCORING RUBRIC (calibrate "virality_score" with these objective signals, 65-98):
+- Hook in first 3 seconds (direct question, bold claim, mid-conflict entry): +12
+- Clear emotional spike or stakes (raised voice, reaction, win/loss moment): +10
+- Conflict -> payoff resolves inside the clip (not cut mid-story): +10
+- Quotable line a viewer would repeat or comment on: +8
+- Visible action/react change on screen (movement, crowd, gesture): +6
+- Self-contained with zero outside context needed: +6
+Deduct for: slow/context-setting openers (-8), clip ends before the payoff (-12), no clear speaker or subject on screen (-6).
+
+CRITICAL RULES FOR "virality_reasons":
+- Return 2 to 4 SHORT bullets (max 12 words each) naming the concrete signal, not vague praise.
+- Good: "Opens mid-argument, no intro needed", "Crowd screams when result lands", "Direct question: 'would you risk it?'", "Winner announced inside the clip".
+- Bad: "engaging content", "high energy", "great hook".
+
 Return ONLY valid JSON with this exact schema:
 {
   "viral_moments": [
@@ -134,6 +149,7 @@ Return ONLY valid JSON with this exact schema:
       "hook_title": "<4-8 word human viral title>",
       "social_caption": "<1 short casual human caption>",
       "hashtags": ["#topic1", "#topic2", "#topic3", "#topic4"],
+      "virality_reasons": ["<concrete signal 1>", "<concrete signal 2>", "<concrete signal 3>"],
       "reasoning": "<internal 1-sentence editor note>"
     }
   ]
@@ -187,6 +203,9 @@ Return ONLY valid JSON with this exact schema:
                         hook_title: rawHookTitle || undefined,
                         social_caption: rawCaption || undefined,
                         hashtags: rawTags.length > 0 ? rawTags : undefined,
+                        virality_reasons: Array.isArray(m.virality_reasons)
+                            ? m.virality_reasons.map((r: any) => String(r || '').trim()).filter(Boolean).slice(0, 4)
+                            : undefined,
                         reasoning: String(m.reasoning || m.reason || 'Strong visual and narrative hook.'),
                         clip_suggestions: [
                             {

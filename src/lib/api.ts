@@ -45,7 +45,10 @@ export async function apiRequest<T = any>(
 
     let response: Response;
     let lastFetchErr: any = null;
-    const maxAttempts = path === '/api/ai/generate' || !options.method || options.method.toUpperCase() === 'GET' ? 3 : 2;
+    const method = (options.method || 'GET').toUpperCase();
+    // Only retry idempotent reads. Re-sending POSTs (paid generation) on a network blip
+    // can trigger duplicate generations and duplicate credit deductions.
+    const maxAttempts = method === 'GET' || method === 'HEAD' ? 3 : 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {

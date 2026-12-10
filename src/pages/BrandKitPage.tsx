@@ -4,6 +4,12 @@ import { toast } from 'react-toastify';
 import { apiRequest } from '../lib/api';
 import { VIBE_STYLES } from '../constants';
 import { ColorsState, LogoState } from '../types';
+import {
+    SERIES_TEMPLATES,
+    SavedSignatureSeries,
+    SeriesTemplateId,
+    getSeriesTemplate,
+} from '../features/signatureSeries';
 
 type LogoPosition = LogoState['position'];
 
@@ -27,15 +33,32 @@ interface SavedCharacterRecord {
     photos: SavedPhotoItem[];
 }
 
+interface SavedProduct {
+    id: string;
+    name: string;
+    price: string;
+    description: string;
+    photo_data_url: string;
+}
+
 interface SavedBrandKit {
     channel_name: string;
     niche_bio?: string;
     characters?: SavedCharacterRecord[];
     face_images?: SavedFaceItem[];
+    products?: SavedProduct[];
     logo_data_url: string;
     logo_position: LogoPosition;
     colors: ColorsState;
     preferred_style: string;
+    content_mode?: 'creator' | 'business';
+    series?: SavedSignatureSeries | null;
+    retouch_defaults?: {
+        preset_id?: string;
+        intensity?: string;
+        touches?: string[];
+        updated_at?: string | null;
+    } | null;
     updated_at?: string | null;
 }
 
@@ -123,7 +146,10 @@ function fileToCompressedDataUrl(
     });
 }
 
-export const BrandKitPage: FC = () => {
+export const BrandKitPage: FC<{ backTo?: string; backLabel?: string }> = ({
+    backTo = '/dashboard',
+    backLabel = '← Back to Studio',
+}) => {
     const charPhotoInputRef = useRef<HTMLInputElement>(null);
     const activeCharIdForUploadRef = useRef<string | null>(null);
     const logoInputRef = useRef<HTMLInputElement>(null);
@@ -133,11 +159,17 @@ export const BrandKitPage: FC = () => {
     const [channelName, setChannelName] = useState('');
     const [nicheBio, setNicheBio] = useState('');
     const [characters, setCharacters] = useState<SavedCharacterRecord[]>([]);
+    const [products, setProducts] = useState<SavedProduct[]>([]);
+    const productPhotoRef = useRef<HTMLInputElement>(null);
+    const activeProductRef = useRef<number | null>(null);
     const [logoDataUrl, setLogoDataUrl] = useState('');
     const [logoPosition, setLogoPosition] = useState<LogoPosition>('top-right');
     const [colors, setColors] = useState<ColorsState>(DEFAULT_COLORS);
     const [preferredStyle, setPreferredStyle] = useState<string>(VIBE_STYLES[0] || '');
+    const [contentMode, setContentMode] = useState<'creator' | 'business'>('creator');
+    const [series, setSeries] = useState<SavedSignatureSeries | null>(null);
     const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+    const isBusiness = contentMode === 'business';
 
     useEffect(() => {
         let cancelled = false;
@@ -155,6 +187,20 @@ export const BrandKitPage: FC = () => {
                     } else {
                         setCharacters([]);
                     }
+                    if (Array.isArray(bk.products)) {
+                        setProducts(
+                            bk.products
+                                .filter((p) => p && typeof p.name === 'string')
+                                .slice(0, 6)
+                                .map((p, idx) => ({
+                                    id: p.id || `product_${idx}`,
+                                    name: p.name || '',
+                                    price: typeof p.price === 'string' ? p.price : '',
+                                    description: typeof p.description === 'string' ? p.description : '',
+                                    photo_data_url: typeof p.photo_data_url === 'string' ? p.photo_data_url : '',
+                                }))
+                        );
+                    }
                     setLogoDataUrl(bk.logo_data_url || '');
                     setLogoPosition((bk.logo_position as LogoPosition) || 'top-right');
                     if (bk.colors?.primary) {
@@ -167,6 +213,18 @@ export const BrandKitPage: FC = () => {
                     }
                     if (bk.preferred_style) {
                         setPreferredStyle(bk.preferred_style);
+                    }
+                    setContentMode(bk.content_mode === 'business' ? 'business' : 'creator');
+                    const savedSeries = bk.series;
+                    if (savedSeries && typeof savedSeries === 'object' && SERIES_TEMPLATES.some((t) => t.id === savedSeries.template)) {
+                        setSeries({
+                            enabled: savedSeries.enabled === true,
+                            name: typeof savedSeries.name === 'string' ? savedSeries.name : '',
+                            template: savedSeries.template as SeriesTemplateId,
+                            started_at: savedSeries.started_at || null,
+                        });
+                    } else {
+                        setSeries(null);
                     }
                     setLastSavedAt(bk.updated_at || null);
                 }
@@ -250,6 +308,32 @@ export const BrandKitPage: FC = () => {
         }
     };
 
+    const updateProduct = (idx: number, patch: Partial<SavedProduct>) => {
+        setProducts((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
+    };
+
+    const addProduct = () => {
+        setProducts((prev) =>
+            prev.length >= 6
+                ? prev
+                : [...prev, { id: `product_${Date.now()}`, name: '', price: '', description: '', photo_data_url: '' }]
+        );
+    };
+
+    const handleProductPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        const idx = activeProductRef.current;
+        activeProductRef.current = null;
+        if (!file || idx === null) return;
+        try {
+            const compressed = await fileToCompressedDataUrl(file, 900);
+            updateProduct(idx, { photo_data_url: compressed.dataUrl });
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not process that photo.');
+        }
+    };
+
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
         const incompleteChars = characters.filter((c) => c.photos.length === 0);
@@ -270,6 +354,16 @@ export const BrandKitPage: FC = () => {
                     photos: c.photos.slice(0, MAX_PHOTOS_PER_CHARACTER),
                 }));
             setCharacters(normalizedCharacters);
+            const normalizedProducts = products
+                .filter((p) => p.name.trim())
+                .slice(0, 6)
+                .map((p) => ({
+                    id: p.id,
+                    name: p.name.trim().slice(0, 80),
+                    price: p.price.trim().slice(0, 40),
+                    description: p.description.trim().slice(0, 200),
+                    photo_data_url: p.photo_data_url.startsWith('data:image/') ? p.photo_data_url : '',
+                }));
             const res = await apiRequest<{ brandKit: SavedBrandKit }>('/api/user/brand-kit', {
                 method: 'PUT',
                 body: JSON.stringify({
@@ -277,10 +371,19 @@ export const BrandKitPage: FC = () => {
                     niche_bio: nicheBio.trim(),
                     characters: normalizedCharacters,
                     face_images: [],
+                    products: normalizedProducts,
                     logo_data_url: logoDataUrl,
                     logo_position: logoPosition,
                     colors,
                     preferred_style: preferredStyle,
+                    series:
+                        series && series.template
+                            ? {
+                                  enabled: series.enabled === true,
+                                  name: series.name.trim(),
+                                  template: series.template,
+                              }
+                            : null,
                 }),
             });
             setLastSavedAt(res?.brandKit?.updated_at || new Date().toISOString());
@@ -302,12 +405,34 @@ export const BrandKitPage: FC = () => {
             setLogoPosition('top-right');
             setColors(DEFAULT_COLORS);
             setPreferredStyle(VIBE_STYLES[0] || '');
+            setSeries(null);
             setLastSavedAt(null);
             toast.info('Brand Kit cleared.');
         } catch {
             toast.error('Failed to clear Brand Kit.');
         }
     };
+
+    const defaultSeriesName = (): string => `${(channelName || '').trim() || 'My'} Series`;
+
+    const toggleSeries = (enabled: boolean) => {
+        setSeries((prev) => {
+            if (prev?.template) return { ...prev, enabled };
+            if (!enabled) return prev;
+            return { enabled: true, name: defaultSeriesName(), template: SERIES_TEMPLATES[0].id, started_at: null };
+        });
+    };
+
+    const pickSeriesTemplate = (templateId: SeriesTemplateId) => {
+        setSeries((prev) => ({
+            enabled: true,
+            name: (prev?.name || '').trim() || defaultSeriesName(),
+            template: templateId,
+            started_at: prev?.template === templateId ? prev.started_at || null : null,
+        }));
+    };
+
+    const activeTemplate = getSeriesTemplate(series?.template || '');
 
     return (
         <div
@@ -345,14 +470,16 @@ export const BrandKitPage: FC = () => {
                             </span>
                         </div>
                         <h1 style={{ margin: 0, fontSize: 'clamp(1.5rem, 3vw, 2rem)', fontWeight: 800, color: '#111827' }}>
-                            ⭐ My Face &amp; Brand Kit
+                            {isBusiness ? '🏪 My Business Kit' : '⭐ My Face & Brand Kit'}
                         </h1>
                         <p style={{ margin: '4px 0 0', fontSize: '14px', color: '#4b5563' }}>
-                            Upload your face photo(s), channel logo, and brand colors once — Studio loads them automatically on every device.
+                            {isBusiness
+                                ? 'Your logo, people and brand colors — Studio applies them to every post automatically.'
+                                : 'Upload your face photo(s), channel logo, and brand colors once — Studio loads them automatically on every device.'}
                         </p>
                     </div>
                     <Link
-                        to="/dashboard"
+                        to={backTo}
                         style={{
                             padding: '9px 16px',
                             borderRadius: '10px',
@@ -364,7 +491,7 @@ export const BrandKitPage: FC = () => {
                             textDecoration: 'none',
                         }}
                     >
-                        ← Back to Studio
+                        {backLabel}
                     </Link>
                 </div>
 
@@ -396,10 +523,14 @@ export const BrandKitPage: FC = () => {
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
                                 <div>
                                     <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#111827' }}>
-                                        1. Named Characters (Up to {MAX_CHARACTERS} · 3 Photos Each)
+                                        {isBusiness
+                                            ? `1. People in Posts (Optional · Up to ${MAX_CHARACTERS})`
+                                            : `1. Named Characters (Up to ${MAX_CHARACTERS} · 3 Photos Each)`}
                                     </h2>
                                     <p style={{ margin: '3px 0 0', fontSize: '13px', color: '#6b7280' }}>
-                                        Add yourself, co-hosts, or guests with <strong>up to 3 clear photos each</strong> (front, smile, side angle) so the AI never misses how someone looks.
+                                        {isBusiness
+                                            ? 'Add yourself, your team or guests with up to 3 clear photos each — used when a post should feature a real person.'
+                                            : 'Add yourself, co-hosts, or guests with up to 3 clear photos each (front, smile, side angle) so the AI never misses how someone looks.'}
                                     </p>
                                 </div>
                                 <input
@@ -678,12 +809,12 @@ export const BrandKitPage: FC = () => {
                             }}
                         >
                             <h2 style={{ margin: '0 0 12px', fontSize: '16px', fontWeight: 800, color: '#111827' }}>
-                                2. Channel Name &amp; Logo
+                                {isBusiness ? '2. Business Name & Logo' : '2. Channel Name & Logo'}
                             </h2>
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', alignItems: 'start' }}>
                                 <div>
                                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#374151', marginBottom: '6px' }}>
-                                        Channel / Brand Name
+                                        {isBusiness ? 'Business Name' : 'Channel / Brand Name'}
                                     </label>
                                     <input
                                         type="text"
@@ -699,7 +830,8 @@ export const BrandKitPage: FC = () => {
                                         }}
                                     />
                                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#374151', marginTop: '12px', marginBottom: '6px' }}>
-                                        About You / Your Niche <span style={{ fontWeight: 500, color: '#6b7280' }}>(helps AI suggest daily post ideas)</span>
+                                        {isBusiness ? 'About Your Business / Niche' : 'About You / Your Niche'}{' '}
+                                        <span style={{ fontWeight: 500, color: '#6b7280' }}>(helps AI suggest daily post ideas)</span>
                                     </label>
                                     <textarea
                                         value={nicheBio}
@@ -746,7 +878,7 @@ export const BrandKitPage: FC = () => {
 
                                 <div>
                                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#374151', marginBottom: '6px' }}>
-                                        Channel Logo (Optional PNG)
+                                        {isBusiness ? 'Business Logo (Optional PNG)' : 'Channel Logo (Optional PNG)'}
                                     </label>
                                     <input
                                         ref={logoInputRef}
@@ -842,6 +974,183 @@ export const BrandKitPage: FC = () => {
                             </div>
                         </section>
 
+                        {/* Products (business mode) */}
+                        {isBusiness && (
+                            <section
+                                style={{
+                                    background: '#ffffff',
+                                    borderRadius: '16px',
+                                    border: '1px solid #e4dcf2',
+                                    padding: '20px',
+                                    boxShadow: '0 4px 16px rgba(87, 28, 134, 0.04)',
+                                }}
+                            >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                                    <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#111827' }}>
+                                        3. Products to Feature
+                                    </h2>
+                                    <button
+                                        type="button"
+                                        onClick={addProduct}
+                                        disabled={products.length >= 6}
+                                        style={{
+                                            padding: '8px 14px',
+                                            borderRadius: '10px',
+                                            border: 'none',
+                                            background: products.length >= 6 ? '#d1d5db' : '#571c86',
+                                            color: '#ffffff',
+                                            fontSize: '13px',
+                                            fontWeight: 700,
+                                            cursor: products.length >= 6 ? 'not-allowed' : 'pointer',
+                                        }}
+                                    >
+                                        + Add Product ({products.length}/6)
+                                    </button>
+                                </div>
+                                <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#6b7280' }}>
+                                    Optional — add what you sell. Daily ideas will feature these products by name, and product photos
+                                    help Studio design posts around the real item.
+                                </p>
+                                <input
+                                    ref={productPhotoRef}
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleProductPhoto}
+                                    style={{ display: 'none' }}
+                                />
+                                {products.length === 0 ? (
+                                    <div
+                                        onClick={addProduct}
+                                        style={{
+                                            border: '2px dashed #d8ccf0',
+                                            borderRadius: '12px',
+                                            padding: '24px 16px',
+                                            textAlign: 'center',
+                                            background: '#faf7ff',
+                                            cursor: 'pointer',
+                                            color: '#5b5368',
+                                            fontSize: '13.5px',
+                                        }}
+                                    >
+                                        <div style={{ fontSize: '26px', marginBottom: '4px' }}>🛍️</div>
+                                        <strong>+ Add your first product</strong>
+                                        <div style={{ fontSize: '12.5px', color: '#6b7280', marginTop: '4px' }}>
+                                            Name, price and a photo of the actual item
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                        {products.map((product, idx) => (
+                                            <div
+                                                key={product.id}
+                                                style={{
+                                                    display: 'flex',
+                                                    gap: '12px',
+                                                    alignItems: 'flex-start',
+                                                    borderRadius: '12px',
+                                                    border: '1px solid #e4dcf2',
+                                                    background: '#faf8fd',
+                                                    padding: '12px',
+                                                }}
+                                            >
+                                                <div
+                                                    onClick={() => {
+                                                        activeProductRef.current = idx;
+                                                        productPhotoRef.current?.click();
+                                                    }}
+                                                    style={{
+                                                        width: '64px',
+                                                        height: '64px',
+                                                        borderRadius: '10px',
+                                                        border: '1.5px dashed #d8ccf0',
+                                                        background: '#ffffff',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        overflow: 'hidden',
+                                                        cursor: 'pointer',
+                                                        flexShrink: 0,
+                                                    }}
+                                                >
+                                                    {product.photo_data_url ? (
+                                                        <img
+                                                            src={product.photo_data_url}
+                                                            alt={product.name || 'Product'}
+                                                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                                        />
+                                                    ) : (
+                                                        <span style={{ fontSize: '11px', color: '#6b7280', fontWeight: 700 }}>+ Photo</span>
+                                                    )}
+                                                </div>
+                                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                                    <div style={{ display: 'flex', gap: '6px' }}>
+                                                        <input
+                                                            type="text"
+                                                            value={product.name}
+                                                            onChange={(e) => updateProduct(idx, { name: e.target.value })}
+                                                            placeholder="Product name"
+                                                            maxLength={80}
+                                                            style={{
+                                                                flex: 2,
+                                                                padding: '8px 10px',
+                                                                borderRadius: '8px',
+                                                                border: '1px solid #d8ccf0',
+                                                                fontSize: '13px',
+                                                            }}
+                                                        />
+                                                        <input
+                                                            type="text"
+                                                            value={product.price}
+                                                            onChange={(e) => updateProduct(idx, { price: e.target.value })}
+                                                            placeholder="Price"
+                                                            maxLength={40}
+                                                            style={{
+                                                                flex: 1,
+                                                                minWidth: '70px',
+                                                                padding: '8px 10px',
+                                                                borderRadius: '8px',
+                                                                border: '1px solid #d8ccf0',
+                                                                fontSize: '13px',
+                                                            }}
+                                                        />
+                                                    </div>
+                                                    <input
+                                                        type="text"
+                                                        value={product.description}
+                                                        onChange={(e) => updateProduct(idx, { description: e.target.value })}
+                                                        placeholder="One-line description (optional)"
+                                                        maxLength={200}
+                                                        style={{
+                                                            padding: '8px 10px',
+                                                            borderRadius: '8px',
+                                                            border: '1px solid #d8ccf0',
+                                                            fontSize: '13px',
+                                                        }}
+                                                    />
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setProducts((prev) => prev.filter((_, i) => i !== idx))}
+                                                    style={{
+                                                        padding: '6px 10px',
+                                                        borderRadius: '8px',
+                                                        border: '1px solid #fecaca',
+                                                        background: '#fff5f5',
+                                                        color: '#dc2626',
+                                                        fontSize: '12px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    Remove
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </section>
+                        )}
+
                         {/* Card 3: Brand Colors */}
                         <section
                             style={{
@@ -853,7 +1162,7 @@ export const BrandKitPage: FC = () => {
                             }}
                         >
                             <h2 style={{ margin: '0 0 12px', fontSize: '16px', fontWeight: 800, color: '#111827' }}>
-                                3. Brand Color Palette
+                                {isBusiness ? '4. Brand Color Palette' : '3. Brand Color Palette'}
                             </h2>
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
                                 {(
@@ -892,6 +1201,199 @@ export const BrandKitPage: FC = () => {
                                     </label>
                                 ))}
                             </div>
+                        </section>
+
+                        {/* Signature Series */}
+                        <section
+                            style={{
+                                background: '#ffffff',
+                                borderRadius: '16px',
+                                border: '1px solid #e4dcf2',
+                                padding: '20px',
+                                boxShadow: '0 4px 16px rgba(87, 28, 134, 0.04)',
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                                <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#111827' }}>
+                                    Signature Series <span style={{ fontWeight: 500, color: '#6b7280', fontSize: '13px' }}>(optional)</span>
+                                </h2>
+                                <span
+                                    style={{
+                                        padding: '3px 10px',
+                                        borderRadius: '999px',
+                                        background: series?.enabled ? '#ecfdf5' : '#f3f4f6',
+                                        color: series?.enabled ? '#059669' : '#6b7280',
+                                        fontSize: '11px',
+                                        fontWeight: 800,
+                                    }}
+                                >
+                                    {series?.enabled ? 'ON · APPLIES TO EVERY POST' : 'OFF'}
+                                </span>
+                            </div>
+                            <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#6b7280', lineHeight: 1.55 }}>
+                                One recognizable look across Daily Posts and Retouch: the color grade, light and framing stay
+                                the same while topics, poses and scenes stay new.
+                                {isBusiness
+                                    ? ' In Business mode your series also repeats a scene signature, so every post reads as the same brand.'
+                                    : ' Creator mode keeps it light — grade, typography and framing only, so your feed never feels cloned.'}
+                            </p>
+
+                            <label
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '10px',
+                                    padding: '10px 12px',
+                                    borderRadius: '11px',
+                                    border: '1px solid #e4dcf2',
+                                    background: series?.enabled ? '#faf7ff' : '#ffffff',
+                                    cursor: 'pointer',
+                                    marginBottom: '14px',
+                                }}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={series?.enabled === true}
+                                    onChange={(e) => toggleSeries(e.target.checked)}
+                                    style={{ width: '17px', height: '17px', accentColor: '#571c86' }}
+                                />
+                                <div>
+                                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#111827' }}>
+                                        Apply my signature series
+                                    </div>
+                                    <div style={{ fontSize: '11.5px', color: '#6b7280' }}>
+                                        Added to every Daily Post &amp; Retouch prompt — no extra credits, no extra wait.
+                                    </div>
+                                </div>
+                            </label>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '10px' }}>
+                                {SERIES_TEMPLATES.map((template) => {
+                                    const active = series?.template === template.id;
+                                    const preview =
+                                        template.id === 'clean_studio'
+                                            ? {
+                                                  background: 'linear-gradient(135deg, #fbfaf7 0%, #e5e7eb 100%)',
+                                                  color: '#111827',
+                                                  shadow: 'none',
+                                              }
+                                            : template.id === 'bold_street'
+                                              ? {
+                                                    background: `linear-gradient(135deg, ${colors.primary || '#1f2937'} 0%, ${
+                                                        colors.accent || '#facc15'
+                                                    } 100%)`,
+                                                    color: '#ffffff',
+                                                    shadow: '0 2px 10px rgba(0,0,0,0.45)',
+                                                }
+                                              : {
+                                                    background: `linear-gradient(135deg, ${colors.background || '#2b1a10'} 0%, ${
+                                                        colors.primary || '#b45309'
+                                                    } 75%)`,
+                                                    color: '#ffffff',
+                                                    shadow: '0 2px 10px rgba(0,0,0,0.35)',
+                                                };
+                                    return (
+                                        <button
+                                            key={template.id}
+                                            type="button"
+                                            onClick={() => pickSeriesTemplate(template.id)}
+                                            style={{
+                                                padding: '0',
+                                                borderRadius: '12px',
+                                                border: active ? '2px solid #571c86' : '1px solid #e4dcf2',
+                                                background: active ? '#faf7ff' : '#ffffff',
+                                                textAlign: 'left',
+                                                cursor: 'pointer',
+                                                overflow: 'hidden',
+                                            }}
+                                        >
+                                            <div
+                                                style={{
+                                                    height: '74px',
+                                                    background: preview.background,
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    fontFamily: `"${template.headlineFont}", Georgia, sans-serif`,
+                                                    fontWeight: 800,
+                                                    fontSize: '26px',
+                                                    letterSpacing: '0.02em',
+                                                    color: preview.color,
+                                                    textShadow: preview.shadow,
+                                                }}
+                                            >
+                                                Aa
+                                            </div>
+                                            <div style={{ padding: '9px 11px' }}>
+                                                <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#111827' }}>
+                                                    {template.label} {active ? '✓' : ''}
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '2px' }}>
+                                                    {template.subtitle}
+                                                </div>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            {series?.template && activeTemplate && (
+                                <div style={{ marginTop: '14px', display: 'grid', gap: '10px' }}>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#374151', marginBottom: '6px' }}>
+                                            Series name
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={series.name}
+                                            onChange={(e) => setSeries((prev) => (prev ? { ...prev, name: e.target.value } : prev))}
+                                            maxLength={40}
+                                            placeholder={activeTemplate.label}
+                                            style={{
+                                                width: '100%',
+                                                padding: '10px 12px',
+                                                borderRadius: '10px',
+                                                border: '1px solid #d8ccf0',
+                                                fontSize: '14px',
+                                            }}
+                                        />
+                                    </div>
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '10px',
+                                            flexWrap: 'wrap',
+                                            padding: '10px 12px',
+                                            borderRadius: '11px',
+                                            background: '#faf8fd',
+                                            border: '1px solid #efe9fa',
+                                        }}
+                                    >
+                                        <div style={{ fontSize: '12px', color: '#4b5563', lineHeight: 1.5 }}>
+                                            <strong style={{ color: '#111827' }}>{activeTemplate.label}:</strong> {activeTemplate.look}
+                                        </div>
+                                        <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
+                                            {[colors.primary, colors.secondary, colors.accent].filter(Boolean).map((c, i) => (
+                                                <span
+                                                    key={`${c}_${i}`}
+                                                    style={{
+                                                        width: '16px',
+                                                        height: '16px',
+                                                        borderRadius: '999px',
+                                                        background: c,
+                                                        border: '1px solid rgba(0,0,0,0.08)',
+                                                    }}
+                                                />
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <p style={{ margin: 0, fontSize: '11.5px', color: '#6b7280' }}>
+                                        Switch templates anytime for a new season — your Library keeps every past post.
+                                    </p>
+                                </div>
+                            )}
                         </section>
 
                         {/* Save Footer */}

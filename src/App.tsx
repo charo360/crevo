@@ -6,7 +6,7 @@ import { toast } from 'react-toastify';
 import {
     Platform, ImageAsset, SavedCharacter, VideoAsset, LogoState, TextState, ColorsState, 
     PreferencesState, DesignResult, AnalysisResult, 
-    EditorState, EditableElement, ImagenAspectRatio, VeoAspectRatio, ResizeOption
+    EditorState, EditableElement, ImagenAspectRatio, ResizeOption
 } from './types';
 import { VIBE_STYLES, PLATFORM_CONFIGS } from './constants';
 import { 
@@ -26,7 +26,7 @@ import { AssistantPanel } from './components/modals/AssistantPanel';
 import { Editor } from './components/modals/Editor';
 import { RepurposeModule } from './features/content-repurpose/components/RepurposeModule';
 import { YouTubeToolsView } from './components/modules/YouTubeToolsView';
-import { DailyPostView } from './components/modules/DailyPostView';
+import { DailyPostView, type SavedProductRef } from './components/modules/DailyPostView';
 import { CreditManagement } from './components/dashboard/CreditManagement';
 import { useAuth } from './contexts/AuthContext';
 import { apiRequest } from './lib/api';
@@ -35,22 +35,13 @@ import { hasEnoughCredits, deductCredits, CREDIT_COSTS } from './services/paymen
 import { saveImageToLibrary } from './services/libraryService';
 import { exportOrShareImage, notifySavedOnDevice } from './lib/capacitor';
 
-declare global {
-    interface AIStudio {
-        hasSelectedApiKey: () => Promise<boolean>;
-        openSelectKey: () => Promise<void>;
-    }
-    interface Window {
-        readonly aistudio: AIStudio;
-    }
-}
-
 interface AppProps {
     initialPlatform?: Platform;
     onPlatformChange?: (platform: Platform) => void;
+    homePath?: string;
 }
 
-export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatformChange }) => {
+export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatformChange, homePath }) => {
     const { user, refreshCredits } = useAuth();
     // Input state
     const [platform, setPlatform] = useState<Platform>(initialPlatform);
@@ -109,6 +100,8 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     const [brandChannelName, setBrandChannelName] = useState<string>('');
     const [brandNicheBio, setBrandNicheBio] = useState<string>('');
     const [savedCharacters, setSavedCharacters] = useState<SavedCharacter[]>([]);
+    const [savedProducts, setSavedProducts] = useState<SavedProductRef[]>([]);
+    const [contentMode, setContentMode] = useState<'creator' | 'business'>('creator');
     const brandKitAppliedRef = useRef<boolean>(false);
     const autoSelectedSingleCharRef = useRef<boolean>(false);
 
@@ -128,6 +121,9 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 }
                 if (typeof bk.niche_bio === 'string' && bk.niche_bio.trim()) {
                     setBrandNicheBio(bk.niche_bio.trim());
+                }
+                if (bk.content_mode === 'business' || bk.content_mode === 'creator') {
+                    setContentMode(bk.content_mode);
                 }
                 if (bk.colors?.primary && bk.colors?.secondary && bk.colors?.accent && bk.colors?.background) {
                     setColors({
@@ -230,6 +226,37 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                         setImages((prev) => (prev.length === 0 ? parsedCharacters[0].photos : prev));
                     }
                 }
+                // Products catalog (business brand kit) — product photos become generation references in Daily Post
+                const parsedProducts: SavedProductRef[] = [];
+                if (Array.isArray(bk.products)) {
+                    bk.products.slice(0, 6).forEach((p: any, idx: number) => {
+                        const productName = typeof p?.name === 'string' ? p.name.trim() : '';
+                        if (!productName) return;
+                        const productId = String(p?.id || `brand_product_${idx}`);
+                        const price = typeof p?.price === 'string' ? p.price.trim() : '';
+                        const description = typeof p?.description === 'string' ? p.description.trim() : '';
+                        let photo: ImageAsset | null = null;
+                        if (typeof p?.photo_data_url === 'string' && p.photo_data_url.startsWith('data:image/')) {
+                            const m = p.photo_data_url.match(/^data:([^;]+);base64,(.+)$/s);
+                            if (m) {
+                                photo = {
+                                    id: `brand_product_${productId}_p0`,
+                                    mimeType: m[1],
+                                    base64: m[2],
+                                    url: p.photo_data_url,
+                                    productId,
+                                    productName,
+                                    productPrice: price,
+                                    productDescription: description,
+                                };
+                            }
+                        }
+                        parsedProducts.push({ id: productId, name: productName, price, description, photo });
+                    });
+                }
+                if (parsedProducts.length > 0) {
+                    setSavedProducts(parsedProducts);
+                }
             })
             .catch(() => {});
         return () => {
@@ -299,53 +326,74 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     );
 
     useEffect(() => {
-        try {
-            const finishedResults = results.filter(
-                (r) => !r.isResizing && !r.isEditing && !r.isUpscaling
-            );
-            if (finishedResults.length > 0) {
-                sessionStorage.setItem('revo3.latestResults', JSON.stringify(finishedResults));
-                if (user) {
-                    let addedAny = false;
-                    for (const item of finishedResults) {
-                        const key = getLibraryResultKey(item);
-                        if (key && item.image?.url?.startsWith('data:image/') && !savedLibraryIdsRef.current.has(key)) {
-                            savedLibraryIdsRef.current.add(key);
-                            addedAny = true;
-                            saveImageToLibrary({
-                                dataUrl: item.image.url,
-                                type: platform === 'resize' || item.resizedFrom ? 'resize' : 'thumbnail',
-                                title: item.variationName || PLATFORM_CONFIGS[platform]?.title || 'Generated Design',
-                                platform,
-                                aspectRatio: item.resizeSpec?.aspectRatio || PLATFORM_CONFIGS[platform]?.aspectRatio || '',
-                            });
-                        }
-                    }
-                    if (addedAny) {
-                        try {
-                            const recentKeys = Array.from(savedLibraryIdsRef.current).slice(-100);
-                            sessionStorage.setItem('revo3.savedLibraryIds', JSON.stringify(recentKeys));
-                        } catch {
-                            // Ignore quota errors
-                        }
-                    }
-                }
-            } else {
-                sessionStorage.removeItem('revo3.latestResults');
-            }
-        } catch {
-            // If finished images exceed sessionStorage quota, remove stale entry so old loading states never reappear
+        const finishedResults = results.filter(
+            (r) => !r.isResizing && !r.isEditing && !r.isUpscaling
+        );
+        if (finishedResults.length === 0) {
             try {
                 sessionStorage.removeItem('revo3.latestResults');
             } catch {
                 // Ignore
             }
+            return;
+        }
+
+        // Save to Library first: persisting full base64 results in sessionStorage can throw on
+        // quota, and it must never prevent the library save that runs alongside it.
+        if (user) {
+            let addedAny = false;
+            for (const item of finishedResults) {
+                const key = getLibraryResultKey(item);
+                if (key && item.image?.url?.startsWith('data:image/') && !savedLibraryIdsRef.current.has(key)) {
+                    savedLibraryIdsRef.current.add(key);
+                    addedAny = true;
+                    saveImageToLibrary({
+                        dataUrl: item.image.url,
+                        type: platform === 'resize' || item.resizedFrom ? 'resize' : 'thumbnail',
+                        title: item.variationName || PLATFORM_CONFIGS[platform]?.title || 'Generated Design',
+                        platform,
+                        aspectRatio: item.resizeSpec?.aspectRatio || PLATFORM_CONFIGS[platform]?.aspectRatio || '',
+                    });
+                }
+            }
+            if (addedAny) {
+                try {
+                    const recentKeys = Array.from(savedLibraryIdsRef.current).slice(-100);
+                    sessionStorage.setItem('revo3.savedLibraryIds', JSON.stringify(recentKeys));
+                } catch {
+                    // Ignore quota errors
+                }
+            }
+        }
+
+        try {
+            sessionStorage.setItem('revo3.latestResults', JSON.stringify(finishedResults));
+        } catch {
+            // Quota exceeded: keep server-backed results only so the UI state can still restore.
+            try {
+                const lightweight = finishedResults.filter(
+                    (r) => !String(r.image?.url || '').startsWith('data:')
+                );
+                if (lightweight.length > 0) {
+                    sessionStorage.setItem('revo3.latestResults', JSON.stringify(lightweight));
+                } else {
+                    sessionStorage.removeItem('revo3.latestResults');
+                }
+            } catch {
+                try {
+                    sessionStorage.removeItem('revo3.latestResults');
+                } catch {
+                    // Ignore
+                }
+            }
         }
     }, [results]);
     const [isGenerating, setIsGenerating] = useState(false);
+    const [generationStep, setGenerationStep] = useState(0);
+    const [generationElapsedSec, setGenerationElapsedSec] = useState(0);
+    const generationStartedAtRef = useRef(0);
     const [isBatchResizing, setIsBatchResizing] = useState(false);
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
-    const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
     const [editingImage, setEditingImage] = useState<ImageAsset | null>(null);
@@ -364,7 +412,17 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     useEffect(() => {
         if (isGenerating) {
             setMobileStudioPane('results');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
         }
+    }, [isGenerating]);
+
+    // Live elapsed timer for the staged generation checklist
+    useEffect(() => {
+        if (!isGenerating) return;
+        const interval = window.setInterval(() => {
+            setGenerationElapsedSec(Math.round((Date.now() - generationStartedAtRef.current) / 1000));
+        }, 1000);
+        return () => window.clearInterval(interval);
     }, [isGenerating]);
 
     const ai = useRef<GoogleGenAI>(createAiClient());
@@ -388,6 +446,8 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
 
     const handleGenerate = async (improveMode: 'improve' | 'reimagine' = 'improve') => {
         if (isGenerating) return;
+        // Latch before the async credit check so a double tap cannot start two runs.
+        setIsGenerating(true);
 
         const requestedVariations = Math.max(1, Number(preferences.variations || 1));
         const requiredCredits = requestedVariations * CREDIT_COSTS.DESIGN_PER_VARIATION;
@@ -396,14 +456,17 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                setIsGenerating(false);
                 triggerOutOfCreditsModal({ requiredCredits, actionLabel: `Generating ${requestedVariations} thumbnail${requestedVariations > 1 ? 's' : ''}` });
                 toast.error(`Insufficient credits. Generating ${requestedVariations} image${requestedVariations > 1 ? 's' : ''} requires ${requiredCredits} credits.`);
                 return;
             }
         }
 
-        setIsGenerating(true);
         setResults([]);
+        generationStartedAtRef.current = Date.now();
+        setGenerationStep(0);
+        setGenerationElapsedSec(0);
         // Close sidebar on mobile after starting generation
         setIsSidebarOpen(false);
 
@@ -445,7 +508,8 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 text,
                 improveMode,
                 referenceThumbnail,
-                outputAspectRatio
+                outputAspectRatio,
+                (step) => setGenerationStep((prev) => Math.max(prev, step))
             );
             
             // Deduct credits based on actual generated images (2 credits per image) and refresh navbar balance
@@ -617,6 +681,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
             image: { ...sourceImage, id: tempId },
             isResizing: true,
             resizingLabel: option.label,
+            resizeStep: 0,
             description: `Resizing · ${option.label}`,
         };
 
@@ -624,7 +689,13 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         setResults(prev => [...prev, placeholderCard]);
 
         try {
-            const resizedResult = await resizeThumbnailForSize(ai.current, sourceImage, option);
+            const resizedResult = await resizeThumbnailForSize(ai.current, sourceImage, option, (step) =>
+                setResults(prev =>
+                    prev.map(item =>
+                        item.image?.id === tempId ? { ...item, resizeStep: Math.max(item.resizeStep ?? 0, step) } : item
+                    )
+                )
+            );
             if (user) {
                 await deductCredits(user.id, `Smart Resize (${option.label})`, CREDIT_COSTS.RESIZE_PER_SIZE, { platform: 'resize', count: 1 });
                 await refreshCredits();
@@ -640,18 +711,19 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
 
     const handleBatchResize = async (sourceImage: ImageAsset, options: ResizeOption[]) => {
         if (isBatchResizing || options.length === 0) return;
+        setIsBatchResizing(true);
 
         const requiredCredits = options.length * CREDIT_COSTS.RESIZE_PER_SIZE;
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                setIsBatchResizing(false);
                 triggerOutOfCreditsModal({ requiredCredits, actionLabel: `Smart Resizing ${options.length} size${options.length > 1 ? 's' : ''}` });
                 toast.error(`Insufficient credits. Resizing ${options.length} size${options.length > 1 ? 's' : ''} requires ${requiredCredits} credit${requiredCredits > 1 ? 's' : ''}.`);
                 return;
             }
         }
 
-        setIsBatchResizing(true);
         setIsSidebarOpen(false);
 
         const now = Date.now();
@@ -664,6 +736,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                     image: { ...sourceImage, id: tempId },
                     isResizing: true,
                     resizingLabel: opt.label,
+                    resizeStep: 0,
                     description: `Resizing · ${opt.label}`,
                 } as DesignResult,
             };
@@ -676,7 +749,13 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         await Promise.allSettled(
             placeholders.map(async ({ tempId, option }) => {
                 try {
-                    const resized = await resizeThumbnailForSize(ai.current, sourceImage, option);
+                    const resized = await resizeThumbnailForSize(ai.current, sourceImage, option, (step) =>
+                        setResults(prev =>
+                            prev.map(item =>
+                                item.image?.id === tempId ? { ...item, resizeStep: Math.max(item.resizeStep ?? 0, step) } : item
+                            )
+                        )
+                    );
                     successCount++;
                     setResults(prev => prev.map(item => (item.image?.id === tempId ? resized : item)));
                 } catch (err: any) {
@@ -700,17 +779,19 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     };
 
     const handleGenerateImage = async (prompt: string, negativePrompt: string, aspectRatio: ImagenAspectRatio): Promise<ImageAsset | null> => {
+        if (isGeneratingImage) return null;
+        setIsGeneratingImage(true);
         // Check credits before generating
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_IMAGE);
             if (!hasCredits) {
+                setIsGeneratingImage(false);
                 triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.AI_IMAGE, actionLabel: 'AI Image Generation' });
                 toast.error(`Insufficient credits. You need ${CREDIT_COSTS.AI_IMAGE} credits to generate images.`);
                 return null;
             }
         }
 
-        setIsGeneratingImage(true);
         try {
             const image = await generateImage(ai.current, prompt, negativePrompt, aspectRatio);
             if (image) {
@@ -732,87 +813,6 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         }
     };
 
-    const handleGenerateVideo = async (prompt: string, aspectRatio: VeoAspectRatio) => {
-        // Check credits before generating video (10 credits)
-        if (user) {
-            const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_VIDEO);
-            if (!hasCredits) {
-                triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.AI_VIDEO, actionLabel: 'AI Video Generation' });
-                toast.error(`Insufficient credits. You need ${CREDIT_COSTS.AI_VIDEO} credits to generate videos.`);
-                return;
-            }
-        }
-
-        const hasKey = await window.aistudio.hasSelectedApiKey();
-        if (!hasKey) {
-            await window.aistudio.openSelectKey();
-        }
-
-        setIsGeneratingVideo(true);
-        setVideoAsset(null);
-
-        try {
-            const localAi = new GoogleGenAI({ apiKey: process.env.API_KEY });
-            
-            let operation = await localAi.models.generateVideos({
-                model: 'veo-3.1-fast-generate-preview',
-                prompt,
-                config: {
-                    numberOfVideos: 1,
-                    resolution: '720p',
-                    aspectRatio: aspectRatio,
-                }
-            });
-            
-            while (!operation.done) {
-                await new Promise(resolve => setTimeout(resolve, 10000));
-                operation = await localAi.operations.getVideosOperation({ operation: operation });
-            }
-            
-            if (operation.error) {
-                throw new Error(`Video generation failed: ${operation.error.message}`);
-            }
-    
-            const downloadLink = operation.response?.generatedVideos?.[0]?.video?.uri;
-            if (!downloadLink) {
-                throw new Error("Video generation succeeded but no download link was provided.");
-            }
-            
-            const videoResponse = await fetch(`${downloadLink}&key=${process.env.API_KEY}`);
-            if (!videoResponse.ok) {
-                const errorText = await videoResponse.text();
-                if (errorText.includes("Requested entity was not found")) {
-                    await window.aistudio.openSelectKey();
-                    throw new Error("API Key issue. Please select your key and try generating again.");
-                }
-                throw new Error(`Failed to download the generated video. Status: ${videoResponse.status}`);
-            }
-            
-            const videoBlob = await videoResponse.blob();
-            const videoFile = new File([videoBlob], `generated-video-${Date.now()}.mp4`, { type: 'video/mp4' });
-            const videoUrl = URL.createObjectURL(videoFile);
-            
-            // Deduct credits after successful generation
-            if (user) {
-                await deductCredits(user.id, 'Generate AI Video', CREDIT_COSTS.AI_VIDEO, { feature: 'video_generation', aspectRatio });
-                await refreshCredits();
-            }
-            
-            setVideoAsset({
-                id: `gen_vid_${Date.now()}`,
-                file: videoFile,
-                url: videoUrl
-            });
-            toast.success('Video generated successfully!');
-    
-        } catch (e: any) {
-            console.error(e);
-            toast.error(`An error occurred during video generation: ${e.message || 'Unknown error'}`);
-        } finally {
-            setIsGeneratingVideo(false);
-        }
-    };
-
     const handleConfirmEdit = async (originalImage: ImageAsset, prompt: string, mask: ImageAsset | null) => {
         const originalId = originalImage.id;
         const resultIndex = results.findIndex(r => r.image?.id === originalId);
@@ -821,6 +821,9 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, CREDIT_COSTS.AI_EDIT);
             if (!hasCredits) {
+                // Close the editor so it does not sit in "Processing" forever waiting
+                // for an edit that will never run.
+                setEditingImage(null);
                 triggerOutOfCreditsModal({ requiredCredits: CREDIT_COSTS.AI_EDIT, actionLabel: 'AI Image Edit' });
                 toast.error(`Insufficient credits. Editing an image requires ${CREDIT_COSTS.AI_EDIT} credits.`);
                 return;
@@ -902,10 +905,11 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 onSidebarToggle={() => setIsSidebarOpen(prev => !prev)}
                 isSidebarOpen={isSidebarOpen}
                 onOpenLaunchPack={() => setIsLaunchPackOpen(true)}
+                homePath={homePath}
             />
             {platform === 'repurpose' ? (
                 /* Content Repurpose Module - generates short viral videos */
-                <div style={{ flex: 1, overflow: 'auto', padding: '24px' }}>
+                <div className="studio-scroll-pane" style={{ flex: 1, overflow: 'auto', padding: '24px' }}>
                     <RepurposeModule
                         onCreateCoverThumbnail={({ imageDataUrl, images: pickedImages, title, platform: clipPlatform }) => {
                             const rawUrls = (pickedImages && pickedImages.length > 0 ? pickedImages : [imageDataUrl]).filter(Boolean);
@@ -957,7 +961,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 </div>
             ) : platform === 'youtube_tools' ? (
                 /* YouTube Thumbnail Downloader & Transcript Extractor */
-                <div style={{ flex: 1, overflow: 'auto' }}>
+                <div className="studio-scroll-pane" style={{ flex: 1, overflow: 'auto' }}>
                     <YouTubeToolsView onSwitchPlatform={handlePlatformChange} />
                 </div>
             ) : platform === 'daily_post' ? (
@@ -965,6 +969,8 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 <DailyPostView
                     ai={ai.current}
                     savedCharacters={savedCharacters}
+                    savedProducts={savedProducts}
+                    contentMode={contentMode}
                     logo={logo}
                     colors={colors}
                     preferences={preferences}
@@ -990,7 +996,10 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                         role="tab"
                         aria-selected={mobileStudioPane === 'results'}
                         className={`mobile-studio-tab ${mobileStudioPane === 'results' ? 'active' : ''}`}
-                        onClick={() => setMobileStudioPane('results')}
+                        onClick={() => {
+                            setMobileStudioPane('results');
+                            window.scrollTo({ top: 0 });
+                        }}
                     >
                         ✨ Results {results.length > 0 ? `(${results.length})` : ''}
                     </button>
@@ -1029,8 +1038,6 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                         isGenerating={isGenerating}
                         onGenerateImage={handleGenerateImage}
                         isGeneratingImage={isGeneratingImage}
-                        onGenerateVideo={handleGenerateVideo}
-                        isGeneratingVideo={isGeneratingVideo}
                         onTranscriptChange={setYoutubeTranscript}
                         onOriginalTitleChange={setOriginalYoutubeTitle}
                         onBatchResize={handleBatchResize}
@@ -1042,6 +1049,14 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                         results={results}
                         isGenerating={isGenerating}
                         platform={platform}
+                        generationTitle={
+                            platform === 'youtube_improve'
+                                ? 'Improving your thumbnail...'
+                                : `Designing your ${PLATFORM_CONFIGS[platform]?.title || 'visual'}...`
+                        }
+                        generationStages={['Creating your design', 'Quality & text audit', 'Scoring clickability']}
+                        generationStep={generationStep}
+                        generationElapsedSec={generationElapsedSec}
                         onEdit={handleOpenEditor}
                         onAiEdit={(image) => setEditingImage(image)}
                         onUpscale={handleUpscaleImage}

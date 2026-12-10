@@ -3,7 +3,7 @@ import { toast } from 'react-toastify';
 import { Platform } from '../../types';
 import { apiRequest } from '../../lib/api';
 import { getModelWithFallback } from '../../core/services/ai-providers/gemini/config';
-import { exportOrShareFile, notifySavedOnDevice } from '../../lib/capacitor';
+import { exportOrShareFile, notifySavedOnDevice, getApiBaseUrl } from '../../lib/capacitor';
 
 interface YouTubeToolsViewProps {
     onSwitchPlatform: (platform: Platform) => void;
@@ -93,7 +93,7 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
                 fetch(`https://noembed.com/embed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`).then((r) =>
                     r.ok ? r.json() : null
                 ),
-                fetch(`/api/youtube/transcript?url=${encodeURIComponent(url)}`).then((r) =>
+                fetch(`${getApiBaseUrl()}/api/youtube/transcript?url=${encodeURIComponent(url)}`).then((r) =>
                     r.ok ? r.json() : null
                 ),
             ]);
@@ -115,7 +115,13 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
                 setTranscriptReason('error');
             }
 
-            toast.success('Fetched thumbnail & transcript!');
+            if ((transRes.status === 'fulfilled' && transRes.value?.transcript) || (metaRes.status === 'fulfilled' && metaRes.value?.title)) {
+                toast.success('Fetched thumbnail & transcript!');
+            } else if (transRes.status === 'fulfilled' && transRes.value) {
+                toast.warn('Thumbnail loaded, but this video has no accessible captions.');
+            } else {
+                toast.error('Could not fetch data for this video. Check the link and try again.');
+            }
         } catch (err: any) {
             toast.error(err.message || 'Failed to fetch YouTube data');
         } finally {
@@ -128,10 +134,12 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
         setDownloadingId(quality.id);
         try {
             const targetUrl = `https://i.ytimg.com/vi/${videoId}/${quality.filename}`;
-            let res = await fetch(`/api/proxy?url=${encodeURIComponent(targetUrl)}`);
+            let effectiveQualityId = quality.id;
+            let res = await fetch(`${getApiBaseUrl()}/api/proxy?url=${encodeURIComponent(targetUrl)}`);
             if (!res.ok && quality.id !== 'hq') {
                 // Fallback to hqdefault if maxres/sd is unavailable for older videos
-                res = await fetch(`/api/proxy?url=${encodeURIComponent(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`)}`);
+                res = await fetch(`${getApiBaseUrl()}/api/proxy?url=${encodeURIComponent(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`)}`);
+                effectiveQualityId = 'hq';
                 toast.info(`${quality.label} wasn't available for this video — downloaded HQ instead.`);
             }
             if (!res.ok) {
@@ -142,7 +150,7 @@ export const YouTubeToolsView: FC<YouTubeToolsViewProps> = ({ onSwitchPlatform }
             try {
                 const mode = await exportOrShareFile({
                     fileUrl: blobUrl,
-                    filename: `youtube-thumbnail-${videoId}-${quality.id}.jpg`,
+                    filename: `youtube-thumbnail-${videoId}-${effectiveQualityId}.jpg`,
                     mimeType: 'image/jpeg',
                     dialogTitle: 'Save or Share YouTube Thumbnail',
                 });
@@ -256,7 +264,7 @@ Return ONLY valid JSON with this exact schema:
                 width: '100%',
                 maxWidth: '1120px',
                 margin: '0 auto',
-                padding: '28px 24px 60px',
+                padding: '28px 24px calc(116px + env(safe-area-inset-bottom, 0px))',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '22px',

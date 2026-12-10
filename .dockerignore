@@ -70,4 +70,8 @@ android
 assets
 .env.mobile
 
+# Sensitive cookie exports (mount read-only at runtime instead)
+cookies.txt
+*.cookies.txt
+
 

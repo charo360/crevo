@@ -1,5 +1,5 @@
 import React, { FC, useState, useRef, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Platform } from '../../types';
 import { PLATFORM_CONFIGS, PLATFORM_ORDER } from '../../constants';
 import { useAuth } from '../../contexts/AuthContext';
@@ -11,9 +11,10 @@ interface HeaderProps {
     onSidebarToggle?: () => void;
     isSidebarOpen?: boolean;
     onOpenLaunchPack?: () => void;
+    homePath?: string;
 }
 
-export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarToggle, isSidebarOpen, onOpenLaunchPack }) => {
+export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarToggle, isSidebarOpen, onOpenLaunchPack, homePath }) => {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [moreMenuOpen, setMoreMenuOpen] = useState(false);
     const [moreMenuPos, setMoreMenuPos] = useState({ top: 0, left: 0 });
@@ -25,6 +26,8 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
     const buttonRef = useRef<HTMLButtonElement>(null);
     const { user, signOut } = useAuth();
     const navigate = useNavigate();
+    const { pathname } = useLocation();
+    const inShell = pathname.startsWith('/app');
     const currentPlatform = PLATFORM_CONFIGS[platform];
 
     const primaryPlatforms: Platform[] = ['youtube_improve', 'youtube', 'daily_post', 'resize', 'youtube_tools', 'repurpose'];
@@ -123,10 +126,10 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                 <div className="header-left">
                     {/* Home Link (stays inside Studio in native app / PWA) */}
                     <Link 
-                        to={isAppShellMode() ? '/dashboard' : '/?home=1'} 
+                        to={homePath || (isAppShellMode() ? '/dashboard' : '/?home=1')} 
                         className="header-home-link"
-                        title={isAppShellMode() ? 'Studio Home' : 'Go to Home'}
-                        aria-label={isAppShellMode() ? 'Studio Home' : 'Go to Home'}
+                        title={homePath ? 'Back to Today' : isAppShellMode() ? 'Studio Home' : 'Go to Home'}
+                        aria-label={homePath ? 'Back to Today' : isAppShellMode() ? 'Studio Home' : 'Go to Home'}
                     >
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
@@ -466,7 +469,7 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                                         </Link>
                                     )}
                                     <Link
-                                        to="/dashboard/library"
+                                        to={inShell ? '/app/library' : '/dashboard/library'}
                                         className="user-menu-item-link"
                                         onClick={() => setUserMenuOpen(false)}
                                         style={{
@@ -499,7 +502,7 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                                         <span>My Library (7-Day)</span>
                                     </Link>
                                     <Link
-                                        to="/dashboard/brand-kit"
+                                        to={inShell ? '/app/brand' : '/dashboard/brand-kit'}
                                         className="user-menu-item-link"
                                         onClick={() => setUserMenuOpen(false)}
                                         style={{
@@ -530,7 +533,7 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                                         <span>My Face &amp; Brand Kit</span>
                                     </Link>
                                     <Link
-                                        to="/dashboard/credits"
+                                        to={inShell ? '/app/credits' : '/dashboard/credits'}
                                         className="user-menu-item-link"
                                         onClick={() => {
                                             console.log('Credits clicked');
@@ -568,7 +571,7 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                                     </Link>
 
                                     <Link
-                                        to="/affiliates"
+                                        to={inShell ? '/app/affiliates' : '/affiliates'}
                                         className="user-menu-item-link"
                                         onClick={() => setUserMenuOpen(false)}
                                         style={{
@@ -599,7 +602,7 @@ export const Header: FC<HeaderProps> = ({ platform, onPlatformChange, onSidebarT
                                     </Link>
                                     
                                     <Link
-                                        to="/profile"
+                                        to={inShell ? '/app/account' : '/profile'}
                                         className="user-menu-item-link"
                                         onClick={() => {
                                             console.log('Profile clicked');

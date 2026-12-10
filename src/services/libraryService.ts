@@ -15,6 +15,7 @@ export interface LibraryItem {
     expires_at: string;
     days_left: number;
     file_url: string;
+    edit_state?: Record<string, any> | null;
 }
 
 export async function saveImageToLibrary(params: {
@@ -23,6 +24,8 @@ export async function saveImageToLibrary(params: {
     title?: string;
     platform?: string;
     aspectRatio?: string;
+    editState?: Record<string, any>;
+    replaceId?: string;
 }): Promise<{ id: string; file_url: string } | null> {
     const token = getAuthToken();
     if (!token || !params.dataUrl?.startsWith('data:image/')) return null;
@@ -37,6 +40,23 @@ export async function saveImageToLibrary(params: {
         return null;
     } catch (err) {
         console.warn('Background library image save skipped:', err);
+        return null;
+    }
+}
+
+export async function fetchLibraryFileAsDataUrl(fileUrl: string): Promise<string | null> {
+    try {
+        const res = await fetch(getAuthedLibraryFileUrl(fileUrl));
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        return await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(blob);
+        }).then((dataUrl) => dataUrl || null);
+    } catch (err) {
+        console.warn('Could not load library file:', err);
         return null;
     }
 }

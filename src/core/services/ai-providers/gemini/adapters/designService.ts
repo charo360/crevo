@@ -17,6 +17,43 @@ interface ImprovementPlan {
     variationPlans: Array<{ label: string; hookText?: string; instructions: string }>;
 }
 
+// The image models only emit standard ratios, so a 1.91:1 X card comes back as
+// 16:9. X crops it when displaying the card; deliver that same crop up front so
+// the saved file matches what people actually see.
+async function centerCropToTwitterCard(
+    base64: string,
+    mimeType: string
+): Promise<{ base64: string; mimeType: string }> {
+    const targetRatio = 1.91;
+    try {
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
+        const { width, height } = bitmap;
+        const currentRatio = width / height;
+        let cropW = width;
+        let cropH = height;
+        if (currentRatio > targetRatio) {
+            cropW = Math.round(height * targetRatio);
+        } else {
+            cropH = Math.round(width / targetRatio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = cropW;
+        canvas.height = cropH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('canvas unavailable');
+        ctx.drawImage(bitmap, Math.round((width - cropW) / 2), Math.round((height - cropH) / 2), cropW, cropH, 0, 0, cropW, cropH);
+        bitmap.close?.();
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+        return { base64: dataUrl.split(',')[1] || base64, mimeType: 'image/jpeg' };
+    } catch {
+        // Canvas unavailable — ship the 16:9 render rather than failing.
+        return { base64, mimeType };
+    }
+}
+
 const DEFAULT_IMPROVE_PLANS: Array<{ label: string; hookText?: string; instructions: string }> = [
     {
         label: 'Clean Upgrade',
@@ -293,7 +330,8 @@ export const generateDesign = async (
     currentText: TextState,
     improveMode: ImproveMode = 'improve',
     referenceThumbnail: ImageAsset | null = null,
-    customAspectRatio?: string
+    customAspectRatio?: string,
+    onProgress?: (step: number) => void
 ): Promise<DesignResult[]> => {
     return performanceMonitor.measureFunction('generateDesign', async () => {
         let finalPrompt = '';
@@ -307,9 +345,15 @@ export const generateDesign = async (
                 Object.values(PLATFORM_CONFIGS)[0];
             const effectiveAspectRatio = customAspectRatio || platformConfig?.aspectRatio || '4:5';
             const originalYouTubeThumbnail = images.find(img => img.id.startsWith('yt_'));
-            // fal edit models accept at most 5 images: reserve slots for the style reference and logo so they are never silently dropped
-            const maxPersonPhotos = Math.max(1, 5 - (referenceThumbnail ? 1 : 0) - (logo?.base64 ? 1 : 0));
-            const userImages = images.filter(img => !img.id.startsWith('yt_')).slice(0, maxPersonPhotos);
+            // fal edit models accept at most 5 images: reserve slots for the style reference and logo so they are never silently dropped.
+            // Product photos (business brand kit) share the user budget with person photos; at most 2 products, and always keep 1 slot for a person.
+            const reservedSlots = (referenceThumbnail ? 1 : 0) + (logo?.base64 ? 1 : 0);
+            const availableUserSlots = Math.max(1, 5 - reservedSlots);
+            const productImagesAll = images.filter(img => img.productId && !img.id.startsWith('yt_'));
+            const productImages = productImagesAll.slice(0, Math.min(2, Math.max(0, availableUserSlots - 1)));
+            const maxPersonPhotos = Math.max(1, availableUserSlots - productImages.length);
+            const personImages = images.filter(img => !img.id.startsWith('yt_') && !img.productId).slice(0, maxPersonPhotos);
+            const userImages = [...personImages, ...productImages];
 
             const allImageParts: Part[] = [];
 
@@ -353,9 +397,18 @@ export const generateDesign = async (
             // ALWAYS place the user's REAL subject / character photos FIRST so the image model anchors 100% of identity, face, gender & body on them!
             const namedGroups = new Map<string, { name: string; photos: ImageAsset[] }>();
             const unnamedImages: ImageAsset[] = [];
+            const productGroups = new Map<string, { name: string; photos: ImageAsset[] }>();
             optimizedImages.forEach((img) => {
                 const name = img.characterName?.trim();
-                if (name) {
+                if (img.productId) {
+                    const key = img.productId;
+                    const existing = productGroups.get(key);
+                    if (existing) {
+                        existing.photos.push(img);
+                    } else {
+                        productGroups.set(key, { name: img.productName?.trim() || 'Product', photos: [img] });
+                    }
+                } else if (name) {
                     const key = (img.characterId || name).toLowerCase();
                     const existing = namedGroups.get(key);
                     if (existing) {
@@ -393,6 +446,22 @@ export const generateDesign = async (
                 allImageParts.push({ inlineData: { data: img.base64, mimeType: img.mimeType } });
             });
 
+            let productGroupIdx = 0;
+            productGroups.forEach(({ name, photos }) => {
+                productGroupIdx += 1;
+                const priceText = photos[0]?.productPrice?.trim();
+                const descText = photos[0]?.productDescription?.trim();
+                const details = [priceText ? `listed price ${priceText}` : '', descText ? `description: ${descText}` : '']
+                    .filter(Boolean)
+                    .join('; ');
+                allImageParts.push({
+                    text: `PRODUCT REFERENCE #${productGroupIdx} — "${name}"${details ? ` (${details})` : ''}: The user is selling this exact real product. The final image MUST feature this exact item — reproduce its real shape, packaging, label text, materials, colors and proportions faithfully so a customer would recognize the genuine product. Do NOT invent or alter any text/claims on the packaging, do NOT swap in a different product, and do NOT replace it with a generic lookalike. Place it naturally in the scene (in-hand, on a surface, or as a styled hero shot) without looking pasted in:`,
+                });
+                photos.forEach((p) => {
+                    allImageParts.push({ inlineData: { data: p.base64, mimeType: p.mimeType } });
+                });
+            });
+
             if (referenceThumbnail) {
                 let optimizedRef = referenceThumbnail;
                 try {
@@ -421,6 +490,12 @@ export const generateDesign = async (
             const namedCharactersDirective =
                 namedCharacterSummary.length > 0
                     ? `\n\n[NAMED CHARACTERS PROVIDED — 100% REAL FACE & BODY IDENTITY LOCK]\nThe user attached labeled reference photos for: ${namedCharacterSummary.join(', ')}. Each character's reference photos show the SAME real person from multiple angles. Reproduce their exact real face AND exact real body build with photographic fidelity so anyone who knows them in real life immediately recognizes them as 100% real—zero face drift, zero body morphing, and never blend or swap faces between characters.`
+                    : '';
+            const productDirective =
+                productGroups.size > 0
+                    ? `\n\n[PRODUCTS PROVIDED — REAL MERCHANDISE, EXACT FIDELITY]\nThe user attached reference photos of real products they sell: ${Array.from(productGroups.values())
+                          .map(({ name }) => `"${name}"`)
+                          .join(', ')}. Treat each product reference as the authoritative source for that item's exact appearance — same physical item, same label, same colors, same branding. Never invent reviews, certifications, discounts or claims, and never add text that is not visible on the actual product.`
                     : '';
 
 
@@ -699,6 +774,7 @@ ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos,
             2.  **100% REAL CAMERA PHOTOGRAPH (ZERO "AI LOOK"):** Act as an elite real-world editorial & lifestyle photographer shooting on a full-frame mirrorless camera (35mm/50mm/85mm prime lens, f/1.8–f/2.8). The final image MUST look indistinguishable from a real photograph taken on location — genuine skin pores and micro-texture, natural hair strands, authentic real-world lighting, subtle natural lens depth-of-field, realistic clothing drape, and natural color science. STRICTLY FORBIDDEN: waxy/airbrushed plastic skin, fake HDR glow, CGI gloss, synthetic neon outlines, or stiff stock-photo poses.
             3.  **NATURAL POSE, CONFIDENCE & SWAG:** Direct the subject in a natural, confident, candid real-life pose and camera angle appropriate for the scene (relaxed shoulders, authentic body language, natural eye contact or candid off-camera gaze — like a friend or pro photographer captured them in the moment).
             4.  **TEXT & GRAPHIC DESIGN RULE:** ${textDesignRule}
+            5.  **FULL-LENGTH FRAMING DISCIPLINE:** Compose the subject deliberately — NEVER crop a person awkwardly at the ankles, shins, knees, or any mid-limb point. If the described pose shows the legs (standing, walking, sitting, squatting), fit the ENTIRE body inside the frame with BOTH feet/shoes fully visible and a small clean margin below the shoes. If a tighter portrait is intended instead, crop cleanly at mid-thigh or waist — the legs must never end abruptly inside the frame.
             [END OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
 
             ---
@@ -708,14 +784,19 @@ ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos,
             ${hasBrandColors ? `- **Subtle Brand Color Harmony:** Gently harmonize wardrobe/environment accents with Primary ${colors.primary}, Secondary ${colors.secondary}, Accent ${colors.accent} while keeping skin tones and lighting 100% realistic and photographic.` : '- **Color Science:** 100% true-to-life natural photographic colors — do NOT apply artificial brand tints or color overlays.'}
             - **Subject Fidelity:** If person/character reference photos are attached, reproduce 100% of their exact real face AND exact real body build with total photographic authenticity so friends and followers immediately recognize them as real.
 
-            **Final Check:** Would a friend scrolling Instagram or Facebook believe a real photographer took this picture today? If anything looks CGI, plastic, or overly processed, make it more natural and candid.
+            **Final Check:** Would a friend scrolling Instagram or Facebook believe a real photographer took this picture today? If anything looks CGI, plastic, or overly processed, make it more natural and candid. Are the subject's feet and shoes fully visible whenever the pose is full-length, with no limbs chopped at the frame edges?
         `;
                 }
             } else {
                 // Fallback for other platforms (e.g. Twitter Card)
+                const promptAspectRatio = platformConfig.aspectRatio === '1.91:1' ? '16:9' : platformConfig.aspectRatio;
+                const twitterSafeBandNote =
+                    platformConfig.aspectRatio === '1.91:1'
+                        ? ' Render a full 16:9 image but keep the subject, headline and logo inside a centered 1.91:1 safe band so nothing important is cropped when X displays it as a card.'
+                        : '';
                 finalPrompt = `
             [START OF ABSOLUTE, NON-NEGOTIABLE TECHNICAL REQUIREMENTS]
-            1.  **OUTPUT ASPECT RATIO:** The generated image's aspect ratio MUST BE EXACTLY ${platformConfig.aspectRatio}. This is the single most important rule. Failure to produce a ${platformConfig.aspectRatio} image means the entire task has failed.
+            1.  **OUTPUT ASPECT RATIO:** The generated image's aspect ratio MUST BE EXACTLY ${promptAspectRatio}. This is the single most important rule. Failure to produce a ${promptAspectRatio} image means the entire task has failed.${twitterSafeBandNote}
             2.  **TEXT RENDERING:** All text from the Creative Brief (Headline, Subheadline) MUST be rendered directly and cleanly onto the final image.
             [END OF ABSOLUTE, NON-NEGOTIABLE TECHNICAL REQUIREMENTS]
 
@@ -734,7 +815,7 @@ ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos,
             - **Color Palette:** Primary: ${colors.primary}, Secondary: ${colors.secondary}, Accent: ${colors.accent}, Background: ${colors.background}.
             - **Visual Drama:** ${preferences.drama} out of 5.
             
-            **Final Check:** Before outputting, verify again that the aspect ratio is exactly ${platformConfig.aspectRatio}.
+            **Final Check:** Before outputting, verify again that the aspect ratio is exactly ${promptAspectRatio}.
         `;
             }
             
@@ -875,8 +956,10 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                 const isRetouchDirect =
                     platform === 'daily_post' && Boolean(currentText.body && currentText.body.startsWith('[RETOUCH_MY_PHOTO]'));
                 const variationPrompt = isRetouchDirect
-                    ? `${finalPrompt}${outfitDirective}${logoIntegrationDirective}`
-                    : `${finalPrompt}${referenceBlueprintDirective}${namedCharactersDirective}${outfitDirective}${logoIntegrationDirective}${designerLikenessDirective}${aspectOverrideDirective}\n\n${variationDirective}`;
+                    ? // Outfit styling must never leak into retouch: it restyles the user's own clothes
+                      // while the retouch prompt and quality audit both require the original outfit.
+                      `${finalPrompt}${logoIntegrationDirective}`
+                    : `${finalPrompt}${referenceBlueprintDirective}${namedCharactersDirective}${productDirective}${outfitDirective}${logoIntegrationDirective}${designerLikenessDirective}${aspectOverrideDirective}\n\n${variationDirective}`;
 
                 const imageConfig = {
                     responseModalities: [Modality.IMAGE],
@@ -930,39 +1013,58 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
 
                 let response = await generateOnce(variationPrompt);
 
-                // Pre-delivery Vision Quality & Face-Likeness Audit for Thumbnail Studio modes (Daily Post runs its own dedicated audit)
-                if (platform !== 'daily_post' && optimizedImages.length > 0) {
+                // Pre-delivery Vision Quality & Face-Likeness / Typo Audit for Thumbnail Studio modes (Daily Post runs its own dedicated audit)
+                // Audit whenever identity can drift (reference photo/source thumbnail) or rendered text can be misspelled.
+                const auditReference = optimizedImages[0] || originalYouTubeThumbnail || null;
+                const auditReferenceIsOriginalThumbnail = optimizedImages.length === 0 && Boolean(originalYouTubeThumbnail);
+                const expectedText = (variationHookText || currentText.headline || '').trim();
+                if (platform !== 'daily_post' && (auditReference?.base64 || expectedText)) {
                     try {
                         const genPart = response?.candidates?.[0]?.content?.parts?.find((p: any) => p?.inlineData?.data);
-                        const primarySubject = optimizedImages[0];
-                        if (genPart?.inlineData?.data && primarySubject?.base64) {
-                            const expectedText = (variationHookText || currentText.headline || '').trim();
-                            const auditRes = await ai.models.generateContent({
-                                model: getModelWithFallback('TEXT', false),
-                                contents: {
-                                    parts: [
-                                        { text: 'IMAGE A — REAL PERSON REFERENCE PHOTO (Ground Truth Identity):' },
-                                        { inlineData: { data: primarySubject.base64, mimeType: primarySubject.mimeType } },
-                                        { text: 'IMAGE B — GENERATED THUMBNAIL TO AUDIT:' },
-                                        {
-                                            inlineData: {
-                                                data: genPart.inlineData.data,
-                                                mimeType: genPart.inlineData.mimeType || 'image/png',
-                                            },
-                                        },
-                                        {
-                                            text: `Audit IMAGE B before showing it to the user.
-Check these 3 critical gates:
-1. Face & Body Match: Does the person in IMAGE B unmistakably look like the EXACT same real person from IMAGE A (same face, eyes, skin tone, hair, gender, body build — NOT a different person or plastic AI face)?
-2. Anatomy & Quality: No warped hands/eyes or glaring AI artifacts.
-3. Text Accuracy: ${expectedText ? `If text is rendered, "${expectedText}" must be spelled cleanly without gibberish.` : 'No random gibberish words.'}
+                        if (genPart?.inlineData?.data) {
+                            const auditParts: Part[] = [];
+                            if (auditReference?.base64) {
+                                auditParts.push({
+                                    text: auditReferenceIsOriginalThumbnail
+                                        ? 'IMAGE A — ORIGINAL THUMBNAIL (ground-truth identity, subject and branding):'
+                                        : 'IMAGE A — REAL PERSON REFERENCE PHOTO (Ground Truth Identity):',
+                                });
+                                auditParts.push({
+                                    inlineData: { data: auditReference.base64, mimeType: auditReference.mimeType },
+                                });
+                            }
+                            auditParts.push({ text: 'IMAGE B — GENERATED THUMBNAIL TO AUDIT:' });
+                            auditParts.push({
+                                inlineData: {
+                                    data: genPart.inlineData.data,
+                                    mimeType: genPart.inlineData.mimeType || 'image/png',
+                                },
+                            });
+                            auditParts.push({
+                                text: `Audit IMAGE B before showing it to the user.
+Check these critical gates:
+1. ${
+                                    auditReference
+                                        ? auditReferenceIsOriginalThumbnail
+                                            ? 'Subject Continuity: the person in IMAGE B must unmistakably be the SAME person as IMAGE A (same face, skin tone, hair, gender, body build) — improved, not replaced by a different person or a plastic AI face.'
+                                            : 'Face & Body Match: Does the person in IMAGE B unmistakably look like the EXACT same real person from IMAGE A (same face, eyes, skin tone, hair, gender, body build — NOT a different person or plastic AI face)?'
+                                        : 'Anatomy & Realism: natural human anatomy, no warped hands/faces, no plastic AI look.'
+                                }
+2. Anatomy & Quality: no warped hands/eyes, no stray limbs or melted objects, no garbled pseudo-text anywhere.
+3. Text Accuracy: ${
+                                    expectedText
+                                        ? `The rendered headline must read exactly "${expectedText}" — spelled 100% correctly, cleanly placed, fully inside the frame and NOT covering the subject's face. FAIL on any typo, extra/missing letter, duplicated word, or unreadable lettering.`
+                                        : 'No random gibberish words anywhere.'
+                                }
 
-Only fail (passed: false) if there is a clear, noticeable identity drift or glaring defect.
+Only fail (passed: false) if there is a clear, noticeable identity drift, misrendered headline or glaring defect.
 Return STRICT JSON only (no markdown fences):
 {"passed":true,"fixInstructions":""} or {"passed":false,"fixInstructions":"1-2 concrete sentences telling the image generator exactly what to fix"}`,
-                                        },
-                                    ],
-                                },
+                            });
+                            onProgress?.(1);
+                            const auditRes = await ai.models.generateContent({
+                                model: getModelWithFallback('TEXT', false),
+                                contents: { parts: auditParts },
                             });
                             const rawAudit =
                                 auditRes?.candidates?.[0]?.content?.parts
@@ -988,6 +1090,7 @@ Return STRICT JSON only (no markdown fences):
             };
 
             // True concurrency-limited batching + Promise.allSettled so successful variations aren't lost
+            onProgress?.(0);
             for (let i = 0; i < variationCount; i += MAX_CONCURRENT) {
                 const batchIndices: number[] = [];
                 for (let j = i; j < Math.min(i + MAX_CONCURRENT, variationCount); j++) {
@@ -1010,17 +1113,21 @@ Return STRICT JSON only (no markdown fences):
 
             const results: DesignResult[] = [];
             const resultLabels: string[] = [];
+            const deliverAsTwitterCard = platformConfig.aspectRatio === '1.91:1';
             for (const { response, label, hookText } of responses) {
                 const candidate = response.candidates?.[0];
                 if (candidate?.content?.parts) {
                     for (const part of candidate.content.parts) {
                         if (part.inlineData && part.inlineData.mimeType.startsWith('image/')) {
+                            const delivered = deliverAsTwitterCard
+                                ? await centerCropToTwitterCard(part.inlineData.data, part.inlineData.mimeType)
+                                : { base64: part.inlineData.data, mimeType: part.inlineData.mimeType };
                             results.push({
                                 image: {
                                     id: `gen_${Date.now()}_${results.length}`,
-                                    base64: part.inlineData.data,
-                                    mimeType: part.inlineData.mimeType,
-                                    url: `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`
+                                    base64: delivered.base64,
+                                    mimeType: delivered.mimeType,
+                                    url: `data:${delivered.mimeType};base64,${delivered.base64}`
                                 },
                                 ...(hookText ? { suggestedHeadline: hookText } : {}),
                             });
@@ -1036,6 +1143,7 @@ Return STRICT JSON only (no markdown fences):
             }
 
             // Score each generated thumbnail for CTR readability, contrast, and curiosity
+            onProgress?.(2);
             const scoredResults = await scoreGeneratedThumbnails(
                 ai,
                 results,
@@ -1043,6 +1151,42 @@ Return STRICT JSON only (no markdown fences):
                 platform,
                 improvementPlan?.originalScore
             );
+
+            // CTR rescue pass: a single delivered design that scored poorly gets ONE corrective variation;
+            // we keep whichever scores higher so a weak result never ships as the only option.
+            const soloScore = scoredResults.length === 1 ? scoredResults[0]?.score?.overall : undefined;
+            if (platform !== 'daily_post' && typeof soloScore === 'number' && soloScore < 60) {
+                try {
+                    const rescue = await runVariation(variationCount);
+                    const rescueParts = rescue.response?.candidates?.[0]?.content?.parts || [];
+                    const rescuePart = rescueParts.find((p: any) => p?.inlineData?.mimeType?.startsWith('image/'));
+                    if (rescuePart?.inlineData?.data) {
+                        const rescueResult: DesignResult = {
+                            image: {
+                                id: `gen_rescue_${Date.now()}`,
+                                base64: rescuePart.inlineData.data,
+                                mimeType: rescuePart.inlineData.mimeType,
+                                url: `data:${rescuePart.inlineData.mimeType};base64,${rescuePart.inlineData.data}`,
+                            },
+                            ...(rescue.hookText ? { suggestedHeadline: rescue.hookText } : {}),
+                        };
+                        const rescored = await scoreGeneratedThumbnails(
+                            ai,
+                            [scoredResults[0], rescueResult],
+                            ['Original', 'CTR repair'],
+                            platform,
+                            improvementPlan?.originalScore
+                        );
+                        const best = rescored.reduce(
+                            (a, b) => ((b.score?.overall ?? 0) > (a.score?.overall ?? 0) ? b : a),
+                            rescored[0]
+                        );
+                        return [best];
+                    }
+                } catch (rescueErr) {
+                    console.warn('Low-CTR rescue pass skipped:', rescueErr);
+                }
+            }
 
             return scoredResults;
         } catch (error: any) {
@@ -1094,11 +1238,11 @@ export const adaptImageForPlatform = async (
             **Final Check:** Before outputting, verify again that the aspect ratio is exactly ${targetConfig.aspectRatio}.
         `;
 
-            const response = await callWithFallback(
-                // Primary: Try Gemini 3 Pro first
-                () => retryWithBackoff(
+            const primaryAdaptModel = getModelWithFallback('IMAGE', false);
+            const callAdaptPrimary = () =>
+                retryWithBackoff(
                     () => ai.models.generateContent({
-                        model: getModelWithFallback('IMAGE', false),
+                        model: primaryAdaptModel,
                         contents: { parts: [
                             { inlineData: { data: optimizedImage.base64, mimeType: optimizedImage.mimeType } },
                             { text: prompt }
@@ -1115,30 +1259,36 @@ export const adaptImageForPlatform = async (
                             return error.status === 429 || (error.status >= 500 && error.status < 600);
                         },
                     }
-                ),
-                // Fallback: Use Gemini 2.5 Flash if primary fails
-                () => retryWithBackoff(
-                    () => ai.models.generateContent({
-                        model: getModelWithFallback('IMAGE', true),
-                        contents: { parts: [
-                            { inlineData: { data: optimizedImage.base64, mimeType: optimizedImage.mimeType } },
-                            { text: prompt }
-                        ]},
-                        config: {
-                            responseModalities: [Modality.IMAGE],
-                            aspectRatio: targetConfig.aspectRatio,
-                        } as any,
-                    }),
-                    {
-                        maxRetries: 2,
-                        initialDelayMs: 2000,
-                        retryableErrors: (error: any) => {
-                            return error.status === 429 || (error.status >= 500 && error.status < 600);
-                        },
-                    }
-                ),
-                'Failed to adapt design'
-            );
+                );
+            // fal:* models already fall back server-side; a client fallback here
+            // would run a second (billed) generation on top of the server's chain.
+            const response = primaryAdaptModel.startsWith('fal:')
+                ? await callAdaptPrimary()
+                : await callWithFallback(
+                      callAdaptPrimary,
+                      // Fallback: Use Gemini 2.5 Flash if primary fails
+                      () => retryWithBackoff(
+                          () => ai.models.generateContent({
+                              model: getModelWithFallback('IMAGE', true),
+                              contents: { parts: [
+                                  { inlineData: { data: optimizedImage.base64, mimeType: optimizedImage.mimeType } },
+                                  { text: prompt }
+                              ]},
+                              config: {
+                                  responseModalities: [Modality.IMAGE],
+                                  aspectRatio: targetConfig.aspectRatio,
+                              } as any,
+                          }),
+                          {
+                              maxRetries: 2,
+                              initialDelayMs: 2000,
+                              retryableErrors: (error: any) => {
+                                  return error.status === 429 || (error.status >= 500 && error.status < 600);
+                              },
+                          }
+                      ),
+                      'Failed to adapt design'
+                  );
 
             const results: DesignResult[] = [];
             if (response.candidates?.[0]?.content?.parts) {
@@ -1172,7 +1322,8 @@ export const adaptImageForPlatform = async (
 export const resizeThumbnailForSize = async (
     ai: GoogleGenAI,
     sourceImage: ImageAsset,
-    option: ResizeOption
+    option: ResizeOption,
+    onProgress?: (step: number) => void
 ): Promise<DesignResult> => {
     return performanceMonitor.measureFunction('resizeThumbnailForSize', async () => {
         try {
@@ -1192,23 +1343,19 @@ Rules:
 2. SMART RECOMPOSITION: Reframe and naturally extend the background and reposition the text cleanly so nothing is awkwardly cropped or cut off in the new shape.
 3. CLEAN OUTPUT: Never draw any aspect ratio numbers, dimensions, timestamps, or UI overlays anywhere on the image.`;
 
-            const parts: Part[] = [
-                { inlineData: { data: optimizedImage.base64, mimeType: optimizedImage.mimeType } },
-                { text: prompt },
-            ];
-
             const imageConfig = {
                 responseModalities: [Modality.IMAGE],
                 aspectRatio: option.aspectRatio,
             };
 
-            const response = await callWithFallback(
-                () =>
+            const primaryResizeModel = getModelWithFallback('IMAGE', false);
+            const runResize = (promptText: string) => {
+                const callPrimary = () =>
                     retryWithBackoff(
                         () =>
                             ai.models.generateContent({
-                                model: getModelWithFallback('IMAGE', false),
-                                contents: { parts },
+                                model: primaryResizeModel,
+                                contents: { parts: [{ inlineData: { data: optimizedImage.base64, mimeType: optimizedImage.mimeType } }, { text: promptText }] },
                                 config: imageConfig as any,
                             }),
                         {
@@ -1217,44 +1364,100 @@ Rules:
                             retryableErrors: (error: any) =>
                                 error.status === 429 || (error.status >= 500 && error.status < 600),
                         }
-                    ),
-                () =>
-                    retryWithBackoff(
-                        () =>
-                            ai.models.generateContent({
-                                model: getModelWithFallback('IMAGE', true),
-                                contents: { parts },
-                                config: imageConfig as any,
-                            }),
-                        {
-                            maxRetries: 2,
-                            initialDelayMs: 2000,
-                            retryableErrors: (error: any) =>
-                                error.status === 429 || (error.status >= 500 && error.status < 600),
-                        }
-                    ),
-                'Failed to resize thumbnail'
-            );
+                    );
+                // fal:* models already chain fallbacks server-side; skip the client one.
+                if (primaryResizeModel.startsWith('fal:')) return callPrimary();
+                return callWithFallback(
+                    callPrimary,
+                    () =>
+                        retryWithBackoff(
+                            () =>
+                                ai.models.generateContent({
+                                    model: getModelWithFallback('IMAGE', true),
+                                    contents: { parts: [{ inlineData: { data: optimizedImage.base64, mimeType: optimizedImage.mimeType } }, { text: promptText }] },
+                                    config: imageConfig as any,
+                                }),
+                            {
+                                maxRetries: 2,
+                                initialDelayMs: 2000,
+                                retryableErrors: (error: any) =>
+                                    error.status === 429 || (error.status >= 500 && error.status < 600),
+                            }
+                        ),
+                    'Failed to resize thumbnail'
+                );
+            };
 
-            if (response.candidates?.[0]?.content?.parts) {
-                for (const part of response.candidates[0].content.parts) {
-                    if (part.inlineData && part.inlineData.mimeType.startsWith('image/')) {
-                        const base64 = part.inlineData.data;
-                        const mimeType = part.inlineData.mimeType;
-                        return {
-                            image: {
-                                id: `resized_${option.id}_${Date.now()}`,
-                                base64,
-                                mimeType,
-                                url: `data:${mimeType};base64,${base64}`,
-                            },
-                            description: `Resized · ${option.label}`,
-                        };
+            const extractImage = (resp: any): { base64: string; mimeType: string } | null => {
+                const respParts = resp?.candidates?.[0]?.content?.parts;
+                if (!Array.isArray(respParts)) return null;
+                for (const part of respParts) {
+                    if (part.inlineData && part.inlineData.mimeType?.startsWith('image/')) {
+                        return { base64: part.inlineData.data, mimeType: part.inlineData.mimeType };
                     }
                 }
+                return null;
+            };
+
+            onProgress?.(0);
+            const response = await runResize(prompt);
+            let output = extractImage(response);
+            if (!output) {
+                throw new Error('Resize failed to return an image.');
             }
 
-            throw new Error('Resize failed to return an image.');
+            // Pre-delivery vision audit: the resize must preserve content & text and never distort the subject
+            try {
+                onProgress?.(1);
+                const auditRes = await ai.models.generateContent({
+                    model: getModelWithFallback('TEXT', false),
+                    contents: {
+                        parts: [
+                            { text: 'IMAGE A — ORIGINAL IMAGE (ground-truth content, design and text):' },
+                            { inlineData: { data: optimizedImage.base64, mimeType: optimizedImage.mimeType } },
+                            { text: 'IMAGE B — AI-RESIZED / RECOMPOSED OUTPUT TO AUDIT:' },
+                            { inlineData: { data: output.base64, mimeType: output.mimeType } },
+                            {
+                                text: `Audit IMAGE B before delivering it to the user.
+Check these critical gates:
+1. Content Preservation: the SAME people (exact faces), clothing, colors and design as IMAGE A — no new invented people or elements.
+2. Text Integrity: every headline/word visible in IMAGE A appears in IMAGE B with EXACT spelling — no typos, missing/duplicated words, or gibberish; no aspect-ratio numbers, timestamps or UI overlays anywhere.
+3. Recompose Quality: no stretched/squashed proportions, no melted or warped faces/hands, nothing awkwardly chopped at the frame edges (a deliberate clean crop is acceptable).
+
+Only fail (passed: false) if there is a clear, noticeable defect.
+Return STRICT JSON only (no markdown fences):
+{"passed":true,"fixInstructions":""} or {"passed":false,"fixInstructions":"1-2 concrete sentences telling the image generator exactly what to fix"}`,
+                            },
+                        ],
+                    },
+                });
+                const rawAudit =
+                    auditRes?.candidates?.[0]?.content?.parts
+                        ?.map((p: any) => p?.text || '')
+                        .join('\n')
+                        .trim() || '';
+                const cleanedAudit = rawAudit.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+                const parsedAudit = JSON.parse(cleanedAudit);
+                if (parsedAudit?.passed === false && parsedAudit?.fixInstructions) {
+                    const retried = await runResize(
+                        `${prompt}\n\n[MANDATORY RESIZE QUALITY FIX — CORRECT THESE ISSUES]: ${String(parsedAudit.fixInstructions).trim()}`
+                    );
+                    const retriedOutput = extractImage(retried);
+                    if (retriedOutput) output = retriedOutput;
+                }
+            } catch (auditErr) {
+                console.warn('Resize pre-delivery audit skipped:', auditErr);
+            }
+
+            return {
+                image: {
+                    id: `resized_${option.id}_${Date.now()}`,
+                    base64: output.base64,
+                    mimeType: output.mimeType,
+                    url: `data:${output.mimeType};base64,${output.base64}`,
+                },
+                description: `Resized · ${option.label}`,
+            };
         } catch (error: any) {
             errorTracker.trackAiError('resizeThumbnailForSize', error, option.label);
             throw error;

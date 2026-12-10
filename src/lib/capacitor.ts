@@ -15,10 +15,21 @@ const NATIVE_AUTH_TOKEN_STORAGE_KEY = 'crevo.pendingNativeAuthToken';
 export async function openNativeGoogleSignIn(referralCode?: string | null): Promise<void> {
     const baseUrl = getApiBaseUrl() || DEFAULT_NATIVE_API_URL;
     const qs = referralCode ? `?ref=${encodeURIComponent(referralCode)}` : '';
-    await Browser.open({
-        url: `${baseUrl}/api/auth/google/mobile-start${qs}`,
-        presentationStyle: 'popover',
-    });
+    const targetUrl = `${baseUrl}/api/auth/google/mobile-start${qs}`;
+    if (Capacitor.isPluginAvailable('Browser')) {
+        await Browser.open({
+            url: targetUrl,
+            presentationStyle: 'popover',
+        });
+        return;
+    }
+    if (Capacitor.getPlatform() === 'android' && /^https?:\/\//i.test(targetUrl)) {
+        const stripped = targetUrl.replace(/^https?:\/\//i, '');
+        const scheme = targetUrl.toLowerCase().startsWith('http://') ? 'http' : 'https';
+        window.location.href = `intent://${stripped}#Intent;scheme=${scheme};action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end`;
+        return;
+    }
+    window.location.href = targetUrl;
 }
 
 export function consumePendingNativeAuthToken(): { token: string; isNewUser: boolean } | null {

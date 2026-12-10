@@ -10,16 +10,6 @@ import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import './styles/landing.css';
 
-declare global {
-    interface AIStudio {
-        hasSelectedApiKey: () => Promise<boolean>;
-        openSelectKey: () => Promise<void>;
-    }
-    interface Window {
-        readonly aistudio: AIStudio;
-    }
-}
-
 // Initialize error tracking and performance monitoring
 if (typeof window !== 'undefined') {
     // Auto-recover seamlessly if a stale lazy-loaded JS chunk is requested right after a deploy

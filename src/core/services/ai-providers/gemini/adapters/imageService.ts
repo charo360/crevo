@@ -27,39 +27,45 @@ export const generateImage = async (
                 aspectRatio,
             };
 
-            const response = await callWithFallback(
-                () =>
-                    retryWithBackoff(
-                        () =>
-                            ai.models.generateContent({
-                                model: getModelWithFallback('IMAGE', false),
-                                contents: { parts: [{ text: fullPrompt }] },
-                                config: imageConfig as any,
-                            }),
-                        {
-                            maxRetries: 2,
-                            initialDelayMs: 2000,
-                            retryableErrors: (error: any) =>
-                                error.status === 429 || (error.status >= 500 && error.status < 600),
-                        }
-                    ),
-                () =>
-                    retryWithBackoff(
-                        () =>
-                            ai.models.generateContent({
-                                model: getModelWithFallback('IMAGE', true),
-                                contents: { parts: [{ text: fullPrompt }] },
-                                config: imageConfig as any,
-                            }),
-                        {
-                            maxRetries: 2,
-                            initialDelayMs: 2000,
-                            retryableErrors: (error: any) =>
-                                error.status === 429 || (error.status >= 500 && error.status < 600),
-                        }
-                    ),
-                'Failed to generate image'
-            );
+            const primaryModel = getModelWithFallback('IMAGE', false);
+            const runPrimary = () =>
+                retryWithBackoff(
+                    () =>
+                        ai.models.generateContent({
+                            model: primaryModel,
+                            contents: { parts: [{ text: fullPrompt }] },
+                            config: imageConfig as any,
+                        }),
+                    {
+                        maxRetries: 2,
+                        initialDelayMs: 2000,
+                        retryableErrors: (error: any) =>
+                            error.status === 429 || (error.status >= 500 && error.status < 600),
+                    }
+                );
+            // fal:* models already fall back server-side; a client fallback would
+            // run a second (billed) generation on top of the server's chain.
+            const response = primaryModel.startsWith('fal:')
+                ? await runPrimary()
+                : await callWithFallback(
+                      runPrimary,
+                      () =>
+                          retryWithBackoff(
+                              () =>
+                                  ai.models.generateContent({
+                                      model: getModelWithFallback('IMAGE', true),
+                                      contents: { parts: [{ text: fullPrompt }] },
+                                      config: imageConfig as any,
+                                  }),
+                              {
+                                  maxRetries: 2,
+                                  initialDelayMs: 2000,
+                                  retryableErrors: (error: any) =>
+                                      error.status === 429 || (error.status >= 500 && error.status < 600),
+                              }
+                          ),
+                      'Failed to generate image'
+                  );
 
             if (response.candidates?.[0]?.content?.parts) {
                 for (const part of response.candidates[0].content.parts) {
@@ -167,7 +173,7 @@ export const editImage = async (
                         const base64 = part.inlineData.data;
                         const mimeType = part.inlineData.mimeType;
                         const url = `data:${mimeType};base64,${base64}`;
-                        return { ...originalImage, base64, url, id: `edit_${originalImage.id}` };
+                        return { ...originalImage, base64, mimeType, url, id: `edit_${originalImage.id}` };
                     }
                 }
             }

@@ -25,6 +25,7 @@ import {
     getAuthedLibraryFileUrl,
 } from '../../services/libraryService';
 import { exportOrShareImage, exportOrShareImages, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
+import { GenerationProgress } from '../design/GenerationProgress';
 
 interface CarouselSlidePlan {
     slideNumber: number;
@@ -249,6 +250,9 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
     const [useExactDraftWords, setUseExactDraftWords] = useState(false);
     const [isGenerating, setIsGenerating] = useState(false);
     const [progressText, setProgressText] = useState('');
+    const [progressStep, setProgressStep] = useState(0);
+    const [progressElapsedSec, setProgressElapsedSec] = useState(0);
+    const progressStartedAtRef = useRef(0);
     const [slides, setSlides] = useState<GeneratedCarouselSlide[]>([]);
     const [activeSlideIdx, setActiveSlideIdx] = useState(0);
     const [caption, setCaption] = useState('');
@@ -261,6 +265,10 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
     const [currentDeckId, setCurrentDeckId] = useState<string | null>(null);
     const currentDeckIdRef = useRef<string | null>(null);
     const savedBgUrlsRef = useRef<Record<number, string>>({});
+    // Library ids per slide, so regenerating/editing replaces the saved copy
+    // instead of piling duplicate "Carousel Slide N" items into My Library.
+    const savedSlideIdsRef = useRef<Record<number, string>>({});
+    const savedBgIdsRef = useRef<Record<number, string>>({});
 
     const refreshSavedDecksList = async () => {
         if (!user) return;
@@ -277,6 +285,14 @@ export const CarouselBuilder: FC<CarouselBuilderProps> = ({
 
     const autoSelectedCharRef = useRef<boolean>(false);
     const syncedHandleRef = useRef<boolean>(false);
+
+    useEffect(() => {
+        if (!isGenerating) return;
+        const interval = window.setInterval(() => {
+            setProgressElapsedSec(Math.round((Date.now() - progressStartedAtRef.current) / 1000));
+        }, 1000);
+        return () => window.clearInterval(interval);
+    }, [isGenerating]);
 
     useEffect(() => {
         if (brandChannelName && !creatorHandle && !syncedHandleRef.current) {
@@ -634,7 +650,9 @@ Rules:
     const auditCarouselSlide = async (
         slideImg: ImageAsset,
         expectedHeadline: string,
-        expectedSubtext: string
+        expectedSubtext: string,
+        referencePhoto: ImageAsset | null,
+        checkText: boolean
     ): Promise<{ passed: boolean; reason: string }> => {
         try {
             const tiny = await optimizeImage(slideImg.base64, slideImg.mimeType, {
@@ -644,28 +662,47 @@ Rules:
                 maxSizeKB: 350,
                 format: 'image/jpeg',
             });
-            const expectedLines = [
-                expectedHeadline ? `Headline: "${expectedHeadline}"` : '',
-                expectedSubtext ? `Subtext: "${expectedSubtext}"` : '',
-            ]
-                .filter(Boolean)
-                .join(' | ');
-            if (!expectedLines) return { passed: true, reason: '' };
+            const expectedLines = checkText
+                ? [
+                    expectedHeadline ? `Headline: "${expectedHeadline}"` : '',
+                    expectedSubtext ? `Subtext: "${expectedSubtext}"` : '',
+                ]
+                    .filter(Boolean)
+                    .join(' | ')
+                : '';
+
+            const gates: string[] = [];
+            if (referencePhoto?.base64) {
+                gates.push('Identity Match: the person must unmistakably be the SAME real person as IMAGE A (same face, skin tone, hair, gender and body build) — not a different person or a plastic AI face.');
+            }
+            gates.push('Anatomy & Artifacts: no warped hands/eyes, no melted objects, no garbled pseudo-text anywhere on the image.');
+            gates.push("Framing Completeness: if the subject's legs are part of the shot, BOTH feet must be fully inside the frame — FAIL on ankles, shins, knees or feet chopped by the frame edge (a deliberate clean crop at mid-thigh or waist is fine).");
+            if (expectedLines) {
+                gates.push(`Text Accuracy: inspect ALL visible text against expected text (${expectedLines}). FAIL ONLY if words are misspelled/garbled, a requested headline/subtext line is missing, text overlaps/covers the person's face, or letters are cut off at the edges.`);
+            }
+            const gateBlock = gates.map((g, i) => `${i + 1}. ${g}`).join('\n');
+
+            const parts: any[] = [];
+            if (referencePhoto?.base64) {
+                parts.push({ text: 'IMAGE A — REAL REFERENCE PHOTO OF THE PERSON (ground-truth identity):' });
+                parts.push({ inlineData: { data: referencePhoto.base64, mimeType: referencePhoto.mimeType } });
+            }
+            parts.push({ text: 'IMAGE B — CAROUSEL SLIDE OUTPUT TO AUDIT BEFORE DELIVERY:' });
+            parts.push({ inlineData: { data: tiny.base64, mimeType: tiny.mimeType } });
+            parts.push({
+                text: `Audit IMAGE B before it is shown to the user.
+Check these critical gates:
+${gateBlock}
+
+Only fail (passed: false) if there is a clear, noticeable defect in one of the gates above.
+Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason":"1 sentence describing the concrete defect to fix"}`,
+            });
 
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
                     model: 'google/gemini-3.5-flash',
-                    contents: {
-                        parts: [
-                            { inlineData: { data: tiny.base64, mimeType: tiny.mimeType } },
-                            {
-                                text: `Inspect ALL visible text rendered on this carousel slide against expected text (${expectedLines}).
-Fail ONLY if words are misspelled/garbled, a requested headline/subtext line is missing, text overlaps/covers the person's face, or letters are cut off at the edges.
-Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason":"brief defect"}`,
-                            },
-                        ],
-                    },
+                    contents: { parts },
                 }),
             });
             const raw =
@@ -754,60 +791,83 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                 : `Render ONLY pure, text-free photography (STRICTLY ZERO text, ZERO letters, ZERO watermarks anywhere on the image) with clean uncluttered negative space in the ${negativeSpaceZone} so crisp headline typography can be placed cleanly over it.`
             : 'Crisp typo-free high-contrast typography';
 
-        const results = await generateDesign(
-            ai,
-            slidePhotos,
-            logo,
-            activeColors,
-            {
-                ...preferences,
-                variations: 1,
-                style: selectedTemplate.prefStyle || preferences.style || 'Modern Minimalist',
-            },
-            'daily_post',
-            null,
-            `Slide ${s.slideNumber}/${totalCount} (${s.role}) of a cohesive ${selectedFormat.label} carousel about "${topicLabel}".`,
-            {
-                headline: liveEditableText ? '' : s.headline,
-                headlineFont: selectedTemplate.headlineFont,
-                headlineSize: 52,
-                headlineWeight: 'bold',
-                headlineItalic: false,
-                headlineColor: selectedTemplate.headlineColor,
-                subheadline: liveEditableText ? '' : s.subtext,
-                subheadlineFont: 'Inter',
-                subheadlineSize: 24,
-                subheadlineWeight: 'normal',
-                subheadlineItalic: false,
-                subheadlineColor: selectedTemplate.subtextColor,
-                body: `CAROUSEL SLIDE ${s.slideNumber} OF ${totalCount} (${s.role}) for ${selectedFormat.label} about "${topicLabel}". VISUAL TEMPLATE: ${selectedTemplate.directive} Visual scene: ${s.visualScene}.${customPhotoHint}${isReload ? ` Fresh composition variation #${Date.now() % 97}.` : ''} ${textModeDirective}, 100% real face & physique lock.${refRules}`,
-                author: '',
-            },
-            'improve',
-            useAnchor ? slide1Anchor : null,
-            selectedFormat.aspectRatio
-        );
+        const baseBody = `CAROUSEL SLIDE ${s.slideNumber} OF ${totalCount} (${s.role}) for ${selectedFormat.label} about "${topicLabel}". VISUAL TEMPLATE: ${selectedTemplate.directive} Visual scene: ${s.visualScene}.${customPhotoHint}${isReload ? ` Fresh composition variation #${Date.now() % 97}.` : ''} ${textModeDirective}, 100% real face & physique lock.${refRules}`;
+        const generateSlide = (bodyText: string) =>
+            generateDesign(
+                ai,
+                slidePhotos,
+                logo,
+                activeColors,
+                {
+                    ...preferences,
+                    variations: 1,
+                    style: selectedTemplate.prefStyle || preferences.style || 'Modern Minimalist',
+                },
+                'daily_post',
+                null,
+                `Slide ${s.slideNumber}/${totalCount} (${s.role}) of a cohesive ${selectedFormat.label} carousel about "${topicLabel}".`,
+                {
+                    headline: liveEditableText ? '' : s.headline,
+                    headlineFont: selectedTemplate.headlineFont,
+                    headlineSize: 52,
+                    headlineWeight: 'bold',
+                    headlineItalic: false,
+                    headlineColor: selectedTemplate.headlineColor,
+                    subheadline: liveEditableText ? '' : s.subtext,
+                    subheadlineFont: 'Inter',
+                    subheadlineSize: 24,
+                    subheadlineWeight: 'normal',
+                    subheadlineItalic: false,
+                    subheadlineColor: selectedTemplate.subtextColor,
+                    body: bodyText,
+                    author: '',
+                },
+                'improve',
+                useAnchor ? slide1Anchor : null,
+                selectedFormat.aspectRatio
+            );
+
+        const results = await generateSlide(baseBody);
 
         let img = results?.[0]?.image;
         if (!img) {
             throw new Error('Slide generation returned no image.');
         }
 
-        // Automatic free silent Vision QA + text fix only when typography is AI-baked (Live Editable Text has 0% typo risk)
-        if (!liveEditableText) {
-            const qa = await auditCarouselSlide(img, s.headline, s.subtext);
-            if (!qa.passed) {
-                try {
-                    const exactH = s.headline.trim();
-                    const exactSub = s.subtext.trim();
-                    const fixPrompt = `SURGICAL TEXT-ONLY FIX: Keep 100% of the photograph, person's face, pose, lighting, background, and layout IDENTICAL. Fix ONLY the overlaid typography (${qa.reason || 'spelling/legibility'}) so every word is 100% accurately spelled with generous margins:\n- Exact Headline: "${exactH}"${exactSub ? `\n- Exact Subtext: "${exactSub}"` : ''}`;
-                    const fixed = await editImage(ai, img, fixPrompt, null);
-                    if (fixed?.url) {
-                        img = fixed;
+        // Vision QA: identity / anatomy / framing always, typography only when AI-baked (Live Editable Text has 0% typo risk)
+        const auditRef = slidePhotos[0] || null;
+        const checkText = !liveEditableText;
+        let qa = await auditCarouselSlide(img, s.headline, s.subtext, auditRef, checkText);
+        if (!qa.passed && qa.reason) {
+            try {
+                const retryRes = await generateSlide(
+                    `${baseBody} Fresh composition variation #${Date.now() % 97}. [MANDATORY QUALITY FIX — CORRECT THESE ISSUES]: ${qa.reason}`
+                );
+                const retryImg = retryRes?.[0]?.image;
+                if (retryImg?.url) {
+                    const retryQa = await auditCarouselSlide(retryImg, s.headline, s.subtext, auditRef, checkText);
+                    if (retryQa.passed) {
+                        img = retryImg;
+                        qa = retryQa;
                     }
-                } catch {
-                    // Keep initial slide if free silent fix fails
                 }
+            } catch (retryErr) {
+                console.warn('Carousel slide quality retry skipped:', retryErr);
+            }
+        }
+
+        // Last-resort surgical text fix when typography is AI-baked
+        if (!qa.passed && !liveEditableText) {
+            try {
+                const exactH = s.headline.trim();
+                const exactSub = s.subtext.trim();
+                const fixPrompt = `SURGICAL TEXT-ONLY FIX: Keep 100% of the photograph, person's face, pose, lighting, background, and layout IDENTICAL. Fix ONLY the overlaid typography (${qa.reason || 'spelling/legibility'}) so every word is 100% accurately spelled with generous margins:\n- Exact Headline: "${exactH}"${exactSub ? `\n- Exact Subtext: "${exactSub}"` : ''}`;
+                const fixed = await editImage(ai, img, fixPrompt, null);
+                if (fixed?.url) {
+                    img = fixed;
+                }
+            } catch {
+                // Keep initial slide if free silent fix fails
             }
         }
 
@@ -853,7 +913,9 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                 title: `${titlePrefix}Carousel Slide ${slideObj.slideNumber}: ${slideObj.headline}`,
                 platform: 'daily_post',
                 aspectRatio: selectedFormat.aspectRatio,
+                replaceId: savedSlideIdsRef.current[slideIdx] || undefined,
             });
+            if (finishedSaved) savedSlideIdsRef.current[slideIdx] = finishedSaved.id;
         }
         if (usesLive && slideObj.image.url.startsWith('data:image/')) {
             const bgSaved = await saveImageToLibrary({
@@ -862,10 +924,12 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                 title: `Carousel Base ${slideObj.slideNumber}`,
                 platform: 'daily_post',
                 aspectRatio: selectedFormat.aspectRatio,
+                replaceId: savedBgIdsRef.current[slideIdx] || undefined,
             });
             if (bgSaved?.file_url) {
                 savedBgUrlsRef.current[slideIdx] = bgSaved.file_url;
             }
+            if (bgSaved?.id) savedBgIdsRef.current[slideIdx] = bgSaved.id;
         } else if (finishedSaved?.file_url && !savedBgUrlsRef.current[slideIdx]) {
             savedBgUrlsRef.current[slideIdx] = finishedSaved.file_url;
         }
@@ -954,6 +1018,8 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
             : [];
 
         savedBgUrlsRef.current = nextBgUrls;
+        savedSlideIdsRef.current = {};
+        savedBgIdsRef.current = {};
         currentDeckIdRef.current = record.id;
         setCurrentDeckId(record.id);
         setSlides(restoredSlides);
@@ -986,17 +1052,19 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
         try {
             const total = slides.length;
             await Promise.all(
-                slides.map(async (s) => {
+                slides.map(async (s, idx) => {
                     if (!s.image?.url) return;
                     const exportUrl = await resolveExportableSlideUrl(s, total);
                     if (exportUrl.startsWith('data:image/')) {
-                        await saveImageToLibrary({
+                        const saved = await saveImageToLibrary({
                             dataUrl: exportUrl,
                             type: 'thumbnail',
                             title: `Carousel Slide ${s.slideNumber}: ${s.headline}`,
                             platform: 'daily_post',
                             aspectRatio: selectedFormat.aspectRatio,
+                            replaceId: savedSlideIdsRef.current[idx] || undefined,
                         });
+                        if (saved) savedSlideIdsRef.current[idx] = saved.id;
                     }
                 })
             );
@@ -1011,8 +1079,10 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
 
     const handleGenerateCarousel = async () => {
         if (isGenerating) return;
+        setIsGenerating(true);
         const hasCustomDraft = useExactDraftWords && draftSlides.some((s) => s.headline.trim().length > 0);
         if (!topic.trim() && !hasCustomDraft) {
+            setIsGenerating(false);
             toast.warning('Enter a carousel idea or paste your own slide words first.');
             return;
         }
@@ -1024,6 +1094,7 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                setIsGenerating(false);
                 triggerOutOfCreditsModal({
                     requiredCredits,
                     actionLabel: `Generating a ${effectiveSlideCount}-slide Carousel`,
@@ -1033,12 +1104,9 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
             }
         }
 
-        setIsGenerating(true);
-        setSlides([]);
-        setActiveSlideIdx(0);
-        currentDeckIdRef.current = null;
-        setCurrentDeckId(null);
-        savedBgUrlsRef.current = {};
+        progressStartedAtRef.current = Date.now();
+        setProgressStep(0);
+        setProgressElapsedSec(0);
         if (!hasCustomDraft) {
             setCaption('');
             setHashtags([]);
@@ -1124,6 +1192,16 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                 throw new Error('Could not generate slide plan. Please try again.');
             }
 
+            // Only now replace the visible deck: if planning fails, the previous
+            // slides stay on screen instead of being wiped by the error.
+            setSlides([]);
+            setActiveSlideIdx(0);
+            currentDeckIdRef.current = null;
+            setCurrentDeckId(null);
+            savedBgUrlsRef.current = {};
+            savedSlideIdsRef.current = {};
+            savedBgIdsRef.current = {};
+
             const activeColors: ColorsState = useBrandColors
                 ? colors
                 : { primary: '', secondary: '', accent: '', background: '' };
@@ -1166,6 +1244,7 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
             };
 
             // Slide 1 runs first to establish consistent deck style, then Slides 2..N run in pairs (2x faster)
+            setProgressStep(1);
             setProgressText(`Designing Slide 1 of ${workingSlides.length}: "${workingSlides[0].headline}"...`);
             await processSlide(0, null);
 
@@ -1179,6 +1258,8 @@ Return STRICT JSON only: {"passed":true,"reason":""} or {"passed":false,"reason"
                 await Promise.all(batch.map((idx) => processSlide(idx, slide1AnchorImage)));
             }
 
+            setProgressStep(2);
+            setProgressText('Quality check done — saving your carousel...');
             if (generatedCount > 0 && user) {
                 await deductCredits(
                     user.id,
@@ -1291,13 +1372,15 @@ Render ONLY the exact wording above cleanly and legibly.`;
                 });
                 await refreshCredits();
                 if (updated.url?.startsWith('data:image/')) {
-                    saveImageToLibrary({
+                    const saved = await saveImageToLibrary({
                         dataUrl: updated.url,
                         type: 'thumbnail',
                         title: `Carousel Slide ${target.slideNumber} (Fixed): ${target.headline}`,
                         platform: 'daily_post',
                         aspectRatio: selectedFormat.aspectRatio,
+                        replaceId: savedSlideIdsRef.current[idx] || undefined,
                     });
+                    if (saved) savedSlideIdsRef.current[idx] = saved.id;
                 }
             }
             toast.success(`Text fixed cleanly on Slide ${target.slideNumber}!`);
@@ -2270,7 +2353,18 @@ Render ONLY the exact wording above cleanly and legibly.`;
                     )}
                 </div>
 
-                {slides.length === 0 ? (
+                {isGenerating && (
+                    <GenerationProgress
+                        compact
+                        title={progressText || 'Building your carousel...'}
+                        stages={['Scripting your slides', 'Designing slide images', 'Quality check & save']}
+                        currentStep={progressStep}
+                        elapsedSec={progressElapsedSec}
+                        style={{ maxWidth: '100%' }}
+                    />
+                )}
+
+                {slides.length === 0 && !isGenerating ? (
                     <div
                         style={{
                             minHeight: '340px',
@@ -2286,24 +2380,15 @@ Render ONLY the exact wording above cleanly and legibly.`;
                             color: '#6b7280',
                         }}
                     >
-                        {isGenerating ? (
-                            <>
-                                <div className="spinner" style={{ marginBottom: '12px' }} />
-                                <p style={{ margin: 0, fontWeight: 700, color: '#571c86' }}>{progressText}</p>
-                            </>
-                        ) : (
-                            <>
-                                <div style={{ fontSize: '36px', marginBottom: '8px' }}>🎠</div>
-                                <p style={{ margin: 0, fontWeight: 700, color: '#374151' }}>
-                                    Your swipeable slides will appear here
-                                </p>
-                                <p style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
-                                    Enter a topic and tap Generate to create a face-locked carousel.
-                                </p>
-                            </>
-                        )}
+                        <div style={{ fontSize: '36px', marginBottom: '8px' }}>🎠</div>
+                        <p style={{ margin: 0, fontWeight: 700, color: '#374151' }}>
+                            Your swipeable slides will appear here
+                        </p>
+                        <p style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
+                            Enter a topic and tap Generate to create a face-locked carousel.
+                        </p>
                     </div>
-                ) : (
+                ) : slides.length === 0 ? null : (
                     <>
                         {/* Active Slide Frame (supports mobile touch swipe left/right) */}
                         <div

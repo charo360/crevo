@@ -1,5 +1,5 @@
 import React, { FC, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import type { GoogleGenAI } from '@google/genai';
 import {
@@ -13,13 +13,15 @@ import {
 import { generateDesign, editImage, upscaleImage } from '../../core/services/ai-providers/gemini';
 import { fileToBase64 } from '../../shared/utils/image-utils';
 import { optimizeImage } from '../../core/processors/image';
-import { apiRequest } from '../../lib/api';
+import { optimizeImageForAI } from '../../core/processors/image';
+import { apiRequest, getAuthToken } from '../../lib/api';
+import { getApiBaseUrl } from '../../lib/capacitor';
 import { OutfitSelector } from './OutfitSelector';
 import { MagicStudioModal } from '../modals/MagicStudioModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { CREDIT_COSTS, deductCredits, hasEnoughCredits } from '../../services/payments/creditService';
 import { triggerOutOfCreditsModal } from '../modals/OutOfCreditsModal';
-import { saveImageToLibrary } from '../../services/libraryService';
+import { saveImageToLibrary, fetchLibraryFileAsDataUrl, deleteLibraryItem } from '../../services/libraryService';
 import { consumeSharedText, exportOrShareImage, isNativeApp, notifySavedOnDevice } from '../../lib/capacitor';
 import { CarouselBuilder } from './CarouselBuilder';
 import {
@@ -35,6 +37,15 @@ import {
     buildPhotoFinishCssFilter,
     renderFinishedImageDataUrl,
 } from './PhotoFinishBar';
+import {
+    SavedSignatureSeries,
+    buildSeriesDirective,
+    getSeriesTemplate,
+} from '../../features/signatureSeries';
+import { takeCheckHandoff } from '../../features/new-shell/checkHandoff';
+import type { PhotoCheckBrief } from '../../features/new-shell/checkHandoff';
+import { PHOTO_CHECK_PASS_MARK, getPhotoCheckTone, inventRebuildConcept, rememberPhotoCheck, runPhotoCheck } from '../../lib/photoCheck';
+import type { PhotoCheckResult } from '../../lib/photoCheck';
 
 interface DailyIdeaCard {
     angle: string;
@@ -43,6 +54,14 @@ interface DailyIdeaCard {
     topic: string;
     headline: string;
     postTypeId: string;
+}
+
+export interface SavedProductRef {
+    id: string;
+    name: string;
+    price?: string;
+    description?: string;
+    photo?: ImageAsset | null;
 }
 
 const isAcceptedImageFile = (file: File): boolean =>
@@ -55,7 +74,7 @@ const getTodayDateKey = () => {
 
 const buildDailyIdeasCacheKey = (dateKey: string, profileSig: string) => {
     const slug = profileSig.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48);
-    return `crevo.dailyIdeas.${dateKey}.${slug || 'default'}`;
+    return `crevo.dailyIdeas.v2.${dateKey}.${slug || 'default'}`;
 };
 
 interface SocialTarget {
@@ -164,9 +183,27 @@ const POST_TYPES: PostTypeOption[] = [
     },
 ];
 
+const POST_TYPE_SIGNALS: Array<{ id: string; re: RegExp }> = [
+    { id: 'promo', re: /\b(sale|launch|launching|discount|offer|promo|new drop|shop|book(ing)? now|enroll|sign ?up|out now|pre[- ]?order|link in bio)\b/i },
+    { id: 'fitness', re: /\b(gym|work ?out|lift|lifting|deadlift|squat|bench|warm[- ]?up|run|running|jog|cardio|muscle|protein|abs|leg day|training|reps|sets|push[- ]?ups?|pull[- ]?ups?|yoga|pilates|stretch)\b/i },
+    { id: 'quote', re: /\b(quote|mindset|hot take|unpopular opinion|reminder|truth is|lesson|mantra)\b/i },
+    { id: 'tip', re: /\b(tips?|how to|mistakes?|guide|checklist|hacks?|should|ways to|things to|avoid|do this|before you)\b/i },
+];
+
+const inferPostTypeId = (topic: string, niche: string): string | null => {
+    if (!topic.trim()) return null;
+    for (const signal of POST_TYPE_SIGNALS) {
+        if (signal.re.test(topic)) return signal.id;
+    }
+    if (/fitness|gym|workout|personal train/i.test(niche)) return 'fitness';
+    return null;
+};
+
 interface DailyPostViewProps {
     ai: GoogleGenAI;
     savedCharacters: SavedCharacter[];
+    savedProducts?: SavedProductRef[];
+    contentMode?: 'creator' | 'business';
     logo: LogoState;
     colors: ColorsState;
     preferences: PreferencesState;
@@ -456,7 +493,11 @@ function extractTextFromAiResponse(res: any): string {
     return typeof res?.text === 'string' ? res.text.trim() : '';
 }
 
-function mapDailyStyleToOverlayTemplate(styleId: string): string {
+function mapDailyStyleToOverlayTemplate(styleId: string, series?: SavedSignatureSeries | null): string {
+    if (series?.enabled) {
+        const template = getSeriesTemplate(series.template);
+        if (template) return template.overlayTemplate;
+    }
     switch (styleId) {
         case 'magazine':
             return 'magazine';
@@ -476,6 +517,8 @@ function mapDailyStyleToOverlayTemplate(styleId: string): string {
 export const DailyPostView: FC<DailyPostViewProps> = ({
     ai,
     savedCharacters,
+    savedProducts = [],
+    contentMode = 'creator',
     logo,
     colors,
     preferences,
@@ -484,6 +527,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     brandNicheBio = '',
 }) => {
     const { user, refreshCredits } = useAuth();
+    const { pathname } = useLocation();
+    const brandKitTo = pathname.startsWith('/app') ? '/app/brand' : '/dashboard/brand-kit';
     const uploadInputRef = useRef<HTMLInputElement>(null);
     const retouchInputRef = useRef<HTMLInputElement>(null);
     const referenceInputRef = useRef<HTMLInputElement>(null);
@@ -512,6 +557,9 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [includeLogo, setIncludeLogo] = useState<boolean>(false);
     const [useBrandColors, setUseBrandColors] = useState<boolean>(false);
     const [attachedImages, setAttachedImages] = useState<ImageAsset[]>([]);
+    const [attachedProductIds, setAttachedProductIds] = useState<string[]>([]);
+    const [adhocProducts, setAdhocProducts] = useState<SavedProductRef[]>([]);
+    const productUploadInputRef = useRef<HTMLInputElement>(null);
     const [referencePost, setReferencePost] = useState<ImageAsset | null>(null);
     const [refCopyElements, setRefCopyElements] = useState<string[]>(['pose', 'background', 'style']);
     const [retouchPhoto, setRetouchPhoto] = useState<ImageAsset | null>(null);
@@ -528,6 +576,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [retouchCandidates, setRetouchCandidates] = useState<ImageAsset[]>([]);
     const [activeCandidateIdx, setActiveCandidateIdx] = useState<number>(0);
     const [candidateScores, setCandidateScores] = useState<number[]>([]);
+    const [candidateScoresVerified, setCandidateScoresVerified] = useState<boolean[]>([]);
     const autoSelectedRef = useRef<boolean>(false);
     const recentIdeasRef = useRef<string[]>([]);
     const recentCaptionsRef = useRef<string[]>([]);
@@ -544,27 +593,67 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [isSuggesting, setIsSuggesting] = useState<boolean>(false);
     const [dailyIdeas, setDailyIdeas] = useState<DailyIdeaCard[]>([]);
     const [isLoadingDailyIdeas, setIsLoadingDailyIdeas] = useState<boolean>(false);
+    const [seededFromToday, setSeededFromToday] = useState<boolean>(false);
     const [isSavingNiche, setIsSavingNiche] = useState<boolean>(false);
     const [isSavingLibrary, setIsSavingLibrary] = useState<boolean>(false);
+    const [editingLibraryId, setEditingLibraryId] = useState<string | null>(null);
+    const [editingBackgroundId, setEditingBackgroundId] = useState<string | null>(null);
     const [showRetouchOptions, setShowRetouchOptions] = useState<boolean>(false);
     const [showCreateOptions, setShowCreateOptions] = useState<boolean>(false);
     const [isSharingImage, setIsSharingImage] = useState<boolean>(false);
     const [isGenerating, setIsGenerating] = useState<boolean>(false);
     const [generationStage, setGenerationStage] = useState<string>('');
+    const [generationStep, setGenerationStep] = useState<number>(0);
+    const [generationElapsedSec, setGenerationElapsedSec] = useState<number>(0);
+    const generationStartedAtRef = useRef<number>(0);
+    const postTypeTouchedRef = useRef<boolean>(false);
     const [isEditing, setIsEditing] = useState<boolean>(false);
     const [isUpscaling, setIsUpscaling] = useState<boolean>(false);
     const [showMagicEditModal, setShowMagicEditModal] = useState<boolean>(false);
     const [isRegeneratingCaption, setIsRegeneratingCaption] = useState<boolean>(false);
 
     const [generatedImage, setGeneratedImage] = useState<ImageAsset | null>(null);
+    const [postCheckScore, setPostCheckScore] = useState<number | null>(null);
     const generatedImageUrl = generatedImage?.url || null;
     const [caption, setCaption] = useState<string>('');
     const [hashtags, setHashtags] = useState<string[]>([]);
+    const [signatureSeries, setSignatureSeries] = useState<SavedSignatureSeries | null>(null);
+    const [isBrandKitReady, setIsBrandKitReady] = useState<boolean>(false);
+    const [hasSavedRetouchDefaults, setHasSavedRetouchDefaults] = useState<boolean>(false);
+    const [isSavingRetouchDefaults, setIsSavingRetouchDefaults] = useState<boolean>(false);
+    const retouchDefaultsAppliedRef = useRef<boolean>(false);
+    const autoGenerateAfterSeedRef = useRef<boolean>(false);
+    const generateStarterRef = useRef<() => void>(() => {});
+    const aliveRef = useRef<boolean>(true);
+    const [checkBrief, setCheckBrief] = useState<PhotoCheckBrief | null>(null);
+
+    useEffect(() => {
+        aliveRef.current = true;
+        return () => {
+            aliveRef.current = false;
+        };
+    }, []);
 
     const selectedTarget = SOCIAL_TARGETS.find((t) => t.id === targetId) || SOCIAL_TARGETS[0];
     const selectedPostType = POST_TYPES.find((p) => p.id === postTypeId) || POST_TYPES[0];
+    const allProducts = [...savedProducts, ...adhocProducts];
     const selectedTextDesignStyle =
         TEXT_DESIGN_STYLES.find((s) => s.id === textDesignStyleId) || TEXT_DESIGN_STYLES[0];
+
+    const generationStepLabels =
+        dailyMode === 'retouch'
+            ? ['Retouching your photo', 'Quality & face audit', 'Writing your caption']
+            : ['Creating your photo', 'Quality & face audit', 'Writing your caption'];
+
+    useEffect(() => {
+        if (!isGenerating) return;
+        const id = window.setInterval(() => {
+            if (generationStartedAtRef.current) {
+                setGenerationElapsedSec(Math.floor((Date.now() - generationStartedAtRef.current) / 1000));
+            }
+        }, 1000);
+        return () => window.clearInterval(id);
+    }, [isGenerating]);
 
     // Derive active profile/character context so every idea, topic & caption matches who is selected
     const selectedProfileChars = savedCharacters.filter((c) =>
@@ -624,6 +713,70 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         }
     };
 
+    // Load the saved Signature Series + default Retouch look from the Brand Kit
+    useEffect(() => {
+        let cancelled = false;
+        apiRequest<{ brandKit: any }>('/api/user/brand-kit')
+            .then((res) => {
+                if (cancelled) return;
+                const bk = res?.brandKit;
+                const savedSeries = bk?.series;
+                if (savedSeries && typeof savedSeries === 'object' && getSeriesTemplate(savedSeries.template)) {
+                    setSignatureSeries({
+                        enabled: savedSeries.enabled === true,
+                        name: typeof savedSeries.name === 'string' ? savedSeries.name : '',
+                        template: savedSeries.template,
+                    });
+                }
+                const defaults = bk?.retouch_defaults;
+                if (defaults && !retouchDefaultsAppliedRef.current) {
+                    retouchDefaultsAppliedRef.current = true;
+                    if (RETOUCH_PRO_PRESETS.some((p) => p.id === defaults.preset_id)) {
+                        setRetouchPresetId(defaults.preset_id);
+                    }
+                    if (['natural', 'balanced', 'bold'].includes(defaults.intensity)) {
+                        setRetouchIntensity(defaults.intensity as RetouchIntensityId);
+                    }
+                    if (Array.isArray(defaults.touches)) {
+                        setRetouchTouches(
+                            defaults.touches.filter((id: unknown) =>
+                                RETOUCH_EXTRA_TOUCHES.some((t) => t.id === id)
+                            )
+                        );
+                    }
+                    setHasSavedRetouchDefaults(true);
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setIsBrandKitReady(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    const handleSaveRetouchDefaults = async () => {
+        if (isSavingRetouchDefaults) return;
+        setIsSavingRetouchDefaults(true);
+        try {
+            await apiRequest('/api/user/brand-kit/retouch-defaults', {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    preset_id: retouchPresetId,
+                    intensity: retouchIntensity,
+                    touches: retouchTouches,
+                }),
+            });
+            setHasSavedRetouchDefaults(true);
+            toast.success('Default look saved — Retouch will start with this look every time.');
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not save your default look.');
+        } finally {
+            setIsSavingRetouchDefaults(false);
+        }
+    };
+
     // Auto-select single saved character once
     useEffect(() => {
         if (savedCharacters.length === 1 && !autoSelectedRef.current) {
@@ -638,6 +791,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
             if (!textVal) return;
             setDailyMode('create');
             setTopic(textVal);
+            setSeededFromToday(true);
             toast.info('Loaded shared link/idea into Daily Post!');
         };
         applyShared(consumeSharedText());
@@ -651,12 +805,194 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         return () => window.removeEventListener('crevo:shared-text', handler);
     }, []);
 
+    // Shared by the mount handoff and the `crevo:dailypost-apply` event, which the
+    // new shell fires when its target route is the Daily Post page already open —
+    // navigating to the same path is a no-op, so the seed must be applied directly.
+    const applyIncomingDailyPost = (
+        seed: any,
+        checkedImage: ImageAsset | null,
+        brief: PhotoCheckBrief | null
+    ) => {
+        setCheckBrief(brief);
+        let seedMode: 'create' | 'retouch' | 'carousel' = 'create';
+        if (seed?.dailyMode === 'create' || seed?.dailyMode === 'retouch' || seed?.dailyMode === 'carousel') {
+            seedMode = seed.dailyMode;
+            setDailyMode(seed.dailyMode);
+        }
+        if (typeof seed?.topic === 'string' && seed.topic.trim()) {
+            setTopic(seed.topic.trim());
+            setSeededFromToday(true);
+        }
+        if (typeof seed?.headline === 'string') {
+            setHeadlineOnImage(seed.headline);
+        }
+        if (typeof seed?.postTypeId === 'string' && POST_TYPES.some((p) => p.id === seed.postTypeId)) {
+            postTypeTouchedRef.current = true;
+            setPostTypeId(seed.postTypeId);
+        }
+        if (checkedImage) {
+            if (seedMode === 'retouch') {
+                setRetouchPhoto(checkedImage);
+                if (seed?.autoGenerate === true) {
+                    autoGenerateAfterSeedRef.current = true;
+                } else {
+                    toast.info('Your checked photo is loaded — choose your look, then tap Retouch.');
+                }
+            } else {
+                setAttachedImages([checkedImage]);
+                if (seed?.autoGenerate === true) {
+                    autoGenerateAfterSeedRef.current = true;
+                } else {
+                    toast.info('Your checked photo is loaded — add a topic or headline, then tap Generate.');
+                }
+            }
+        }
+    };
+
+    // Consume deep-link seed handed over by the new app shell (Today card / Create sheet)
+    useEffect(() => {
+        const { image: checkedImage, brief } = takeCheckHandoff();
+        let seed: any = null;
+        try {
+            const raw = sessionStorage.getItem('crevo.dailyPost.seed');
+            if (raw) sessionStorage.removeItem('crevo.dailyPost.seed');
+            seed = raw ? JSON.parse(raw) : null;
+        } catch {
+            // ignore malformed seeds
+        }
+        applyIncomingDailyPost(seed, checkedImage, brief);
+
+        const handler = (event: Event) => {
+            const detail = (event as CustomEvent).detail || {};
+            applyIncomingDailyPost(detail.seed ?? null, detail.image ?? null, detail.brief ?? null);
+        };
+        window.addEventListener('crevo:dailypost-apply', handler);
+        return () => window.removeEventListener('crevo:dailypost-apply', handler);
+        // Mount-only: the handler reads refs/setters, not reactive state.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Reopen a saved Daily Post from My Library with its live headline overlay still editable
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const raw = sessionStorage.getItem('crevo.dailyPost.edit');
+                if (!raw) return;
+                sessionStorage.removeItem('crevo.dailyPost.edit');
+                const payload = JSON.parse(raw);
+                const recipe = payload?.recipe || {};
+                if (!payload?.libraryId || !recipe?.backgroundId) return;
+                const bgDataUrl = await fetchLibraryFileAsDataUrl(`/api/library/file/${recipe.backgroundId}`);
+                if (!bgDataUrl) {
+                    toast.error('The original photo for this saved post has expired — generate a fresh one.');
+                    return;
+                }
+                if (cancelled) return;
+                const mode = recipe.mode === 'retouch' ? 'retouch' : 'create';
+                setDailyMode(mode);
+                if (typeof recipe.targetId === 'string' && SOCIAL_TARGETS.some((t) => t.id === recipe.targetId)) {
+                    setTargetId(recipe.targetId);
+                }
+                if (typeof recipe.headline === 'string') {
+                    if (mode === 'retouch') setRetouchHeadline(recipe.headline);
+                    else setHeadlineOnImage(recipe.headline);
+                }
+                if (
+                    typeof recipe.templateStyleId === 'string' &&
+                    TEXT_DESIGN_STYLES.some((s) => s.id === recipe.templateStyleId)
+                ) {
+                    setTextDesignStyleId(recipe.templateStyleId);
+                }
+                if (recipe.position === 'top' || recipe.position === 'center' || recipe.position === 'bottom') {
+                    setOverlayPosition(recipe.position);
+                }
+                if (typeof recipe.fontScale === 'number') {
+                    setOverlayFontScale(Math.max(0.8, Math.min(1.3, recipe.fontScale)));
+                }
+                if (typeof recipe.caption === 'string') setCaption(recipe.caption);
+                if (Array.isArray(recipe.hashtags)) setHashtags(recipe.hashtags.map(String));
+                if (typeof recipe.topic === 'string') setTopic(recipe.topic);
+                setLiveTextOverlay(true);
+                setPhotoFinish(DEFAULT_PHOTO_FINISH);
+                setGeneratedImage({ id: `lib_${payload.libraryId}`, url: bgDataUrl });
+                setEditingLibraryId(String(payload.libraryId));
+                setEditingBackgroundId(String(recipe.backgroundId));
+                setTimeout(() => scrollToPreview(), 350);
+            } catch {
+                // ignore malformed edit handoff
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
     const toggleCharacter = (char: SavedCharacter) => {
         const exists = attachedImages.some((img) => img.characterId === char.id);
         if (exists) {
             setAttachedImages((prev) => prev.filter((img) => img.characterId !== char.id));
         } else {
             setAttachedImages((prev) => [...prev, ...char.photos]);
+        }
+    };
+
+    const toggleProduct = (product: SavedProductRef) => {
+        setAttachedProductIds((prev) =>
+            prev.includes(product.id) ? prev.filter((id) => id !== product.id) : [...prev, product.id]
+        );
+    };
+
+    const removeAdhocProduct = (productId: string) => {
+        setAdhocProducts((prev) => prev.filter((p) => p.id !== productId));
+        setAttachedProductIds((prev) => prev.filter((id) => id !== productId));
+    };
+
+    const handleAdhocProductUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        if (!isAcceptedImageFile(file)) {
+            toast.warning('Please select a JPG, PNG, WebP, or HEIC photo.');
+            return;
+        }
+        try {
+            const { base64, mimeType } = await fileToBase64(file);
+            let b = base64;
+            let m = mimeType;
+            try {
+                const optimized = await optimizeImage(base64, mimeType, {
+                    maxWidth: 1024,
+                    maxHeight: 1024,
+                    quality: 0.82,
+                    maxSizeKB: 300,
+                    format: 'image/jpeg',
+                });
+                b = optimized.base64;
+                m = optimized.mimeType;
+            } catch {
+                // fall back to the original encoding
+            }
+            const adhocId = `adhoc_product_${Date.now()}`;
+            const rawName = file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').trim();
+            const name = rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : 'Uploaded product';
+            const product: SavedProductRef = {
+                id: adhocId,
+                name,
+                photo: {
+                    id: `${adhocId}_p0`,
+                    url: `data:${m};base64,${b}`,
+                    base64: b,
+                    mimeType: m,
+                    productId: adhocId,
+                    productName: name,
+                },
+            };
+            setAdhocProducts((prev) => [...prev, product].slice(-3));
+            setAttachedProductIds((prev) => [...prev, adhocId]);
+            toast.info('Product photo added for this post — mention it in the topic for the strongest result.');
+        } catch {
+            toast.error('Could not process that photo.');
         }
     };
 
@@ -806,7 +1142,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
 
         const prompt = `Write a genuine, real-human, ready-to-paste social media caption for ${selectedTarget.label}.
 - Caption Tone for THIS post: ${toneDirection}
-- About the Person / What They Do: ${activeProfileNiche || nicheText.trim() || '(everyday personal social media user)'}${selectedProfileContext ? `\n- Featured Profile: ${selectedProfileContext}` : ''}${brandChannelName?.trim() ? `\n- Brand / Handle: ${brandChannelName.trim()}` : ''}
+- ${contentMode === 'business' ? 'About the Business / What It Sells' : 'About the Person / What They Do'}: ${activeProfileNiche || nicheText.trim() || (contentMode === 'business' ? '(small business page)' : '(everyday personal social media user)')}${selectedProfileContext ? `\n- Featured Profile: ${selectedProfileContext}` : ''}${brandChannelName?.trim() ? `\n- ${contentMode === 'business' ? 'Business / Handle' : 'Brand / Handle'}: ${brandChannelName.trim()}` : ''}
 - Context of the photo/post: ${postTopic}
 - Text on image (if any): ${onImageText || '(none — clean real photo)'}${hasVisual ? '\n- Attached Image: Look closely at the finished photo (outfit, setting, expression, mood, and vibe) and write a caption that naturally fits THIS exact moment without describing camera lighting.' : ''}
 - Platform style: ${selectedTarget.captionStyle}${avoidCaptions}
@@ -935,6 +1271,10 @@ Return STRICT JSON only (no markdown fences):
     const handleFetchDailyIdeas = async () => {
         if (isLoadingDailyIdeas) return;
         setIsLoadingDailyIdeas(true);
+        const ideasAvoidList =
+            recentIdeasRef.current.length > 0
+                ? `\n- Do NOT repeat or paraphrase these recently shown ideas: ${recentIdeasRef.current.slice(0, 8).map((t) => `"${t}"`).join(', ')}.`
+                : '';
         try {
             const prompt = `You are a viral social media strategist creating Today's 3 Daily Post Ideas for a creator on ${selectedTarget.label}.
 
@@ -943,18 +1283,22 @@ Creator context:
 - Selected Profile(s): ${selectedProfileContext || '(none selected)'}
 - Niche / Bio: ${activeProfileNiche || '(personal lifestyle, creator growth & everyday moments)'}${nicheText.trim() && nicheText.trim() !== activeProfileNiche ? `\n- Additional Focus Note: ${nicheText.trim()}` : ''}
 
-Generate exactly 3 distinct, scroll-stopping post ideas for today:
-1. angle: "Trending Angle", emoji: "🔥", postTypeId: "tip"
-2. angle: "Hot Take / Story", emoji: "💬", postTypeId: "quote"
-3. angle: "Lifestyle / BTS", emoji: "📸", postTypeId: "lifestyle"
+Generate exactly 3 distinct ideas for today using real post types creators actually publish:
+1. angle: "POV / Relatable", emoji: "💬", postTypeId: "quote"
+2. angle: "Hot Take", emoji: "🔥", postTypeId: "quote"
+3. angle: "Photo Dump / BTS", emoji: "📸", postTypeId: "lifestyle"
 
 RULES:
 - Tailor 100% to the creator's niche. Never default to coffee shops unless coffee is in their niche.
+- Each "topic" must name: exact setting, time of day, what the person is doing, one wardrobe/prop detail, camera angle feel, and facial emotion — specific enough that a photographer could shoot it today.
+- Banned clichés: "golden hour", "grind"/"hustle" poses, "blessed", arms-crossed power stance, generic standing-and-smiling-at-camera.
 - Never mention "Crevo" or "AI" unless it's in their niche.
-- For "lifestyle", set "headline" to "". For "tip" and "quote", write a punchy 3-6 word hook for "headline".
+- Image 1 (POV): "headline" must start with "POV:" and feel instantly relatable — e.g. "POV: you're the friend who...".
+- Image 2 (Hot Take): "headline" is a bold 3-6 word opinion on the image.
+- Image 3 (Photo Dump / BTS): "headline" must be "" — photo-first, like most real feed posts.${ideasAvoidList}
 
 Return STRICT JSON array only (no markdown fences):
-[{"angle":"Trending Angle","emoji":"🔥","title":"Short 4-6 word card title","topic":"1-2 sentence vivid real-life scene & post concept","headline":"3-6 word hook","postTypeId":"tip"}]`;
+[{"angle":"POV / Relatable","emoji":"💬","title":"Short 4-6 word card title","topic":"1-2 vivid real-life scene & post concept with exact setting, time, action, detail, angle and emotion","headline":"POV: ...","postTypeId":"quote"}]`;
 
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
@@ -972,8 +1316,8 @@ Return STRICT JSON array only (no markdown fences):
                 throw new Error('Could not parse daily ideas');
             }
             const normalized: DailyIdeaCard[] = parsed.slice(0, 3).map((item: any, idx: number) => ({
-                angle: String(item?.angle || (idx === 0 ? 'Trending Angle' : idx === 1 ? 'Hot Take / Story' : 'Lifestyle / BTS')),
-                emoji: String(item?.emoji || (idx === 0 ? '🔥' : idx === 1 ? '💬' : '📸')),
+                angle: String(item?.angle || (idx === 0 ? 'POV / Relatable' : idx === 1 ? 'Hot Take' : 'Photo Dump / BTS')),
+                emoji: String(item?.emoji || (idx === 0 ? '💬' : idx === 1 ? '🔥' : '📸')),
                 title: String(item?.title || 'Today’s Post Idea').trim(),
                 topic: String(item?.topic || '').trim(),
                 headline: typeof item?.headline === 'string' ? item.headline.trim() : '',
@@ -997,6 +1341,7 @@ Return STRICT JSON array only (no markdown fences):
     };
 
     const handleApplyDailyIdea = (idea: DailyIdeaCard) => {
+        postTypeTouchedRef.current = true;
         setPostTypeId(idea.postTypeId);
         setTopic(idea.topic);
         setHeadlineOnImage(idea.headline);
@@ -1110,12 +1455,20 @@ Write a concise 3-line surgical photographer edit plan (plain sentences, under 9
         try {
             const parts: any[] = [];
             const primaryRef = subjectRefs[0];
+            // Audit images are downscaled: the raw 12MP upload plus a full-size candidate
+            // can time out the request, which previously made the audit silently pass.
+            const tinyOptimize = (img: ImageAsset) =>
+                optimizeImageForAI(img.base64, img.mimeType)
+                    .then((o) => ({ ...img, base64: o.base64, mimeType: o.mimeType }))
+                    .catch(() => img);
             if (primaryRef?.base64 && primaryRef?.mimeType) {
+                const auditRef = await tinyOptimize(primaryRef);
                 parts.push({ text: 'IMAGE A — ORIGINAL REAL PERSON PHOTO (Ground Truth Identity):' });
-                parts.push({ inlineData: { data: primaryRef.base64, mimeType: primaryRef.mimeType } });
+                parts.push({ inlineData: { data: auditRef.base64, mimeType: auditRef.mimeType } });
             }
+            const auditCandidate = await tinyOptimize(candidate);
             parts.push({ text: 'IMAGE B — GENERATED OUTPUT TO AUDIT BEFORE DELIVERY:' });
-            parts.push({ inlineData: { data: candidate.base64, mimeType: candidate.mimeType } });
+            parts.push({ inlineData: { data: auditCandidate.base64, mimeType: auditCandidate.mimeType } });
 
             const touchesList = (opts.requestedTouches || []).filter(Boolean);
             const touchesPromptLine =
@@ -1124,7 +1477,11 @@ Write a concise 3-line surgical photographer edit plan (plain sentences, under 9
                     : '';
             const touchesGateLine =
                 touchesList.length > 0
-                    ? `\n5. Requested Extra Touches Compliance (verify EVERY requested touch — ${touchesList.join(', ')} — is clearly and naturally applied in IMAGE B; fail if any requested touch was ignored or missing)`
+                    ? `\n${opts.mode === 'create' ? 6 : 5}. Requested Extra Touches Compliance (verify EVERY requested touch — ${touchesList.join(', ')} — is clearly and naturally applied in IMAGE B; fail if any requested touch was ignored or missing)`
+                    : '';
+            const bodyFramingGateLine =
+                opts.mode === 'create'
+                    ? '\n5. Full-Body Framing Completeness (inspect the bottom and side frame edges: if the subject\'s legs are part of the shot, BOTH feet/shoes must be fully visible inside the frame — FAIL if ankles, shins, knees or feet are chopped off by the frame edge or the legs end abruptly mid-calf; a deliberate clean portrait crop at mid-thigh or waist is acceptable)'
                     : '';
 
             const auditPrompt = `You are a strict Quality Assurance Photo Editor auditing IMAGE B before it is shown to a real user.
@@ -1144,7 +1501,7 @@ Check these critical integrity gates:
             }
 2. Natural Eyes & Real-Camera Integrity (eyes MUST look 100% natural — FAIL immediately if artificial star sparkles, white starbursts, or glowing marble dots were drawn in the eyes; no warped hands/fingers or distorted features)
 3. Outfit & Scene Compliance (follows the requested outfit and scene/location)
-4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. Pro In-Place Retouch Polish (check that oily forehead/nose glare is reduced, skin looks cleaner and more radiant, and lighting/color/soft background blur visibly improved over raw IMAGE A — while strictly preserving 1:1 framing, exact face, exact logos, and natural sparkle-free eyes)' : ''}${touchesGateLine}
+4. Text Accuracy (exact spelling & clean placement if requested, OR zero stray text if blank)${opts.mode === 'retouch' ? '\n5. Pro In-Place Retouch Polish (check that oily forehead/nose glare is reduced, skin looks cleaner and more radiant, and lighting/color/soft background blur visibly improved over raw IMAGE A — while strictly preserving 1:1 framing, exact face, exact logos, and natural sparkle-free eyes)' : ''}${bodyFramingGateLine}${touchesGateLine}
 
 Only fail (passed: false) if there is a clear, noticeable defect or a missed requested touch in the gates above.
 Return STRICT JSON only (no markdown fences):
@@ -1190,11 +1547,12 @@ or if failed:
     ): Promise<{
         winnerIndex: number;
         combinedScores: number[];
+        verifiedScores: boolean[];
         passed: boolean;
         fixInstructions: string;
     }> => {
         if (candidates.length === 0) {
-            return { winnerIndex: 0, combinedScores: [], passed: true, fixInstructions: '' };
+            return { winnerIndex: 0, combinedScores: [], verifiedScores: [], passed: true, fixInstructions: '' };
         }
 
         const metricsPromise = apiRequest<{
@@ -1288,6 +1646,13 @@ Return STRICT JSON only:
         })();
 
         const [metricsRes, visionRes] = await Promise.all([metricsPromise, visionPromise]);
+        const verifiedScores = candidates.map((_, idx) => {
+            const hasMetric = Boolean(metricsRes?.results?.some((r) => r.index === idx));
+            const hasVision =
+                Array.isArray(visionRes?.scores) &&
+                visionRes.scores.some((s: any, fallbackIdx: number) => Number(s?.index ?? fallbackIdx) === idx);
+            return hasMetric || hasVision;
+        });
         const combinedScores: number[] = candidates.map((_, idx) => {
             const metric = metricsRes?.results?.find((r) => r.index === idx);
             const vScore = Array.isArray(visionRes?.scores)
@@ -1320,16 +1685,23 @@ Return STRICT JSON only:
         return {
             winnerIndex,
             combinedScores,
-            passed: bestScore >= 72,
+            verifiedScores,
+            // Without any verifier data the score is a placeholder: never present it as audited
+            // and never trigger a paid retry against an unverified verdict.
+            passed: verifiedScores.some(Boolean) ? bestScore >= 72 : true,
             fixInstructions: typeof visionRes?.fixInstructions === 'string' ? visionRes.fixInstructions.trim() : '',
         };
     };
 
     const handleGenerateDailyPost = async () => {
         if (isGenerating) return;
+        setEditingLibraryId(null);
+        setEditingBackgroundId(null);
         const cleanTopic = topic.trim();
         const cleanHeadline = activeHeadline.trim();
         const useLiveOverlay = liveTextOverlay && cleanHeadline.length > 0;
+        // A check rebuild is one tap: single fast candidate, the analysis supplies the direction.
+        const useBestOfTwo = createBestOfTwo && !checkBrief;
 
         if (dailyMode === 'retouch') {
             if (!retouchPhoto) {
@@ -1340,18 +1712,21 @@ Return STRICT JSON only:
                 toast.error('Pick or type the new location/background you want.');
                 return;
             }
-        } else if (!cleanTopic && !cleanHeadline && !referencePost) {
+        } else if (!cleanTopic && !cleanHeadline && !referencePost && !checkBrief) {
             toast.error('Enter a topic, upload a Reference Design, or click "Suggest Idea" first.');
             return;
         }
 
         const requiredCredits =
-            dailyMode === 'create' && createBestOfTwo
+            dailyMode === 'create' && useBestOfTwo
                 ? 2 * CREDIT_COSTS.DESIGN_PER_VARIATION
                 : CREDIT_COSTS.DESIGN_PER_VARIATION;
+        // Latch before the async credit check so a double tap cannot start two runs.
+        setIsGenerating(true);
         if (user) {
             const hasCredits = await hasEnoughCredits(user.id, requiredCredits);
             if (!hasCredits) {
+                setIsGenerating(false);
                 triggerOutOfCreditsModal({
                     requiredCredits,
                     actionLabel: dailyMode === 'retouch' ? 'Retouching Your Photo' : 'Generating a Daily Social Post',
@@ -1361,13 +1736,23 @@ Return STRICT JSON only:
             }
         }
 
-        setIsGenerating(true);
+        setPostCheckScore(null);
         setShowOriginalBefore(false);
         setRetouchCandidates([]);
         setActiveCandidateIdx(0);
         setCandidateScores([]);
         setPhotoFinish(DEFAULT_PHOTO_FINISH);
         scrollToPreview();
+        generationStartedAtRef.current = Date.now();
+        setGenerationElapsedSec(0);
+        setGenerationStep(0);
+        const inferredPostTypeId =
+            dailyMode !== 'retouch' && !postTypeTouchedRef.current
+                ? inferPostTypeId(cleanTopic, nicheText)
+                : null;
+        if (inferredPostTypeId && inferredPostTypeId !== postTypeId) setPostTypeId(inferredPostTypeId);
+        const effectivePostType =
+            POST_TYPES.find((p) => p.id === (inferredPostTypeId || postTypeId)) || POST_TYPES[0];
         setGenerationStage(
             dailyMode === 'retouch'
                 ? 'Retouching your photo with pro lighting...'
@@ -1449,15 +1834,42 @@ Return STRICT JSON only:
                 const diagnosisBlock = visionDiagnosis
                     ? `\nPhoto Diagnosis Fixes: ${visionDiagnosis}`
                     : '';
+                const checkFixesBlock =
+                    checkBrief && checkBrief.fixes.length > 0
+                        ? `\nQuality-check fixes (MANDATORY): ${checkBrief.fixes.join('; ')}`
+                        : '';
                 const doNotTouchBlock = doNotTouchLines.length > 0 ? `\nDo Not Touch: ${doNotTouchLines.join(' ')}` : '';
                 bodyPrompt = wantsBgChange
-                    ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person naturally in a realistic "${loc}" setting.\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${doNotTouchBlock}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`
-                    : `[RETOUCH_MY_PHOTO] Retouch this photograph in-place like a master photographer — improve lighting, skin clarity, and color while strictly respecting every Do Not Touch rule below.${doNotTouchBlock}\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${extraTouchesBlock}${skinFinishMarker}`;
+                    ? `[RETOUCH_MY_PHOTO] Place this exact recognizable person naturally in a realistic "${loc}" setting.\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${doNotTouchBlock}${diagnosisBlock}${checkFixesBlock}${extraTouchesBlock}${skinFinishMarker}`
+                    : `[RETOUCH_MY_PHOTO] Retouch this photograph in-place like a master photographer — improve lighting, skin clarity, and color while strictly respecting every Do Not Touch rule below.${doNotTouchBlock}\nLook (${selectedPreset.label}): ${selectedPreset.directive}\n${selectedIntensity.directive}${diagnosisBlock}${checkFixesBlock}${extraTouchesBlock}${skinFinishMarker}`;
                 captionContext =
                     wantsBgChange
                         ? `Personal social photo at ${loc}`
                         : retouchCustomNote.trim() || cleanTopic || 'Personal everyday photo shared with friends & followers';
+                bodyPrompt += buildSeriesDirective(signatureSeries, { mode: 'retouch', hasNewBackground: wantsBgChange });
             } else {
+                // A rebuild starts from the check analysis: invent the stronger concept
+                // so the user never has to describe the photo themselves.
+                let rebuildConcept = '';
+                if (checkBrief) {
+                    const sourcePhoto = attachedImages[0];
+                    if (sourcePhoto?.base64 && sourcePhoto?.mimeType) {
+                        try {
+                            setGenerationStage('Inventing a scroll-stopping concept from your check...');
+                            const invented = await inventRebuildConcept(sourcePhoto, checkBrief);
+                            rebuildConcept = invented.concept;
+                            if (rebuildConcept && !cleanTopic) {
+                                setTopic(rebuildConcept);
+                                setSeededFromToday(true);
+                            }
+                        } catch (conceptErr) {
+                            console.warn('Rebuild concept invention skipped:', conceptErr);
+                        }
+                    }
+                    if (!rebuildConcept) rebuildConcept = checkBrief.captionTip;
+                }
+                const sceneTopic = cleanTopic || rebuildConcept || cleanHeadline;
+
                 // Auto-attach any saved character mentioned by name in topic/headline
                 const combinedText = `${cleanTopic} ${cleanHeadline}`;
                 const autoMatched: ImageAsset[] = [];
@@ -1469,6 +1881,18 @@ Return STRICT JSON only:
                     }
                 }
                 imagesForGen = [...attachedImages, ...autoMatched];
+                // Auto-include saved products mentioned by name in topic/headline, plus any the user attached
+                const chosenProducts: SavedProductRef[] = allProducts.filter((product) => {
+                    if (attachedProductIds.includes(product.id)) return true;
+                    const escaped = product.name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    return Boolean(escaped) && new RegExp(`\\b${escaped}\\b`, 'i').test(combinedText);
+                });
+                imagesForGen = [
+                    ...imagesForGen,
+                    ...chosenProducts
+                        .map((p) => p.photo)
+                        .filter((img): img is ImageAsset => Boolean(img)),
+                ];
                 let extractedShotSheet = '';
                 if (referencePost) {
                     try {
@@ -1487,18 +1911,44 @@ Return STRICT JSON only:
                     selectedCreateTouchObjs.length > 0
                         ? ` CAMERA VIBE & STYLE TOUCHES (MANDATORY — VISIBLY APPLY EVERY ONE): ${selectedCreateTouchObjs.map((t) => t.prompt).join('; ')}.${createTouches.includes('glowing_skin') ? ' [SKIN_FINISH:GLOW]' : ''}`
                         : '';
-                bodyPrompt = `DAILY SOCIAL POST FOR ${selectedTarget.label}. ${nicheText.trim() ? `Creator Niche / Identity: ${nicheText.trim()}. ` : ''}Post Vibe: ${selectedPostType.label}. Visual direction: ${selectedPostType.visualGuidance} ${
+                bodyPrompt = `DAILY SOCIAL POST FOR ${selectedTarget.label}. ${nicheText.trim() ? `${contentMode === 'business' ? 'Business Profile / Niche' : 'Creator Niche / Identity'}: ${nicheText.trim()}. ` : ''}Post Vibe: ${effectivePostType.label}. Visual direction: ${effectivePostType.visualGuidance} ${
                     extractedShotSheet
                         ? `EXACT PHOTOGRAPHY SHOT SHEET TO FOLLOW: ${extractedShotSheet}${outfitGuard} `
                         : ''
-                }Topic & scene: ${cleanTopic || cleanHeadline || 'Create a brand-new real-camera photograph of the Primary Subject following the shot sheet above'}.${createTouchDirective} ${
+                }Topic & scene: ${sceneTopic || 'Create a brand-new real-camera photograph of the Primary Subject following the shot sheet above'}.${createTouchDirective} ${
                     useLiveOverlay
                         ? `Do NOT render any text, letters, or typography on the image — generate a clean, text-free photograph with calm, uncluttered negative space in the ${overlayPosition} area for a crisp headline overlay.`
                         : cleanHeadline
                           ? `Render ONLY this clean, readable headline on the graphic: "${cleanHeadline}".`
                           : 'Do NOT render any text overlay on the image — make it a clean, authentic, photo-only social post.'
                 }`;
-                captionContext = cleanTopic || cleanHeadline || extractedShotSheet.slice(0, 180) || 'Styled social photo';
+                if (chosenProducts.length > 0) {
+                    const productList = chosenProducts
+                        .map((p) => {
+                            const bits = [
+                                p.price?.trim() ? `listed price ${p.price.trim()}` : '',
+                                p.description?.trim() ? `details: ${p.description.trim()}` : '',
+                            ]
+                                .filter(Boolean)
+                                .join(', ');
+                            return `"${p.name}"${bits ? ` (${bits})` : ''}`;
+                        })
+                        .join('; ');
+                    bodyPrompt += ` PRODUCTS TO FEATURE (REAL MERCHANDISE — MANDATORY): ${productList}. Feature ${
+                        chosenProducts.length > 1 ? 'these exact products' : 'this exact product'
+                    } physically present in the scene (in-hand, on a surface, or as a styled hero shot) with the real label, packaging, colors and branding clearly visible — never a generic lookalike and never invented text, reviews, awards or claims on the packaging. Mention the price only where it fits naturally, never as a parenthetical label.`;
+                }
+                bodyPrompt += buildSeriesDirective(signatureSeries, {
+                    mode: 'create',
+                    contentMode: contentMode === 'business' ? 'business' : 'creator',
+                });
+                if (checkBrief) {
+                    const fixes = checkBrief.fixes.length > 0
+                        ? checkBrief.fixes.join('; ')
+                        : 'stronger subject separation, contrast and color clarity at phone size';
+                    bodyPrompt += `\n[PRE-POST CHECK REBUILD — MANDATORY]: The original photo scored ${checkBrief.score}/100.${rebuildConcept ? ` NEW CONCEPT TO STAGE (follow it exactly, do not copy the original framing): "${rebuildConcept}".` : ''} Fix every issue: ${fixes}. Keep what already works: ${checkBrief.strengths.join('; ') || 'the person and the story'}. SHOT DISCIPLINE (MANDATORY): tight waist-up or close-up framing where the person fills 55–70% of the frame; eyes and face tack-sharp with crisp focus; no chopped hands, wrists or limbs; background strangers and clutter removed or completely blurred; bold contrast and rich natural color; clean mobile-safe framing. Target ${PHOTO_CHECK_PASS_MARK}+ on a strict art-director check.${checkBrief.captionTip ? ` The post angle is: "${checkBrief.captionTip}".` : ''}`;
+                }
+                captionContext = sceneTopic || cleanHeadline || extractedShotSheet.slice(0, 180) || 'Styled social photo';
             }
 
             const effectiveColors: ColorsState =
@@ -1509,9 +1959,12 @@ Return STRICT JSON only:
                 ? logo
                 : { url: null, base64: null, mimeType: null, size: 15, opacity: 100, position: 'top-right' };
 
+            const activeSeriesTemplate = signatureSeries?.enabled
+                ? getSeriesTemplate(signatureSeries.template)
+                : null;
             const postTextState: TextState = {
                 headline: useLiveOverlay ? '' : cleanHeadline,
-                headlineFont: 'Montserrat',
+                headlineFont: activeSeriesTemplate?.headlineFont || 'Montserrat',
                 headlineSize: 64,
                 headlineWeight: 'bold',
                 headlineItalic: false,
@@ -1543,9 +1996,55 @@ Return STRICT JSON only:
                 (dailyMode === 'create' && createTouches.includes('glowing_skin'));
 
             let finalImage: ImageAsset;
+            let captionPromise: Promise<void> | null = null;
+            let finalCheckScore: number | null = null;
+            let finalCheckResult: PhotoCheckResult | null = null;
+
+            // Score the finished image — the exact bytes saved and downloaded — so a
+            // re-upload of the rebuilt file returns the same cached verdict.
+            const blobToBase64 = (blob: Blob) =>
+                new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+                    reader.onerror = () => reject(reader.error);
+                    reader.readAsDataURL(blob);
+                });
+            const runDeliveryCheck = async (img: ImageAsset) => {
+                const finishedUrl = await renderFinishedImageDataUrl(img.url, DEFAULT_PHOTO_FINISH).catch(
+                    () => img.url
+                );
+                let base64 = img.base64;
+                let mimeType = img.mimeType;
+                if (finishedUrl.startsWith('data:')) {
+                    const comma = finishedUrl.indexOf(',');
+                    const semi = finishedUrl.indexOf(';');
+                    base64 = finishedUrl.slice(comma + 1);
+                    mimeType = finishedUrl.slice(5, semi) || 'image/png';
+                } else if (/^https?:/i.test(finishedUrl)) {
+                    try {
+                        const fetched = await fetch(finishedUrl);
+                        if (fetched.ok) {
+                            const blob = await fetched.blob();
+                            const fetchedBase64 = await blobToBase64(blob);
+                            if (fetchedBase64) {
+                                base64 = fetchedBase64;
+                                mimeType = blob.type || mimeType;
+                            }
+                        }
+                    } catch {
+                        // Fall back to the in-memory bytes.
+                    }
+                }
+                if (!base64 || !mimeType) {
+                    return runPhotoCheck(img, checkBrief?.context || '');
+                }
+                return runPhotoCheck({ base64, mimeType }, checkBrief?.context || '');
+            };
 
             if (dailyMode === 'retouch' && retouchPhoto) {
                 setGenerationStage('Retouching your photo and picking the sharpest result...');
+                // fal handles concurrent edits, so best-of-2 retouch runs in parallel (half the wait).
+                // Retouch is billed as one variation, so a single successful candidate is still fair.
                 const settled = await Promise.allSettled([
                     generateDesign(
                         ai,
@@ -1597,6 +2096,7 @@ Return STRICT JSON only:
                     throw new Error(firstRejected?.reason?.message || 'No retouched image was returned. Please try again.');
                 }
 
+                setGenerationStep(1);
                 setGenerationStage('Scoring face identity, framing & studio polish...');
                 const ranked = await rankRetouchCandidates(retouchPhoto, validCandidates, {
                     allowBgChange: wantsBgChange,
@@ -1648,7 +2148,10 @@ Return STRICT JSON only:
                             }).catch(() => ({ available: false, results: [] }));
                             const curObj = retryCheck?.results?.find((r) => r.index === 0)?.objectiveScore ?? 0;
                             const retryObj = retryCheck?.results?.find((r) => r.index === 1)?.objectiveScore ?? 0;
-                            if (!retryCheck?.available || retryObj >= curObj - 3) {
+                            // Only swap in the retry when it was actually measured; an unavailable
+                            // verifier must not let an unaudited image replace the ranked winner.
+                            if (retryCheck?.available && retryObj >= curObj - 3) {
+                                ranked.verifiedScores[winnerIndex] = true;
                                 winner = { ...retryImg, id: `retouch_fix_${Date.now()}` };
                                 validCandidates[winnerIndex] = winner;
                                 scoresList[winnerIndex] = Math.max(scoresList[winnerIndex] || 75, retryObj);
@@ -1659,12 +2162,25 @@ Return STRICT JSON only:
                     }
                 }
 
+                if (checkBrief) {
+                    try {
+                        setGenerationStage('Checking your retouch against the quality bar...');
+                        const retouchCheck = await runDeliveryCheck(winner);
+                        finalCheckResult = retouchCheck;
+                        finalCheckScore = retouchCheck.score;
+                    } catch (checkErr) {
+                        console.warn('Retouch quality re-check skipped:', checkErr);
+                    }
+                }
+
                 finalImage = winner;
+                captionPromise = generateSocialCaption(captionContext, cleanHeadline, finalImage).catch(() => {});
                 setRetouchCandidates(validCandidates);
                 setActiveCandidateIdx(winnerIndex);
                 setCandidateScores(scoresList);
+                setCandidateScoresVerified(ranked.verifiedScores);
             } else {
-                const candidateCalls = createBestOfTwo ? [0, 1] : [0];
+                const candidateCalls = useBestOfTwo ? [0, 1] : [0];
                 const createSettled = await Promise.allSettled(
                     candidateCalls.map(() =>
                         generateDesign(
@@ -1705,55 +2221,107 @@ Return STRICT JSON only:
                 }
 
                 finalImage = createCandidates[0];
-                setGenerationStage('Auditing face likeness, outfit & photo quality...');
-                const audit = await auditGeneratedDailyPost(finalImage, imagesForGen, {
-                    mode: dailyMode,
-                    requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
-                    requestedOutfit: requestedOutfitSummary,
-                    sceneSummary: captionContext,
-                    requestedTouches: requestedTouchLabels,
-                    wantsGlowingSkin: wantsGlowingSkinPass,
-                });
-
-                if (!audit.passed && audit.fixInstructions) {
-                    setGenerationStage('Refining details to pass quality check...');
+                captionPromise = generateSocialCaption(captionContext, cleanHeadline, finalImage).catch(() => {});
+                setGenerationStep(1);
+                if (checkBrief) {
+                    // Rebuilds are re-scored with the exact Pre-Post Check rubric and the
+                    // same context a re-upload would use, so the promised score is honest.
+                    setGenerationStage('Checking the rebuild against the quality bar...');
                     try {
-                        const retryTextState: TextState = {
-                            ...postTextState,
-                            body: `${postTextState.body}\n\n[MANDATORY QUALITY AUDIT FIX — CORRECT THESE ISSUES]: ${audit.fixInstructions}`,
-                        };
-                        const retryResults = await generateDesign(
-                            ai,
-                            imagesForGen,
-                            effectiveLogo,
-                            effectiveColors,
-                            dailyPrefs,
-                            'daily_post',
-                            null,
-                            '',
-                            retryTextState,
-                            'improve',
-                            null,
-                            selectedTarget.aspectRatio
-                        );
-                        const retryImage = retryResults?.[0]?.image;
-                        if (retryImage?.url) {
-                            // Only swap in the retry if it actually passes the same audit (never replace with something worse)
-                            const retryAudit = await auditGeneratedDailyPost(retryImage, imagesForGen, {
-                                mode: dailyMode,
-                                requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
-                                requestedOutfit: requestedOutfitSummary,
-                                sceneSummary: captionContext,
-                                requestedTouches: requestedTouchLabels,
-                                wantsGlowingSkin: wantsGlowingSkinPass,
-                            });
-                            if (retryAudit.passed) {
-                                finalImage = retryImage;
-                                createCandidates[0] = retryImage;
-                            }
+                        let bestCheck = await runDeliveryCheck(finalImage);
+                        finalCheckResult = bestCheck;
+                        finalCheckScore = bestCheck.score;
+                        for (let attempt = 0; attempt < 2 && bestCheck.score < PHOTO_CHECK_PASS_MARK; attempt++) {
+                            const fixList =
+                                bestCheck.fixes.join('; ') ||
+                                'increase contrast, color richness and subject clarity at phone size';
+                            setGenerationStage(
+                                attempt === 0
+                                    ? 'Applying the last quality fixes...'
+                                    : 'Polishing the final details...'
+                            );
+                            const retryTextState: TextState = {
+                                ...postTextState,
+                                body: `${postTextState.body}\n\n[MANDATORY QUALITY FIXES FROM THE CHECK — CORRECT ALL]: ${fixList}\n[SHOT DISCIPLINE — MANDATORY]: tighten the crop so the person fills most of the frame (waist-up or closer); make the eyes and face tack-sharp; remove any clipped hands/wrists; delete or fully blur background strangers and clutter; boost figure-ground contrast and color richness.`,
+                            };
+                            const retryResults = await generateDesign(
+                                ai,
+                                imagesForGen,
+                                effectiveLogo,
+                                effectiveColors,
+                                dailyPrefs,
+                                'daily_post',
+                                null,
+                                '',
+                                retryTextState,
+                                'improve',
+                                null,
+                                selectedTarget.aspectRatio
+                            );
+                            const retryImage = retryResults?.[0]?.image;
+                            if (!retryImage?.url) break;
+                            const nextCheck = await runDeliveryCheck(retryImage).catch(() => null);
+                            if (!nextCheck || nextCheck.score <= bestCheck.score) break;
+                            finalImage = retryImage;
+                            createCandidates[0] = retryImage;
+                            bestCheck = nextCheck;
+                            finalCheckResult = nextCheck;
+                            finalCheckScore = nextCheck.score;
                         }
-                    } catch (retryErr) {
-                        console.warn('Quality audit auto-retry skipped, keeping initial image:', retryErr);
+                    } catch (checkErr) {
+                        console.warn('Rebuild quality re-check skipped:', checkErr);
+                    }
+                } else {
+                    setGenerationStage('Auditing face likeness, outfit & photo quality...');
+                    const audit = await auditGeneratedDailyPost(finalImage, imagesForGen.filter((img) => !img.productId), {
+                        mode: dailyMode,
+                        requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
+                        requestedOutfit: requestedOutfitSummary,
+                        sceneSummary: captionContext,
+                        requestedTouches: requestedTouchLabels,
+                        wantsGlowingSkin: wantsGlowingSkinPass,
+                    });
+
+                    if (!audit.passed && audit.fixInstructions) {
+                        setGenerationStage('Refining details to pass quality check...');
+                        try {
+                            const retryTextState: TextState = {
+                                ...postTextState,
+                                body: `${postTextState.body}\n\n[MANDATORY QUALITY AUDIT FIX — CORRECT THESE ISSUES]: ${audit.fixInstructions}`,
+                            };
+                            const retryResults = await generateDesign(
+                                ai,
+                                imagesForGen,
+                                effectiveLogo,
+                                effectiveColors,
+                                dailyPrefs,
+                                'daily_post',
+                                null,
+                                '',
+                                retryTextState,
+                                'improve',
+                                null,
+                                selectedTarget.aspectRatio
+                            );
+                            const retryImage = retryResults?.[0]?.image;
+                            if (retryImage?.url) {
+                                // Only swap in the retry if it actually passes the same audit (never replace with something worse)
+                                const retryAudit = await auditGeneratedDailyPost(retryImage, imagesForGen, {
+                                    mode: dailyMode,
+                                    requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
+                                    requestedOutfit: requestedOutfitSummary,
+                                    sceneSummary: captionContext,
+                                    requestedTouches: requestedTouchLabels,
+                                    wantsGlowingSkin: wantsGlowingSkinPass,
+                                });
+                                if (retryAudit.passed) {
+                                    finalImage = retryImage;
+                                    createCandidates[0] = retryImage;
+                                }
+                            }
+                        } catch (retryErr) {
+                            console.warn('Quality audit auto-retry skipped, keeping initial image:', retryErr);
+                        }
                     }
                 }
 
@@ -1766,44 +2334,153 @@ Return STRICT JSON only:
             setGeneratedImage(finalImage);
             scrollToPreview();
             setGenerationStage('Writing caption matched to your finished photo...');
-            await generateSocialCaption(captionContext, cleanHeadline, finalImage).catch(() => {});
+            setGenerationStep(2);
+            if (captionPromise) {
+                await captionPromise;
+            } else {
+                await generateSocialCaption(captionContext, cleanHeadline, finalImage).catch(() => {});
+            }
 
             if (user) {
                 const actionTitle =
                     dailyMode === 'retouch'
                         ? `Photo Retouch (${selectedTarget.shortLabel})`
                         : `Daily Post (${selectedTarget.shortLabel})`;
-                await deductCredits(user.id, actionTitle, requiredCredits, {
+                const deducted = await deductCredits(user.id, actionTitle, requiredCredits, {
                     platform: 'daily_post',
                     mode: dailyMode,
                     socialTarget: selectedTarget.id,
                     aspectRatio: selectedTarget.aspectRatio,
                 });
                 await refreshCredits();
-                const savedUrl = useLiveOverlay
-                    ? await buildExportDataUrl(finalImage.url, DEFAULT_PHOTO_FINISH).catch(() => finalImage.url)
-                    : finalImage.url;
-                saveImageToLibrary({
+                if (!deducted) {
+                    toast.warn('Your image is ready, but the credit deduction did not go through. Check your Credits balance.');
+                }
+                const finishedBg = await renderFinishedImageDataUrl(
+                    finalImage.url,
+                    DEFAULT_PHOTO_FINISH
+                ).catch(() => finalImage.url);
+                let savedUrl = finishedBg;
+                let autoEditState: Record<string, any> | undefined;
+                if (useLiveOverlay) {
+                    savedUrl = await renderCarouselSlideWithOverlay(finishedBg, {
+                        headline: cleanHeadline,
+                        subtext: '',
+                        templateId: overlayTemplateId,
+                        aspectRatio: selectedTarget.aspectRatio as CarouselAspectRatio,
+                        slideNumber: 1,
+                        totalSlides: 1,
+                        creatorHandle: '',
+                        showSwipeCue: false,
+                        textPosition: overlayPosition,
+                        fontScale: overlayFontScale,
+                        preserveSourceAspect: dailyMode === 'retouch',
+                    }).catch(() => finishedBg);
+                    const bgSaved = await saveImageToLibrary({
+                        dataUrl: finishedBg,
+                        type: 'carousel_bg',
+                        platform: 'daily_post_bg',
+                        title: `BG · ${cleanHeadline}`.slice(0, 80),
+                        aspectRatio: selectedTarget.aspectRatio,
+                    });
+                    if (bgSaved) autoEditState = buildDailyEditState(bgSaved.id);
+                }
+                const autoSaved = await saveImageToLibrary({
                     dataUrl: savedUrl,
                     type: 'thumbnail',
                     platform: 'daily_post',
                     title: cleanHeadline || captionContext.slice(0, 60) || actionTitle,
                     aspectRatio: selectedTarget.aspectRatio,
-                }).catch(() => {});
+                    editState: autoEditState || null,
+                }).catch(() => null);
+                if (autoSaved) {
+                    setEditingLibraryId(autoSaved.id);
+                    if (autoEditState?.backgroundId) setEditingBackgroundId(autoEditState.backgroundId);                    if (checkBrief && finalCheckResult) {
+                        // Pin the exactly-saved file to the verdict just shown so a
+                        // re-upload of this rebuilt photo repeats it instead of
+                        // resampling the scoring model.
+                        try {
+                            const token = getAuthToken();
+                            const savedRes = await fetch(`${getApiBaseUrl()}/api/library/file/${autoSaved.id}`, {
+                                headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                            });
+                            if (savedRes.ok) {
+                                const savedBlob = await savedRes.blob();
+                                const savedBase64 = await blobToBase64(savedBlob);
+                                if (savedBase64) {
+                                    // The check sheet optimizes uploads before scoring, so pin
+                                    // the verdict to that same optimized encoding. Re-uploading
+                                    // the saved file then hits the cache exactly (0 bits).
+                                    const savedMime = savedBlob.type || 'image/png';
+                                    const optimized = await optimizeImageForAI(savedBase64, savedMime).catch(() => null);
+                                    await rememberPhotoCheck(
+                                        optimized
+                                            ? { base64: optimized.base64, mimeType: optimized.mimeType }
+                                            : { base64: savedBase64, mimeType: savedMime },
+                                        checkBrief.context,
+                                        finalCheckResult
+                                    );
+                                }
+                            }
+                        } catch {
+                            // The next check simply re-scores.
+                        }
+                    }
+                } else {
+                    toast.warn('Generated, but saving to My Library failed. Use Download to keep this image.');
+                }
             }
 
+            // The rebuild brief is one-shot: keeping it would pin every later post in this
+            // session to the old photo's fixes, disable best-of-2, and inject stale advice.
+            setCheckBrief(null);
+
+            setPostCheckScore(finalCheckScore);
             toast.success(
-                dailyMode === 'retouch'
-                    ? 'Photo retouched & quality-checked! Compare Before/After or download.'
-                    : 'Daily Post verified & ready! Download the image & copy your caption.'
+                finalCheckScore !== null
+                    ? finalCheckScore >= PHOTO_CHECK_PASS_MARK
+                        ? `Quality check passed — ${finalCheckScore}/100. Ready to post!`
+                        : finalCheckScore >= 70
+                          ? `Rebuilt with your fixes — now ${finalCheckScore}/100 and very close to green.`
+                          : `Rebuilt with your fixes — now ${finalCheckScore}/100. Tap Generate to push it further.`
+                    : dailyMode === 'retouch'
+                      ? 'Photo retouched & quality-checked! Compare Before/After or download.'
+                      : 'Daily Post verified & ready! Download the image & copy your caption.'
             );
         } catch (err: any) {
             toast.error(err?.message || 'Failed to generate Daily Post.');
         } finally {
             setIsGenerating(false);
             setGenerationStage('');
+            setGenerationStep(0);
+            setGenerationElapsedSec(0);
+            generationStartedAtRef.current = 0;
         }
     };
+    generateStarterRef.current = () => {
+        void handleGenerateDailyPost();
+    };
+
+    // Auto-start the rebuild promised by Pre-Post Check's "Rebuild this photo"
+    useEffect(() => {
+        if (!autoGenerateAfterSeedRef.current || !isBrandKitReady) return;
+        if (isGenerating) {
+            autoGenerateAfterSeedRef.current = false;
+            return;
+        }
+        const readyToGenerate =
+            dailyMode === 'retouch'
+                ? Boolean(retouchPhoto)
+                : Boolean(topic.trim() || headlineOnImage.trim() || checkBrief);
+        if (!readyToGenerate) {
+            autoGenerateAfterSeedRef.current = false;
+            return;
+        }
+        autoGenerateAfterSeedRef.current = false;
+        window.setTimeout(() => {
+            if (aliveRef.current) generateStarterRef.current();
+        }, 700);
+    }, [isBrandKitReady, dailyMode, topic, headlineOnImage, retouchPhoto, isGenerating, checkBrief]);
 
     const handleRegenerateCaption = async () => {
         if (isRegeneratingCaption) return;
@@ -1855,13 +2532,15 @@ Return STRICT JSON only:
                 await deductCredits(user.id, 'Daily Post AI Edit', CREDIT_COSTS.AI_EDIT, { feature: 'daily_post_edit' });
                 await refreshCredits();
                 const savedUrl = await buildExportDataUrl(edited.url).catch(() => edited.url);
-                saveImageToLibrary({
+                const savedItem = await saveImageToLibrary({
                     dataUrl: savedUrl,
                     type: 'thumbnail',
                     platform: 'daily_post',
                     title: `${activeHeadline.trim() || 'Daily Post'} (Edited)`,
                     aspectRatio: selectedTarget.aspectRatio,
-                }).catch(() => {});
+                    replaceId: editingLibraryId || undefined,
+                }).catch(() => null);
+                if (savedItem) setEditingLibraryId(savedItem.id);
             }
             setGeneratedImage(edited);
             setRetouchCandidates((prev) => prev.map((c, i) => (i === activeCandidateIdx ? edited : c)));
@@ -1891,13 +2570,15 @@ Return STRICT JSON only:
                 await deductCredits(user.id, 'Daily Post Upscale', CREDIT_COSTS.AI_UPSCALE, { feature: 'daily_post_upscale' });
                 await refreshCredits();
                 const savedUrl = await buildExportDataUrl(upscaled.url).catch(() => upscaled.url);
-                saveImageToLibrary({
+                const savedItem = await saveImageToLibrary({
                     dataUrl: savedUrl,
                     type: 'thumbnail',
                     platform: 'daily_post',
                     title: `${activeHeadline.trim() || 'Daily Post'} (Upscaled HD)`,
                     aspectRatio: selectedTarget.aspectRatio,
-                }).catch(() => {});
+                    replaceId: editingLibraryId || undefined,
+                }).catch(() => null);
+                if (savedItem) setEditingLibraryId(savedItem.id);
             }
             setGeneratedImage(upscaled);
             setRetouchCandidates((prev) => prev.map((c, i) => (i === activeCandidateIdx ? upscaled : c)));
@@ -1909,7 +2590,23 @@ Return STRICT JSON only:
         }
     };
 
-    const overlayTemplateId = mapDailyStyleToOverlayTemplate(textDesignStyleId);
+    const overlayTemplateId = mapDailyStyleToOverlayTemplate(textDesignStyleId, signatureSeries);
+
+    const buildDailyEditState = (backgroundId: string) => ({
+        kind: 'daily_post',
+        version: 1,
+        backgroundId,
+        mode: dailyMode,
+        headline: activeHeadline.trim(),
+        templateStyleId: textDesignStyleId,
+        position: overlayPosition,
+        fontScale: overlayFontScale,
+        aspectRatio: selectedTarget.aspectRatio,
+        targetId: selectedTarget.id,
+        caption,
+        hashtags,
+        topic,
+    });
 
     const buildExportDataUrl = async (baseUrl: string, finishOverride?: PhotoFinishState): Promise<string> => {
         const finished = await renderFinishedImageDataUrl(baseUrl, finishOverride ?? photoFinish);
@@ -1935,16 +2632,58 @@ Return STRICT JSON only:
         if (!user || !generatedImageUrl || isSavingLibrary) return;
         setIsSavingLibrary(true);
         try {
-            const finalUrl = await buildExportDataUrl(generatedImageUrl);
+            const finishedBg = await renderFinishedImageDataUrl(generatedImageUrl, photoFinish);
+            const headline = activeHeadline.trim();
+            const useOverlay = liveTextOverlay && headline.length > 0;
+            let editState: Record<string, any> | undefined;
+            let finalUrl = finishedBg;
+            if (useOverlay) {
+                finalUrl = await renderCarouselSlideWithOverlay(finishedBg, {
+                    headline,
+                    subtext: '',
+                    templateId: overlayTemplateId,
+                    aspectRatio: selectedTarget.aspectRatio as CarouselAspectRatio,
+                    slideNumber: 1,
+                    totalSlides: 1,
+                    creatorHandle: '',
+                    showSwipeCue: false,
+                    textPosition: overlayPosition,
+                    fontScale: overlayFontScale,
+                    preserveSourceAspect: dailyMode === 'retouch',
+                });
+                const bgSaved = await saveImageToLibrary({
+                    dataUrl: finishedBg,
+                    type: 'carousel_bg',
+                    platform: 'daily_post_bg',
+                    title: `BG · ${headline}`.slice(0, 80),
+                    aspectRatio: selectedTarget.aspectRatio,
+                });
+                if (bgSaved) editState = buildDailyEditState(bgSaved.id);
+            }
             const saved = await saveImageToLibrary({
                 dataUrl: finalUrl,
                 type: 'thumbnail',
                 platform: 'daily_post',
-                title: `${activeHeadline.trim() || topic.trim() || 'Daily Post'}`.slice(0, 80),
+                title: `${headline || topic.trim() || 'Daily Post'}`.slice(0, 80),
                 aspectRatio: selectedTarget.aspectRatio,
+                editState: editState || null,
+                replaceId: editingLibraryId || undefined,
             });
             if (saved) {
-                toast.success('Finished post saved to My Library!');
+                const wasEditing = Boolean(editingLibraryId);
+                setEditingLibraryId(saved.id);
+                if (editState?.backgroundId) {
+                    const previousBg = editingBackgroundId;
+                    setEditingBackgroundId(editState.backgroundId);
+                    if (previousBg && previousBg !== editState.backgroundId) {
+                        deleteLibraryItem(previousBg).catch(() => {});
+                    }
+                }
+                toast.success(
+                    wasEditing
+                        ? 'Changes saved — your library post is updated!'
+                        : 'Finished post saved to My Library!'
+                );
             } else {
                 toast.error('Could not save post to Library.');
             }
@@ -1994,6 +2733,7 @@ Return STRICT JSON only:
 
     return (
         <div
+            className="studio-scroll-pane"
             style={{
                 flex: 1,
                 overflow: 'auto',
@@ -2013,7 +2753,7 @@ Return STRICT JSON only:
                         </p>
                     </div>
                     <Link
-                        to="/dashboard/brand-kit"
+                        to={brandKitTo}
                         style={{
                             padding: '7px 12px',
                             borderRadius: '10px',
@@ -2073,6 +2813,34 @@ Return STRICT JSON only:
                         );
                     })}
                 </div>
+
+                {signatureSeries?.enabled && dailyMode !== 'carousel' && (
+                    <div
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            flexWrap: 'wrap',
+                            padding: '8px 12px',
+                            borderRadius: '11px',
+                            border: '1px solid #d8ccf0',
+                            background: '#faf7ff',
+                            marginBottom: '14px',
+                        }}
+                    >
+                        <span style={{ fontSize: '12px', fontWeight: 800, color: '#4c1d95' }}>
+                            ✦ Signature Series ·{' '}
+                            {signatureSeries.name?.trim() || getSeriesTemplate(signatureSeries.template)?.label || 'On'}
+                        </span>
+                        <Link
+                            to={brandKitTo}
+                            style={{ fontSize: '11.5px', fontWeight: 800, color: '#7e22ce', textDecoration: 'none', whiteSpace: 'nowrap' }}
+                        >
+                            Change ›
+                        </Link>
+                    </div>
+                )}
 
                 {dailyMode === 'carousel' ? (
                     <CarouselBuilder
@@ -2410,6 +3178,33 @@ Return STRICT JSON only:
                                             );
                                         })}
                                     </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={handleSaveRetouchDefaults}
+                                        disabled={isSavingRetouchDefaults}
+                                        style={{
+                                            width: '100%',
+                                            marginTop: '9px',
+                                            padding: '9px 12px',
+                                            borderRadius: '10px',
+                                            border: hasSavedRetouchDefaults ? '1px solid #a7f3d0' : '1px dashed #c4b5e0',
+                                            background: hasSavedRetouchDefaults ? '#ecfdf5' : '#ffffff',
+                                            color: hasSavedRetouchDefaults ? '#047857' : '#4c1d95',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            cursor: isSavingRetouchDefaults ? 'wait' : 'pointer',
+                                        }}
+                                    >
+                                        {isSavingRetouchDefaults
+                                            ? 'Saving…'
+                                            : hasSavedRetouchDefaults
+                                              ? '📌 Default look saved — every Retouch starts here'
+                                              : '📌 Use this look as my default Retouch'}
+                                    </button>
+                                    <p style={{ margin: '5px 0 0', fontSize: '11px', color: '#6b7280' }}>
+                                        Stored in your Brand Kit — applies on every device, and can be changed anytime.
+                                    </p>
                                 </div>
 
                                 {/* Optional Extra Touches: Camera Vibes, Invisible Glow-Up & Cleanup */}
@@ -2685,10 +3480,102 @@ Return STRICT JSON only:
                             ) : (
                                 <div style={{ fontSize: '12px', color: '#6b7280' }}>
                                     Upload a photo above or{' '}
-                                    <Link to="/dashboard/brand-kit" style={{ color: '#571c86', fontWeight: 700 }}>
+                                    <Link to={brandKitTo} style={{ color: '#571c86', fontWeight: 700 }}>
                                         save a Named Character
                                     </Link>{' '}
                                     for 1-tap reuse.
+                                </div>
+                            )}
+
+                            {dailyMode === 'create' && contentMode === 'business' && (
+                                <div style={{ marginTop: '8px' }}>
+                                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#6b7280', marginBottom: '4px' }}>
+                                        🛍️ Products to feature {attachedProductIds.length > 0 ? `(${attachedProductIds.length} attached)` : '(tap to include, or upload a one-off)'}
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                        <input
+                                            ref={productUploadInputRef}
+                                            type="file"
+                                            accept="image/*"
+                                            style={{ display: 'none' }}
+                                            onChange={handleAdhocProductUpload}
+                                        />
+                                        {allProducts.map((p) => {
+                                            const selected = attachedProductIds.includes(p.id);
+                                            const isAdhoc = p.id.startsWith('adhoc_product_');
+                                            return (
+                                                <button
+                                                    key={p.id}
+                                                    type="button"
+                                                    onClick={() => toggleProduct(p)}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '6px',
+                                                        padding: '4px 10px 4px 4px',
+                                                        borderRadius: '999px',
+                                                        border: selected ? '1.5px solid #b45309' : '1px solid #e7d5b5',
+                                                        background: selected ? 'linear-gradient(135deg, #b45309, #d97706)' : '#fffdf7',
+                                                        color: selected ? '#ffffff' : '#3f3527',
+                                                        fontSize: '12px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    {p.photo?.url ? (
+                                                        <img
+                                                            src={p.photo.url}
+                                                            alt={p.name}
+                                                            style={{ width: '20px', height: '20px', borderRadius: '50%', objectFit: 'cover' }}
+                                                        />
+                                                    ) : (
+                                                        <span style={{ fontSize: '13px' }}>🛍️</span>
+                                                    )}
+                                                    <span>{p.name}</span>
+                                                    {p.price?.trim() && <span style={{ fontSize: '10.5px', opacity: 0.8 }}>{p.price.trim()}</span>}
+                                                    {selected && <span>✓</span>}
+                                                    {isAdhoc && (
+                                                        <span
+                                                            role="button"
+                                                            aria-label={`Remove ${p.name}`}
+                                                            onClick={(ev) => {
+                                                                ev.stopPropagation();
+                                                                removeAdhocProduct(p.id);
+                                                            }}
+                                                            style={{
+                                                                marginLeft: '2px',
+                                                                fontSize: '13px',
+                                                                lineHeight: 1,
+                                                                opacity: 0.85,
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            ×
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            );
+                                        })}
+                                        <button
+                                            type="button"
+                                            onClick={() => productUploadInputRef.current?.click()}
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px',
+                                                padding: '4px 10px',
+                                                borderRadius: '999px',
+                                                border: '1.5px dashed #e0c99b',
+                                                background: '#fffdf7',
+                                                color: '#8a5a10',
+                                                fontSize: '12px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            + Product photo
+                                        </button>
+                                    </div>
                                 </div>
                             )}
 
@@ -2775,7 +3662,8 @@ Return STRICT JSON only:
                             />
                         </div>
 
-                        {/* Today's 3-Idea Drop */}
+                        {/* Today's 3-Idea Drop — only when starting blank; arriving from Today already carries an idea */}
+                        {!seededFromToday && (
                         <div
                             style={{
                                 background: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)',
@@ -2845,6 +3733,7 @@ Return STRICT JSON only:
                                 </div>
                             )}
                         </div>
+                        )}
 
                         {/* Collapsible Advanced Options Toggle */}
                         <button
@@ -2889,7 +3778,10 @@ Return STRICT JSON only:
                                         <button
                                             key={pt.id}
                                             type="button"
-                                            onClick={() => setPostTypeId(pt.id)}
+                                            onClick={() => {
+                                                postTypeTouchedRef.current = true;
+                                                setPostTypeId(pt.id);
+                                            }}
                                             style={{
                                                 padding: '8px 9px',
                                                 borderRadius: '10px',
@@ -2938,7 +3830,7 @@ Return STRICT JSON only:
                                             {isSavingNiche ? 'Saving...' : '💾 Save to Profile'}
                                         </button>
                                     )}
-                                    <Link to="/dashboard/brand-kit" style={{ fontSize: '11px', fontWeight: 700, color: '#7e22ce', textDecoration: 'none' }}>
+                                    <Link to={brandKitTo} style={{ fontSize: '11px', fontWeight: 700, color: '#7e22ce', textDecoration: 'none' }}>
                                         Brand Kit →
                                     </Link>
                                 </div>
@@ -3299,8 +4191,51 @@ Return STRICT JSON only:
                     >
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                             <h2 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, color: '#111827' }}>
-                                Ready-to-Post Pack ({selectedTarget.shortLabel})
+                                {editingLibraryId ? 'Editing Saved Post' : 'Ready-to-Post Pack'} ({selectedTarget.shortLabel})
                             </h2>
+                            {postCheckScore !== null && (() => {
+                                const tone = getPhotoCheckTone(postCheckScore);
+                                const color = tone === 'good' ? '#15803d' : tone === 'ok' ? '#b45309' : '#b91c1c';
+                                const background = tone === 'good' ? '#eaf7ee' : tone === 'ok' ? '#fef4e7' : '#fdecec';
+                                const border = tone === 'good' ? '#c9ebd3' : tone === 'ok' ? '#f2ddb8' : '#f6caca';
+                                const label = tone === 'good' ? 'Passed' : tone === 'ok' ? 'Close' : 'Needs work';
+                                return (
+                                    <div
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            alignSelf: 'flex-start',
+                                            padding: '5px 10px',
+                                            borderRadius: '999px',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            color,
+                                            background,
+                                            border: `1px solid ${border}`,
+                                        }}
+                                    >
+                                        <span aria-hidden="true">●</span>
+                                        Quality check {postCheckScore}/100 · {label}
+                                    </div>
+                                );
+                            })()}
+                            {editingLibraryId && (
+                                <div
+                                    style={{
+                                        padding: '8px 11px',
+                                        borderRadius: '10px',
+                                        background: '#f5eeff',
+                                        border: '1px solid #e2d4f8',
+                                        color: '#4c1d95',
+                                        fontSize: '12px',
+                                        lineHeight: 1.45,
+                                    }}
+                                >
+                                    ✏️ Editing a post from <strong>My Library</strong> — move or rewrite the headline below,
+                                    then tap <strong>Save to Library</strong> to update the same item.
+                                </div>
+                            )}
                             {generatedImage && (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                     {/* Primary Share + Download 50/50 row */}
@@ -3444,8 +4379,56 @@ Return STRICT JSON only:
                                 <strong style={{ fontSize: '15px' }}>
                                     {generationStage || `Designing your ${selectedTarget.shortLabel} post...`}
                                 </strong>
-                                <span style={{ fontSize: '12.5px', color: '#6b7280', marginTop: '4px' }}>
-                                    Creating visual, auditing face &amp; quality, and writing your caption
+                                <div
+                                    style={{
+                                        marginTop: '16px',
+                                        width: '100%',
+                                        maxWidth: '270px',
+                                        display: 'grid',
+                                        gap: '9px',
+                                        textAlign: 'left',
+                                    }}
+                                >
+                                    {generationStepLabels.map((label, idx) => {
+                                        const done = generationStep > idx;
+                                        const active = generationStep === idx;
+                                        return (
+                                            <div
+                                                key={label}
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '9px',
+                                                    fontSize: '12.5px',
+                                                    fontWeight: active ? 700 : 500,
+                                                    color: done ? '#15803d' : active ? '#571c86' : '#a1a1aa',
+                                                }}
+                                            >
+                                                <span
+                                                    style={{
+                                                        width: '18px',
+                                                        height: '18px',
+                                                        borderRadius: '50%',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        fontSize: '11px',
+                                                        background: done ? '#dcfce7' : active ? '#f3e8ff' : '#f4f4f5',
+                                                        color: done ? '#15803d' : '#7e22ce',
+                                                        flexShrink: 0,
+                                                    }}
+                                                >
+                                                    {done ? '✓' : active ? '●' : ''}
+                                                </span>
+                                                {label}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                <span style={{ fontSize: '12px', color: '#6b7280', marginTop: '14px' }}>
+                                    {generationElapsedSec > 0
+                                        ? `${generationElapsedSec}s — this includes a quality check`
+                                        : 'Hang tight — this includes a quality check'}
                                 </span>
                             </div>
                         ) : generatedImageUrl ? (
@@ -3496,7 +4479,10 @@ Return STRICT JSON only:
                                                     inset: 0,
                                                     width: '100%',
                                                     height: '100%',
-                                                    objectFit: 'cover',
+                                                    // Match the After layer's framing and finish exactly,
+                                                    // otherwise the slider compares different crops/colors.
+                                                    objectFit: 'contain',
+                                                    filter: buildPhotoFinishCssFilter(photoFinish),
                                                     clipPath: `inset(0 ${100 - comparePercent}% 0 0)`,
                                                     pointerEvents: 'none',
                                                 }}
@@ -3697,12 +4683,16 @@ Return STRICT JSON only:
                                         {retouchCandidates.map((cand, idx) => {
                                             const active = idx === activeCandidateIdx;
                                             const score = candidateScores[idx];
+                                            const scoreShown = candidateScoresVerified[idx] === true;
                                             const topScore = candidateScores.length ? Math.max(...candidateScores) : null;
                                             const isBest =
                                                 dailyMode === 'retouch' &&
                                                 topScore !== null &&
                                                 score === topScore &&
                                                 candidateScores.indexOf(topScore) === idx;
+                                            const label = isBest
+                                                ? `✨ Best Pick${scoreShown && score ? ` · ${score}` : ''}`
+                                                : `Option ${idx + 1}${scoreShown && score ? ` · ${score}` : ''}`;
                                             return (
                                                 <button
                                                     key={cand.id || idx}
@@ -3723,7 +4713,7 @@ Return STRICT JSON only:
                                                         cursor: 'pointer',
                                                     }}
                                                 >
-                                                    {isBest ? `✨ Best Pick · ${score ?? ''}` : `Option ${idx + 1}${score ? ` · ${score}` : ''}`}
+                                                    {label}
                                                 </button>
                                             );
                                         })}
@@ -3859,7 +4849,11 @@ Return STRICT JSON only:
                                                         whiteSpace: 'nowrap',
                                                     }}
                                                 >
-                                                    {isSavingLibrary ? 'Saving...' : '💾 Save to Library'}
+                                                    {isSavingLibrary
+                                                        ? 'Saving...'
+                                                        : editingLibraryId
+                                                          ? '💾 Save Changes to Library'
+                                                          : '💾 Save to Library'}
                                                 </button>
                                             )}
                                         </div>

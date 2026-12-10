@@ -23,9 +23,9 @@ import { isSupportedVideoFile, extractFramesFromVideo } from '../../../shared/ut
 import { RepurposeResult, ClipGenerationOptions, CropMode, CaptionStyle, CaptionPosition, ViralClip } from '../../../types/repurpose';
 import { useAuth } from '../../../contexts/AuthContext';
 import { triggerOutOfCreditsModal } from '../../../components/modals/OutOfCreditsModal';
-import { exportOrShareFile, notifySavedOnDevice } from '../../../lib/capacitor';
+import { exportOrShareFile, notifySavedOnDevice, getApiBaseUrl } from '../../../lib/capacitor';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = getApiBaseUrl();
 
 interface RepurposeModuleProps {
     onResultsGenerated?: (results: RepurposeResult) => void;
@@ -78,6 +78,9 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
         include_transitions: true,
         virality_threshold: 65,
         overlap_prevention: true,
+        progress_bar: true,
+        dynamic_zoom: true,
+        brand_watermark: true,
     });
 
     const handleDownloadClip = async (clip: ViralClip) => {
@@ -869,6 +872,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                         {(
                             [
                                 { id: 'center', label: '🎯 Auto Center' },
+                                { id: 'auto_track', label: '🧠 AI Speaker Track' },
                                 { id: 'split_podcast', label: '🎙️ 2-Speaker Split' },
                                 { id: 'blur_fit', label: '🎬 Full-Frame Blur' },
                                 { id: 'left', label: '⬅️ Focus Left' },
@@ -906,6 +910,11 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                             🎙️ Stacks the left speaker on top and right speaker on bottom in Full HD 1080×1920 — ideal for 2-person podcasts &amp; interviews.
                         </p>
                     )}
+                    {options.crop_mode === 'auto_track' && (
+                        <p style={{ margin: '7px 0 0', fontSize: '12px', color: '#571c86', fontWeight: 500 }}>
+                            🧠 AI finds the face of whoever is talking and glides the 9:16 crop window to follow them — like a camera operator.
+                        </p>
+                    )}
                 </div>
 
                 <div className="feature-toggles" style={{ marginTop: '14px' }}>
@@ -932,6 +941,30 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                             onChange={(e) => setOptions({ ...options, overlap_prevention: e.target.checked })}
                         />
                         <span>Prevent Overlapping Clips</span>
+                    </label>
+                    <label className="feature-toggle">
+                        <input 
+                            type="checkbox"
+                            checked={options.progress_bar !== false}
+                            onChange={(e) => setOptions({ ...options, progress_bar: e.target.checked })}
+                        />
+                        <span>Progress Bar (retention boost)</span>
+                    </label>
+                    <label className="feature-toggle">
+                        <input 
+                            type="checkbox"
+                            checked={options.dynamic_zoom !== false}
+                            onChange={(e) => setOptions({ ...options, dynamic_zoom: e.target.checked })}
+                        />
+                        <span>Dynamic Zoom (slow push-in)</span>
+                    </label>
+                    <label className="feature-toggle">
+                        <input 
+                            type="checkbox"
+                            checked={options.brand_watermark !== false}
+                            onChange={(e) => setOptions({ ...options, brand_watermark: e.target.checked })}
+                        />
+                        <span>Brand Kit Logo Watermark</span>
                     </label>
                 </div>
 
@@ -1209,6 +1242,18 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                                         <div style={{ color: '#571c86', fontWeight: 600, fontSize: '11px', marginBottom: '6px' }}>
                                             {(clip.hashtags && clip.hashtags.length > 0 ? clip.hashtags : ['#shorts', '#viral']).join(' ')}
                                         </div>
+                                        {Array.isArray(clip.metadata?.virality_reasons) && clip.metadata.virality_reasons.length > 0 && (
+                                            <div style={{ marginBottom: '7px', paddingTop: '6px', borderTop: '1px dashed #e5d9f7' }}>
+                                                <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.03em', marginBottom: '2px' }}>
+                                                    Why this clip
+                                                </div>
+                                                {clip.metadata.virality_reasons.map((reason, ri) => (
+                                                    <div key={ri} style={{ fontSize: '11px', color: '#6b7280', lineHeight: 1.35 }}>
+                                                        • {reason}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => handleCopySocialPack(clip)}

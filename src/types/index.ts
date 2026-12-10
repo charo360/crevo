@@ -12,6 +12,10 @@ export interface ImageAsset {
     mimeType: string;
     characterId?: string;
     characterName?: string;
+    productId?: string;
+    productName?: string;
+    productPrice?: string;
+    productDescription?: string;
 }
 
 export interface SavedCharacter {
@@ -104,6 +108,7 @@ export interface DesignResult {
     isUpscaling?: boolean;
     isResizing?: boolean;
     resizingLabel?: string;
+    resizeStep?: number;
     suggestedHeadline?: string;
     suggestedSubheadline?: string;
     score?: ThumbnailScore;

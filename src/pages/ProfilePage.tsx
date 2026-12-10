@@ -5,7 +5,17 @@ import { useAuth } from '../contexts/AuthContext';
 import { isNativeApp, reloadNativeAppFresh } from '../lib/capacitor';
 import { apiRequest } from '../lib/api';
 
-export const ProfilePage: FC = () => {
+interface ProfilePageProps {
+    backTo?: string;
+    backLabel?: string;
+    embedded?: boolean;
+}
+
+export const ProfilePage: FC<ProfilePageProps> = ({
+    backTo = '/dashboard',
+    backLabel = '← Studio',
+    embedded = false,
+}) => {
     const { user, signOut, updateProfile, loading: authLoading, credits, refreshCredits } = useAuth();
     const navigate = useNavigate();
     const [loading, setLoading] = useState(false);
@@ -140,7 +150,7 @@ export const ProfilePage: FC = () => {
         <div
             className="profile-page"
             style={{
-                minHeight: '100dvh',
+                minHeight: embedded ? 'auto' : '100dvh',
                 background: '#f8f6fc',
                 color: '#111827',
                 fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
@@ -163,7 +173,7 @@ export const ProfilePage: FC = () => {
             >
                 <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#111827' }}>Account</h1>
                 <Link
-                    to="/dashboard"
+                    to={backTo}
                     style={{
                         padding: '7px 12px',
                         borderRadius: '9px',
@@ -175,7 +185,7 @@ export const ProfilePage: FC = () => {
                         whiteSpace: 'nowrap',
                     }}
                 >
-                    ← Studio
+                    {backLabel}
                 </Link>
             </header>
 
@@ -183,7 +193,7 @@ export const ProfilePage: FC = () => {
                 style={{
                     maxWidth: '680px',
                     margin: '0 auto',
-                    padding: '16px 14px calc(108px + env(safe-area-inset-bottom, 0px))',
+                    padding: embedded ? '12px 14px 20px' : '16px 14px calc(108px + env(safe-area-inset-bottom, 0px))',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '14px',
@@ -245,25 +255,25 @@ export const ProfilePage: FC = () => {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
                     {[
                         {
-                            to: '/dashboard/credits',
+                            to: embedded ? '/app/credits' : '/dashboard/credits',
                             icon: '⚡',
                             title: 'Credits & Plans',
                             sub: credits ? `${credits.balance} available` : 'Top up or upgrade',
                         },
                         {
-                            to: '/dashboard/brand-kit',
+                            to: embedded ? '/app/brand' : '/dashboard/brand-kit',
                             icon: '⭐',
                             title: 'Brand Kit',
                             sub: 'Faces, logo & colors',
                         },
                         {
-                            to: '/dashboard/library',
+                            to: embedded ? '/app/library' : '/dashboard/library',
                             icon: '📁',
                             title: 'My Library',
                             sub: '7-day saved work',
                         },
                         {
-                            to: '/affiliates',
+                            to: embedded ? '/app/affiliates' : '/affiliates',
                             icon: '🤝',
                             title: 'Earn 30%',
                             sub: 'Affiliate program',

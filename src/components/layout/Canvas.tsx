@@ -2,11 +2,16 @@ import React, { FC } from 'react';
 import { DesignResult, Platform, ImageAsset, ResizeOption } from '../../types';
 import { ICONS } from '../../constants';
 import { DesignResults } from '../design/DesignResults';
+import { GenerationProgress } from '../design/GenerationProgress';
 
 interface CanvasProps {
     results: DesignResult[];
     isGenerating: boolean;
     platform: Platform;
+    generationTitle?: string;
+    generationStages?: string[];
+    generationStep?: number;
+    generationElapsedSec?: number;
     onEdit: (result: DesignResult) => void;
     onAiEdit: (image: ImageAsset) => void;
     onUpscale: (image: ImageAsset) => void;
@@ -21,6 +26,10 @@ export const Canvas: FC<CanvasProps> = ({
     results, 
     isGenerating, 
     platform, 
+    generationTitle,
+    generationStages,
+    generationStep,
+    generationElapsedSec,
     onEdit, 
     onAiEdit, 
     onUpscale, 
@@ -33,10 +42,12 @@ export const Canvas: FC<CanvasProps> = ({
     <main className="canvas-area">
         {isGenerating ? (
             <div className="canvas-placeholder">
-                <div className="spinner-container">
-                    <div className="spinner"></div>
-                    <p>Generating designs... this may take a moment.</p>
-                </div>
+                <GenerationProgress
+                    title={generationTitle || 'Designing your visuals...'}
+                    stages={generationStages || ['Creating your design', 'Quality & text audit', 'Scoring clickability']}
+                    currentStep={generationStep ?? 0}
+                    elapsedSec={generationElapsedSec ?? 0}
+                />
             </div>
         ) : results.length > 0 ? (
             <div style={{ width: '100%' }}>

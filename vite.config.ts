@@ -15,6 +15,15 @@ export default defineConfig(({ mode }) => {
           },
         },
       },
+      preview: {
+        port: 4173,
+        proxy: {
+          '/api': {
+            target: `http://localhost:${env.API_PORT || 4000}`,
+            changeOrigin: true,
+          },
+        },
+      },
       plugins: [react()],
       envPrefix: ['VITE_', 'NEXT_PUBLIC_', 'STRIPE_'],
       resolve: {

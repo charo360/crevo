@@ -74,6 +74,24 @@ export async function getUserCredits(userId: string, forceRefresh: boolean = tru
         return data;
     } catch (error) {
         console.error('Exception fetching user credits:', error);
+        // A transient network failure must not look like "you have no credits".
+        if (typeof window !== 'undefined') {
+            try {
+                const cached = localStorage.getItem(`credits_${userId}`);
+                if (cached) {
+                    const parsed = JSON.parse(cached);
+                    if (typeof parsed?.balance === 'number') {
+                        return {
+                            balance: parsed.balance,
+                            total_earned: parsed.total_earned || 0,
+                            total_spent: parsed.total_spent || 0,
+                        };
+                    }
+                }
+            } catch {
+                // Unreadable cache — fall through
+            }
+        }
         return null;
     }
 }

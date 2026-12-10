@@ -53,6 +53,18 @@ export interface ClipMetadata {
     captions_enabled: boolean;
     transitions?: string[];
     effects?: string[];
+    target_platforms?: string[];
+    virality_reasons?: string[];
+    objective_signals?: {
+        meanVolumeDb?: number | null;
+        maxVolumeDb?: number | null;
+        sceneCuts?: number;
+    } | null;
+    polish?: {
+        progress_bar?: boolean;
+        dynamic_zoom?: boolean;
+        watermark?: boolean;
+    };
 }
 
 export interface MLAnalysis {
@@ -138,6 +150,7 @@ export interface ViralMoment {
     hook_title?: string; // Short, human, scroll-stopping viral title (4-8 words)
     social_caption?: string; // Natural 1-sentence post caption
     hashtags?: string[]; // Topic-specific hashtags
+    virality_reasons?: string[]; // Concrete objective signals behind the score ("why this clip")
     reasoning: string; // AI explanation of why this moment is viral-worthy
     clip_suggestions: Array<{
         start_time: number;
@@ -160,7 +173,7 @@ export interface RepurposeJob {
     updated_at: string;
 }
 
-export type CropMode = 'center' | 'split_podcast' | 'blur_fit' | 'left' | 'right';
+export type CropMode = 'center' | 'auto_track' | 'split_podcast' | 'blur_fit' | 'left' | 'right';
 export type CaptionStyle = 'hormozi' | 'green' | 'mrbeast' | 'neon' | 'minimal';
 export type CaptionPosition = 'bottom' | 'middle' | 'top';
 
@@ -176,6 +189,10 @@ export interface ClipGenerationOptions {
     include_transitions: boolean;
     virality_threshold: number; // minimum virality score (0-100, default: 70)
     overlap_prevention: boolean; // prevent clips from overlapping
+    // Polish layer
+    progress_bar?: boolean;
+    dynamic_zoom?: boolean;
+    brand_watermark?: boolean;
 }
 
 export interface RepurposeResult {

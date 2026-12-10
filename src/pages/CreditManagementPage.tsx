@@ -11,7 +11,12 @@ import { useNavigate } from 'react-router-dom';
 import { useEffect } from 'react';
 import { Platform } from '../types';
 
-export const CreditManagementPage: FC = () => {
+interface CreditManagementPageProps {
+    homePath?: string;
+    onPlatformChange?: (platform: Platform) => void;
+}
+
+export const CreditManagementPage: FC<CreditManagementPageProps> = ({ homePath, onPlatformChange }) => {
     const { user, loading } = useAuth();
     const navigate = useNavigate();
 
@@ -38,7 +43,8 @@ export const CreditManagementPage: FC = () => {
         <div className="credit-management-page">
             <Header 
                 platform={'youtube_improve' as Platform}
-                onPlatformChange={() => {}}
+                onPlatformChange={onPlatformChange || (() => {})}
+                homePath={homePath}
             />
             <div className="credit-management-page-content">
                 <CreditManagement />

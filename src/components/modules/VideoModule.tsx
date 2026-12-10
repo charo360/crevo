@@ -1,13 +1,14 @@
 import React, { FC, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
-import { VideoAsset, AnalysisResult, VeoAspectRatio, Platform } from '../../types';
+import { VideoAsset, AnalysisResult, Platform } from '../../types';
 import { Module } from './Module';
 import { ICONS } from '../../constants';
 import { VideoTrimmer } from './VideoTrimmer';
 import { isSupportedVideoFile } from '../../shared/utils/video-utils';
 import { getAuthToken } from '../../lib/api';
+import { getApiBaseUrl } from '../../lib/capacitor';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = getApiBaseUrl();
 
 interface VideoModuleProps {
   videoAsset: VideoAsset | null;
@@ -22,8 +23,6 @@ interface VideoModuleProps {
   isExtractingFaces: boolean;
   isPrimary?: boolean;
   hideForImagePlatforms?: boolean;
-  onGenerateVideo: (prompt: string, ar: VeoAspectRatio) => void;
-  isGeneratingVideo: boolean;
   platform: Platform;
 }
 
@@ -55,10 +54,11 @@ export const VideoModule: FC<VideoModuleProps> = (props) => {
       convertedVideoIdRef.current = null;
 
       // On Android Chrome, WhatsApp/Gallery picker returns a temporary content:// handle
-      // that can fail to play or upload after a few seconds. Copying <= 120 MB videos into
-      // an in-memory File immediately makes playback and H.264 fallback rock-solid.
+      // that can fail to play or upload after a few seconds. Copying small videos into an
+      // in-memory File makes playback and H.264 fallback rock-solid. Keep the cap modest:
+      // the copy briefly doubles memory usage and must not OOM low-end phones.
       let file = rawFile;
-      if (rawFile.size > 0 && rawFile.size <= 120 * 1024 * 1024) {
+      if (rawFile.size > 0 && rawFile.size <= 64 * 1024 * 1024) {
         try {
           const buf = await rawFile.arrayBuffer();
           file = new File([buf], rawFile.name || 'video.mp4', {
