@@ -435,7 +435,7 @@ export const generateDesign = async (
                         ? `The following ${photos.length} reference photos ALL show the SAME exact real person ("${name}") from different angles/framing. Study ALL ${photos.length} photos together to lock 100% of "${name}"'s exact facial geometry (eyes, eyelids, eyebrows, nose bridge/tip, lips, teeth, jawline, cheeks, ears, hairline, hairstyle, facial hair, glasses, age, exact skin tone and natural pores/texture) AND their exact real body build (neck, shoulder width, torso proportions, arms, and posture)`
                         : `This reference photo shows the exact real person named "${name}". Preserve 100% of "${name}"'s exact facial geometry, skin texture, hair, and real body proportions`;
                 allImageParts.push({
-                    text: `NAMED CHARACTER #${charGroupIdx} — "${name}": ${countText}. Whenever "${name}" appears in the final image, they MUST look 100% identical to a real unretouched photograph of THIS exact person — NEVER alter their face, NEVER change their body size/shape, NEVER beautify or airbrush them, and NEVER blend them with anyone else:`,
+                    text: `NAMED CHARACTER #${charGroupIdx} — "${name}": ${countText}. Whenever "${name}" appears in the final image, they MUST look 100% identical to a real unretouched photograph of THIS exact person — NEVER alter their face, NEVER change their body size/shape, NEVER beautify or airbrush them, and NEVER blend them with anyone else. If a reference photo also shows other people, reproduce ONLY "${name}" and leave everyone else out of the final image:`,
                 });
                 photos.forEach((p) => {
                     allImageParts.push({ inlineData: { data: p.base64, mimeType: p.mimeType } });
@@ -763,29 +763,18 @@ ${cleanBody}${mandatoryTouchesSection}
 ${wantsGlassGlow ? 'Skin Finish: Visible healthy hydrated dewy skincare sheen on cheekbones, nose bridge, and forehead while keeping real skin pores.' : 'Skin Finish: Remove harsh oily glare and minor blemishes while preserving real human skin pores and natural texture.'}
 ${hasHeadline ? `Text Overlay: ${textDesignRule}` : 'Do not add any text, logos, borders, or watermarks.'}`;
                 } else {
-                    finalPrompt = `
-            [PRIMARY SCENE TO CREATE — HIGHEST PRIORITY, FOLLOW EXACTLY]
-            ${cleanBody || 'Authentic everyday lifestyle photograph ready to share on Instagram or Facebook.'}
-            ${userImages.length > 0 ? 'The attached photo(s) are ONLY identity references showing who the person is (face, hair, skin tone, body build). Do NOT copy their background, pose, framing or camera angle — build the NEW scene described above around this exact person.' : ''}
-            [END PRIMARY SCENE]
+                    finalPrompt = `Create a single, ultra-authentic editorial real-camera photograph for social media (${effectiveAspectRatio} — zero borders, frames, UI chrome, or watermarks).
 
-            [START OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
-            1.  **OUTPUT ASPECT RATIO:** Compose cleanly for ${effectiveAspectRatio}. Never draw borders, frames, UI chrome, watermarks, or aspect ratio labels.
-            2.  **100% REAL CAMERA PHOTOGRAPH (ZERO "AI LOOK"):** Act as an elite real-world editorial & lifestyle photographer shooting on a full-frame mirrorless camera (35mm/50mm/85mm prime lens, f/1.8–f/2.8). The final image MUST look indistinguishable from a real photograph taken on location — genuine skin pores and micro-texture, natural hair strands, authentic real-world lighting, subtle natural lens depth-of-field, realistic clothing drape, and natural color science. STRICTLY FORBIDDEN: waxy/airbrushed plastic skin, fake HDR glow, CGI gloss, synthetic neon outlines, or stiff stock-photo poses.
-            3.  **NATURAL POSE, CONFIDENCE & SWAG:** Direct the subject in a natural, confident, candid real-life pose and camera angle appropriate for the scene (relaxed shoulders, authentic body language, natural eye contact or candid off-camera gaze — like a friend or pro photographer captured them in the moment).
-            4.  **TEXT & GRAPHIC DESIGN RULE:** ${textDesignRule}
-            5.  **FULL-LENGTH FRAMING DISCIPLINE:** Compose the subject deliberately — NEVER crop a person awkwardly at the ankles, shins, knees, or any mid-limb point. If the described pose shows the legs (standing, walking, sitting, squatting), fit the ENTIRE body inside the frame with BOTH feet/shoes fully visible and a small clean margin below the shoes. If a tighter portrait is intended instead, crop cleanly at mid-thigh or waist — the legs must never end abruptly inside the frame.
-            [END OF ABSOLUTE, NON-NEGOTIABLE PHOTOGRAPHY REQUIREMENTS]
+SCENE & ART DIRECTION (FOLLOW EXACTLY):
+${cleanBody || 'Authentic everyday lifestyle photograph ready to share on Instagram or Facebook.'}
 
-            ---
-
-            **Creative Brief:**
-            - **Scene & Vibe:** ${cleanBody || 'Authentic everyday lifestyle photograph ready to share on Instagram or Facebook.'}
-            ${hasBrandColors ? `- **Subtle Brand Color Harmony:** Gently harmonize wardrobe/environment accents with Primary ${colors.primary}, Secondary ${colors.secondary}, Accent ${colors.accent} while keeping skin tones and lighting 100% realistic and photographic.` : '- **Color Science:** 100% true-to-life natural photographic colors — do NOT apply artificial brand tints or color overlays.'}
-            - **Subject Fidelity:** If person/character reference photos are attached, reproduce 100% of their exact real face AND exact real body build with total photographic authenticity so friends and followers immediately recognize them as real.
-
-            **Final Check:** Would a friend scrolling Instagram or Facebook believe a real photographer took this picture today? If anything looks CGI, plastic, or overly processed, make it more natural and candid. Are the subject's feet and shoes fully visible whenever the pose is full-length, with no limbs chopped at the frame edges?
-        `;
+PHOTOGRAPHY, SWAG & EDITORIAL EXECUTION:
+- Identity Reference: ${userImages.length > 0 ? 'Keep 100% of the attached person’s real face, skin tone, hair, and natural build so they are unmistakably recognizable. Treat their reference photo strictly as identity — NEVER copy their old room, flat pose, shy smile, or camera angle.' : 'Cast one natural, authentic real-world subject who fits the scene.'}
+- Hero Camera Presence & Framing: Shoot on 35mm film / full-frame mirrorless (35mm–50mm prime, crisp focus on the eyes, authentic film grain, real skin pores, zero plastic AI smoothness). Use a confident, slightly low-to-chest-height editorial camera angle when standing so the subject commands the frame (filling 65–75% of the image with presence — never tiny, timid, or lost in empty space).
+- Unmistakable Swag & Body Language: Direct the subject like a GQ / Vogue / Saint Laurent editorial shoot — asymmetric, dynamic posture with open confident shoulders, subtle cocky head tilt, elbows and hands actively owning any prop at bold, visible scale (e.g. large prints held out at slightly different heights/angles, never tiny props tucked shyly against the ribs), intense unbothered editorial gaze or effortless smirk. STRICTLY AVOID stiff squared-up passport posture, arms pinned to the sides, or timid polite half-smiles.
+- Sculpted Directional Light & Styling: Put the subject IN the directional sunlight/flash described in the scene so light slices dramatically across the face, shoulders, and clothing with crisp cast shadows and rich contrast (never place the whole subject flatly in shadow). Style wardrobe with sharp, intentional fashion silhouettes and clean finishing details (crisp fabric texture, tailored fit, subtle jewelry/belt where fitting). If legs are shown, crop cleanly at mid-thigh/waist or fit both feet cleanly inside the frame.
+- Color Science: ${hasBrandColors ? `Subtly harmonize accents with ${colors.primary}, ${colors.secondary}, ${colors.accent} while keeping skin tones and sunlight 100% photographic.` : '100% true-to-life rich warm photographic colors with crisp editorial contrast.'}
+- Text Rule: ${textDesignRule}`;
                 }
             } else {
                 // Fallback for other platforms (e.g. Twitter Card)
@@ -918,21 +907,27 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                         ? `\n\n[USER OUTPUT ASPECT RATIO OVERRIDE — MANDATORY]\nThe user explicitly selected output aspect ratio ${effectiveAspectRatio} (${
                               effectiveAspectRatio === '9:16'
                                   ? 'VERTICAL 9:16 portrait'
-                                  : effectiveAspectRatio === '1:1'
-                                    ? 'SQUARE 1:1'
-                                    : effectiveAspectRatio === '4:5'
-                                      ? 'PORTRAIT 4:5'
-                                      : 'WIDESCREEN 16:9 horizontal'
+                                  : effectiveAspectRatio === '2:3'
+                                    ? 'VERTICAL 2:3 Pinterest portrait'
+                                    : effectiveAspectRatio === '1:1'
+                                      ? 'SQUARE 1:1'
+                                      : effectiveAspectRatio === '4:5'
+                                        ? 'PORTRAIT 4:5'
+                                        : 'WIDESCREEN 16:9 horizontal'
                           }). Compose the entire design strictly for ${effectiveAspectRatio} and ignore any conflicting orientation note above.`
                         : '';
 
                 const outfitMode = preferences.outfitMode || 'keep';
                 const customOutfitText = (preferences.customOutfit || '').trim();
+                const sceneDescribesWardrobe =
+                    /\b(tank|tank top|t-?shirt|tee|shirt|blazer|jacket|coat|hoodie|sweater|cardigan|trousers|pants|jeans|shorts|dress|skirt|suit|vest|denim|leather|linen|silk|crop top|bodysuit|jumpsuit|tracksuit|activewear|leggings|wearing|dressed in|outfit|wardrobe|pleated|tailored|oversized)\b/i.test(
+                        currentText.body || ''
+                    );
                 const outfitDirective =
                     images.length > 0 && outfitMode === 'ai_auto'
                         ? `\n\n[OUTFIT DIRECTION — FRESH AI-DESIGNED OUTFIT (MANDATORY)]
 - DO NOT reuse or copy the clothing worn in the character's reference photos.
-- Dress the character in a completely DIFFERENT, fresh, real-world outfit that naturally fits the video's topic, mood, and setting (for example: tailored blazer or sharp shirt for business/finance, clean streetwear or hoodie for tech/creator vlogs, athletic wear for fitness, etc.).
+- Dress the character in a completely DIFFERENT, fresh, real-world outfit that naturally fits the scene's topic, mood, and setting.
 - Keep 100% of their exact real face, hair, skin tone, and exact real body proportions — ONLY change the clothing, rendered with realistic fabric texture, natural folds, seams, and matching scene lighting.`
                         : images.length > 0 && outfitMode === 'custom' && customOutfitText
                           ? `\n\n[OUTFIT DIRECTION — CUSTOM USER OUTFIT (MANDATORY)]
@@ -943,7 +938,12 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                               images.length > 0 &&
                               outfitMode === 'keep' &&
                               !(currentText.body || '').startsWith('[RETOUCH_MY_PHOTO]')
-                            ? `\n\n[OUTFIT DIRECTION — KEEP THEIR OWN CLOTHING (MANDATORY)]\n- Dress the person in the SAME clothing, colors and style they wear in their reference photos. Do NOT invent a different outfit.`
+                            ? sceneDescribesWardrobe
+                              ? `\n\n[OUTFIT DIRECTION — FOLLOW THE SCENE WARDROBE (MANDATORY)]
+- The scene brief specifies the exact wardrobe for this shoot. Dress the person in the clothing described in the SCENE & ART DIRECTION above — DO NOT keep the shirt or outfit from their identity reference photo.
+- Keep 100% of their exact real face, hair, skin tone, and natural body build.`
+                              : `\n\n[OUTFIT DIRECTION — KEEP THEIR OWN CLOTHING]
+- No specific new wardrobe was requested in the scene, so keep their clothing consistent with their reference photo unless the scene naturally calls for a subtle adjustment.`
                             : '';
 
                 const logoIntegrationDirective = logoPart
@@ -955,11 +955,13 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
 
                 const isRetouchDirect =
                     platform === 'daily_post' && Boolean(currentText.body && currentText.body.startsWith('[RETOUCH_MY_PHOTO]'));
+                const effectiveVariationDirective =
+                    platform === 'daily_post' && variationCount === 1 ? '' : `\n\n${variationDirective}`;
                 const variationPrompt = isRetouchDirect
                     ? // Outfit styling must never leak into retouch: it restyles the user's own clothes
                       // while the retouch prompt and quality audit both require the original outfit.
                       `${finalPrompt}${logoIntegrationDirective}`
-                    : `${finalPrompt}${referenceBlueprintDirective}${namedCharactersDirective}${productDirective}${outfitDirective}${logoIntegrationDirective}${designerLikenessDirective}${aspectOverrideDirective}\n\n${variationDirective}`;
+                    : `${finalPrompt}${referenceBlueprintDirective}${namedCharactersDirective}${productDirective}${outfitDirective}${logoIntegrationDirective}${designerLikenessDirective}${aspectOverrideDirective}${effectiveVariationDirective}`;
 
                 const imageConfig = {
                     responseModalities: [Modality.IMAGE],
@@ -985,7 +987,7 @@ ${refCopyRulesText ? `- **EXACT ELEMENTS TO COPY / IGNORE FROM REFERENCE:** ${re
                     );
 
                 const generateOnce = async (promptText: string) => {
-                    // Server already handles full fal (MAI -> nano-banana-2 -> OpenRouter) fallback for fal:* models,
+                    // Server already handles full fal (MAI -> Sunburst -> nano-banana-2 -> OpenRouter) fallback for fal:* models,
                     // so avoid a second duplicate client-side fallback loop on 400/402/422 or fal:* routes.
                     if (primaryModelId.startsWith('fal:')) {
                         return runPrimary(promptText);

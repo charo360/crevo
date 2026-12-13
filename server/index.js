@@ -35,6 +35,7 @@ import {
 import { signToken, requireAuth } from './authMiddleware.js';
 import jwt from 'jsonwebtoken';
 import { generateWithOpenRouter } from './openrouter.js';
+import { getLiveTrendRadar, resolvePinterestPinImage } from './trendRadar.js';
 import { generateWithFal, generateTextWithFal, hasFalKey, isFalModel, isFalUpscaleModel, transcribeAudioWithFal } from './fal.js';
 import { scoreRetouchCandidates } from './retouchMetrics.js';
 import {
@@ -1347,7 +1348,7 @@ app.patch('/api/repurpose/jobs/:id', requireAuth, async (req, res) => {
 // Only the fal endpoints the app actually ships may be called from the browser.
 // Without this, any logged-in user could route arbitrary (expensive) fal models.
 const ALLOWED_FAL_ENDPOINT =
-    /^(google\/nano-banana-3|openai\/gpt-image-[23](?:\/[^/]+)?(?:\/(edit|text-to-image))?|microsoft\/mai-image-2\.7|fal-ai\/bytedance\/seedream|blackforestlabs\/flux-3|fal-ai\/seedvr\/upscale|fal-ai\/recraft\/upscale|openrouter\/router|upscale|retouch)\b/i;
+    /^(google\/nano-banana-3|openai\/gpt-image-[23](?:\.\d+)?(?:\/[^/]+)?(?:\/(edit|text-to-image))?|microsoft\/mai-image-2\.7|fal-ai\/bytedance\/seedream|blackforestlabs\/flux-3|fal-ai\/seedvr\/upscale|fal-ai\/recraft\/upscale|openrouter\/router|upscale|retouch)\b/i;
 
 function isAllowedFalModel(model) {
     const stripped = String(model || '').trim().replace(/^fal[:/]/i, '').trim();
@@ -1374,6 +1375,40 @@ function isAiImageRateLimited(userId) {
     entry.count += 1;
     return entry.count > AI_IMAGE_WINDOW_LIMIT;
 }
+
+app.post('/api/trends/radar', requireAuth, async (req, res) => {
+    try {
+        const niche = typeof req.body?.niche === 'string' ? req.body.niche.slice(0, 200) : '';
+        const location = typeof req.body?.location === 'string' ? req.body.location.slice(0, 80) : '';
+        const timezone = typeof req.body?.timezone === 'string' ? req.body.timezone.slice(0, 60) : '';
+        const radar = await getLiveTrendRadar({ niche, location, timezone });
+        return res.json({ radar });
+    } catch (err) {
+        return res.json({
+            radar: {
+                geo: 'US',
+                niche: '',
+                nicheDiscussions: [],
+                viralBuzz: [],
+                localTrends: [],
+                fetchedAt: new Date().toISOString(),
+            },
+        });
+    }
+});
+
+app.post('/api/trends/pinterest-pin', requireAuth, async (req, res) => {
+    try {
+        const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+        if (!url) {
+            return res.status(400).json({ error: 'Pinterest link is required.' });
+        }
+        const pin = await resolvePinterestPinImage(url);
+        return res.json(pin);
+    } catch (err) {
+        return res.status(400).json({ error: err?.message || 'Could not load that Pinterest Pin.' });
+    }
+});
 
 app.post('/api/ai/generate', requireAuth, async (req, res) => {
     try {
@@ -5679,9 +5714,23 @@ app.put('/api/user/brand-kit', requireAuth, async (req, res) => {
             background: typeof body?.colors?.background === 'string' ? body.colors.background.slice(0, 20) : '',
         };
 
+        const vibe_tags = Array.isArray(body.vibe_tags)
+            ? Array.from(
+                  new Set(
+                      body.vibe_tags
+                          .filter((t) => typeof t === 'string' && t.trim())
+                          .map((t) => t.trim().slice(0, 40))
+                  )
+              ).slice(0, 4)
+            : Array.isArray(existingKit?.vibe_tags)
+              ? existingKit.vibe_tags
+              : [];
+
         const brand_kit = {
             channel_name: typeof body.channel_name === 'string' ? body.channel_name.trim().slice(0, 60) : '',
             niche_bio: typeof body.niche_bio === 'string' ? body.niche_bio.trim().slice(0, 300) : '',
+            location: typeof body.location === 'string' ? body.location.trim().slice(0, 80) : existingKit?.location || '',
+            vibe_tags,
             characters,
             face_images,
             products,
@@ -5767,6 +5816,8 @@ app.delete('/api/user/brand-kit', requireAuth, async (req, res) => {
                 brand_kit: {
                     channel_name: '',
                     niche_bio: '',
+                    location: '',
+                    vibe_tags: [],
                     characters: [],
                     face_images: [],
                     logo_data_url: '',

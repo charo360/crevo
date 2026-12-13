@@ -9,6 +9,7 @@ export interface BenchmarkLook {
     id: string;
     mode: 'creator' | 'business';
     category: string;
+    verticals?: string[];
     title: string;
     topic: string;
     headline: string;
@@ -16,11 +17,63 @@ export interface BenchmarkLook {
 }
 
 export const BENCHMARK_LOOKS: BenchmarkLook[] = [
-    // ---------------- Creator ----------------
+    // ---------------- Visual / Modeling / Fashion / Beauty Creators ----------------
+    {
+        id: 'cr_digitals',
+        mode: 'creator',
+        category: 'digitals',
+        verticals: ['modeling', 'fashion', 'glamour', 'beauty'],
+        title: 'Fresh Digitals, Zero Retouch',
+        topic: 'Clean waist-up natural daylight portrait against a plain warm plaster wall, simple fitted black tank, relaxed shoulders, unposed confident gaze straight into the lens.',
+        headline: '',
+        why: 'Raw agency-style digitals perform massively on feeds because confidence without heavy production feels real and high-status.',
+    },
+    {
+        id: 'cr_offduty_walk',
+        mode: 'creator',
+        category: 'street',
+        verticals: ['modeling', 'fashion', 'glamour', 'travel'],
+        title: 'Off-Duty Between Castings',
+        topic: 'Candid mid-stride full-body shot crossing a sunlit city sidewalk in an effortless oversized blazer and fitted basics, hair catching the breeze, tote over one shoulder, slightly off-center 35mm framing.',
+        headline: '',
+        why: 'Movement and effortless off-duty styling outperform stiff posed portraits in saves and shares.',
+    },
+    {
+        id: 'cr_calltime_mirror',
+        mode: 'creator',
+        category: 'bts',
+        verticals: ['modeling', 'fashion', 'beauty', 'glamour'],
+        title: 'Call Time at 6:30am',
+        topic: 'Backstage dressing room mirror shot before stepping onto set, studio light stands visible behind, hair clipped halfway done, calm half-smile while holding the phone naturally.',
+        headline: 'POV: 6:30am call time before anyone sees the final shot',
+        why: 'Real backstage access creates instant curiosity and in-group recognition.',
+    },
+    {
+        id: 'cr_onset_flash',
+        mode: 'creator',
+        category: 'editorial',
+        verticals: ['modeling', 'fashion', 'glamour', 'music'],
+        title: 'One Take on Seamless',
+        topic: 'Crisp direct-flash editorial portrait on a clean studio backdrop, strong natural shadow behind the subject, sharp eye contact, modern tailored look, candid in-between-frames posture.',
+        headline: '',
+        why: 'Editorial direct-flash portraits stop the scroll instantly and earn saves as pose/style inspiration.',
+    },
+    {
+        id: 'cr_book_pick',
+        mode: 'creator',
+        category: 'ask',
+        verticals: ['modeling', 'fashion', 'beauty', 'glamour'],
+        title: 'Which Frame Makes the Book?',
+        topic: 'Close-up editorial portrait in soft afternoon window light, natural skin texture visible, subtle tilt of the chin, clean neutral background with shallow depth of field.',
+        headline: 'Would you put this in the portfolio?',
+        why: 'Inviting followers to act as the casting director or creative director triggers immediate comments.',
+    },
+    // ---------------- Creator (General / Fitness / Lifestyle) ----------------
     {
         id: 'cr_transformation',
         mode: 'creator',
         category: 'transformation',
+        verticals: ['fitness', 'beauty', 'other'],
         title: '90 Days, Same Bathroom Light',
         topic: 'Bathroom mirror selfie in identical flat light, same pose and phone height as six months ago; the only visible change is posture and a faded sticker on the door frame.',
         headline: '',
@@ -245,11 +298,20 @@ const hashSeed = (text: string): number => {
     return h;
 };
 
-/** Deterministic daily rotation: a different, category-diverse trio every day. */
-export function pickBenchmarks(mode: 'creator' | 'business', dayKey: string, count = 3): BenchmarkLook[] {
-    const pool = BENCHMARK_LOOKS.filter((b) => b.mode === mode);
-    if (!pool.length) return [];
-    const start = hashSeed(`${mode}:${dayKey}`) % pool.length;
+/** Deterministic daily rotation: a different, category-diverse trio every day, matched to vertical when available. */
+export function pickBenchmarks(
+    mode: 'creator' | 'business',
+    dayKey: string,
+    count = 3,
+    verticalKey?: string
+): BenchmarkLook[] {
+    const modePool = BENCHMARK_LOOKS.filter((b) => b.mode === mode);
+    if (!modePool.length) return [];
+    const matched = verticalKey
+        ? modePool.filter((b) => Array.isArray(b.verticals) && b.verticals.includes(verticalKey))
+        : [];
+    const pool = matched.length >= Math.min(count, 2) ? matched : modePool;
+    const start = hashSeed(`${mode}:${verticalKey || 'all'}:${dayKey}`) % pool.length;
     const picked: BenchmarkLook[] = [];
     const usedCategories = new Set<string>();
     for (let i = 0; picked.length < Math.min(count, pool.length) && i < pool.length * 2; i += 1) {
@@ -261,8 +323,13 @@ export function pickBenchmarks(mode: 'creator' | 'business', dayKey: string, cou
     return picked;
 }
 
-export function benchmarkPromptBlock(mode: 'creator' | 'business', dayKey: string, count = 3): string {
-    const picks = pickBenchmarks(mode, dayKey, count);
+export function benchmarkPromptBlock(
+    mode: 'creator' | 'business',
+    dayKey: string,
+    count = 3,
+    verticalKey?: string
+): string {
+    const picks = pickBenchmarks(mode, dayKey, count, verticalKey);
     if (!picks.length) return '';
     const body = picks
         .map(
@@ -275,6 +342,6 @@ ${body}
 
 ANTI-DRIFT — these are the standard, not the plan:
 - Do NOT reuse any subject, setting, prop, phrasing or headline from the examples. Your idea must not read like any of them.
-- Match their clarity and hook power, then go somewhere they did not. Originality is scored: the most unexpected concrete idea wins.
+- Match their clarity, specificity and hook power, while staying 100% authentic to THIS creator's real profession, current trends and local area — never invent bizarre or off-role activities just to seem unexpected.
 - A different reference set appears each day; never let ideas drift toward these examples.`;
 }

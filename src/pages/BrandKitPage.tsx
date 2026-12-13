@@ -44,6 +44,8 @@ interface SavedProduct {
 interface SavedBrandKit {
     channel_name: string;
     niche_bio?: string;
+    location?: string;
+    vibe_tags?: string[];
     characters?: SavedCharacterRecord[];
     face_images?: SavedFaceItem[];
     products?: SavedProduct[];
@@ -63,6 +65,18 @@ interface SavedBrandKit {
 }
 
 const MAX_CHARACTERS = 6;
+const PERSONAL_VIBE_OPTIONS = [
+    'Editorial Luxury',
+    'Off-Duty Street Style',
+    'Clean Minimal',
+    'Direct Flash / Film',
+    'High-Fashion Runway',
+    'Commercial & Relatable',
+    'Bold & Confident',
+    'Warm & Natural',
+    'Sporty / Athletic',
+    'Cozy & Candid',
+];
 const MAX_PHOTOS_PER_CHARACTER = 3;
 const PHOTO_SLOT_HINTS = ['1. Front face', '2. Angle / smile', '3. Upper body / build'];
 
@@ -158,6 +172,8 @@ export const BrandKitPage: FC<{ backTo?: string; backLabel?: string }> = ({
     const [saving, setSaving] = useState(false);
     const [channelName, setChannelName] = useState('');
     const [nicheBio, setNicheBio] = useState('');
+    const [location, setLocation] = useState('');
+    const [vibeTags, setVibeTags] = useState<string[]>([]);
     const [characters, setCharacters] = useState<SavedCharacterRecord[]>([]);
     const [products, setProducts] = useState<SavedProduct[]>([]);
     const productPhotoRef = useRef<HTMLInputElement>(null);
@@ -180,6 +196,8 @@ export const BrandKitPage: FC<{ backTo?: string; backLabel?: string }> = ({
                 if (bk) {
                     setChannelName(bk.channel_name || '');
                     setNicheBio(bk.niche_bio || '');
+                    setLocation(bk.location || '');
+                    setVibeTags(Array.isArray(bk.vibe_tags) ? bk.vibe_tags.filter((t) => typeof t === 'string').slice(0, 4) : []);
                     if (Array.isArray(bk.characters) && bk.characters.length > 0) {
                         setCharacters(bk.characters);
                     } else if (Array.isArray(bk.face_images) && bk.face_images.length > 0) {
@@ -369,6 +387,8 @@ export const BrandKitPage: FC<{ backTo?: string; backLabel?: string }> = ({
                 body: JSON.stringify({
                     channel_name: channelName.trim(),
                     niche_bio: nicheBio.trim(),
+                    location: location.trim(),
+                    vibe_tags: vibeTags,
                     characters: normalizedCharacters,
                     face_images: [],
                     products: normalizedProducts,
@@ -387,6 +407,18 @@ export const BrandKitPage: FC<{ backTo?: string; backLabel?: string }> = ({
                 }),
             });
             setLastSavedAt(res?.brandKit?.updated_at || new Date().toISOString());
+            try {
+                Object.keys(localStorage)
+                    .filter(
+                        (k) =>
+                            k.startsWith('crevo.todayIdea.') ||
+                            k.startsWith('crevo.todayFeed.') ||
+                            k.startsWith('crevo.dailyIdeas.')
+                    )
+                    .forEach((k) => localStorage.removeItem(k));
+            } catch {
+                // ignore storage errors
+            }
             toast.success('Brand Kit saved! Your named characters, logo & colors are ready in Studio.');
         } catch (err: any) {
             toast.error(err?.message || 'Failed to save Brand Kit.');
@@ -400,6 +432,8 @@ export const BrandKitPage: FC<{ backTo?: string; backLabel?: string }> = ({
             await apiRequest('/api/user/brand-kit', { method: 'DELETE' });
             setChannelName('');
             setNicheBio('');
+            setLocation('');
+            setVibeTags([]);
             setCharacters([]);
             setLogoDataUrl('');
             setLogoPosition('top-right');
@@ -852,6 +886,63 @@ export const BrandKitPage: FC<{ backTo?: string; backLabel?: string }> = ({
                                     <p style={{ margin: '6px 0 0', fontSize: '12px', color: '#6b7280' }}>
                                         Also pre-fills your channel name inside the YouTube Feed Preview.
                                     </p>
+
+                                    <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#374151', marginTop: '14px', marginBottom: '6px' }}>
+                                        Your City / Area{' '}
+                                        <span style={{ fontWeight: 500, color: '#6b7280' }}>(optional — grounds ideas in your local vibe &amp; season)</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={location}
+                                        onChange={(e) => setLocation(e.target.value)}
+                                        maxLength={80}
+                                        placeholder="e.g., Miami, FL or Lagos, Nigeria or London, UK"
+                                        style={{
+                                            width: '100%',
+                                            padding: '10px 12px',
+                                            borderRadius: '10px',
+                                            border: '1px solid #d8ccf0',
+                                            fontSize: '14px',
+                                        }}
+                                    />
+
+                                    <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#374151', marginTop: '14px', marginBottom: '6px' }}>
+                                        Your Personal Aesthetic / Vibe{' '}
+                                        <span style={{ fontWeight: 500, color: '#6b7280' }}>(pick up to 4 — keeps ideas &amp; photos close to your look)</span>
+                                    </label>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '7px' }}>
+                                        {PERSONAL_VIBE_OPTIONS.map((tag) => {
+                                            const selected = vibeTags.includes(tag);
+                                            const toggle = () => {
+                                                setVibeTags((prev) =>
+                                                    prev.includes(tag)
+                                                        ? prev.filter((x) => x !== tag)
+                                                        : prev.length < 4
+                                                          ? [...prev, tag]
+                                                          : prev
+                                                );
+                                            };
+                                            return (
+                                                <button
+                                                    key={tag}
+                                                    type="button"
+                                                    onClick={toggle}
+                                                    style={{
+                                                        padding: '6px 11px',
+                                                        borderRadius: '999px',
+                                                        border: selected ? '1.5px solid #571c86' : '1px solid #d8ccf0',
+                                                        background: selected ? '#571c86' : '#ffffff',
+                                                        color: selected ? '#ffffff' : '#374151',
+                                                        fontSize: '12px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    {tag} {selected ? '✓' : ''}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
 
                                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#374151', margin: '14px 0 6px' }}>
                                         Default Vibe &amp; Style

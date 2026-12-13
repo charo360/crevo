@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useRef, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import type { GoogleGenAI } from '@google/genai';
@@ -46,6 +46,13 @@ import { takeCheckHandoff } from '../../features/new-shell/checkHandoff';
 import type { PhotoCheckBrief } from '../../features/new-shell/checkHandoff';
 import { PHOTO_CHECK_PASS_MARK, getPhotoCheckTone, inventRebuildConcept, rememberPhotoCheck, runPhotoCheck } from '../../lib/photoCheck';
 import type { PhotoCheckResult } from '../../lib/photoCheck';
+import {
+    NICHE_PLAYBOOKS,
+    buildPlaybookIdeaBlock,
+    buildPlaybookPhotoLine,
+    detectNichePlaybook,
+} from '../../lib/nichePlaybooks';
+import { buildLocalTrendContext, fetchLiveTrendRadar, formatTrendRadarBlock } from '../../lib/localContext';
 
 interface DailyIdeaCard {
     angle: string;
@@ -74,14 +81,41 @@ const getTodayDateKey = () => {
 
 const buildDailyIdeasCacheKey = (dateKey: string, profileSig: string) => {
     const slug = profileSig.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48);
-    return `crevo.dailyIdeas.v2.${dateKey}.${slug || 'default'}`;
+    return `crevo.dailyIdeas.v7.${dateKey}.${slug || 'default'}`;
+};
+
+// Keep AI suggestions to plain, real words: strip tags/markdown/URLs and flag
+// invented-looking tokens so a garbled suggestion never reaches the topic field.
+const cleanSuggestionText = (value: unknown): string => {
+    if (typeof value !== 'string') return '';
+    return value
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/\[[^\]]*\]|\{[^}]*\}/g, ' ')
+        .replace(/https?:\/\/\S+/gi, ' ')
+        .replace(/[*_#>|`~^]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+        .trim();
+};
+
+const hasGibberishWord = (text: string): boolean => {
+    const words: string[] = text.match(/[A-Za-z][A-Za-z'’-]*/g) || [];
+    return words.some((word) => {
+        const core = word.replace(/['’-]/g, '');
+        if (core.length < 2) return false;
+        if (/^[A-Z]{2,5}$/.test(core)) return false;
+        if (!/[aeiouy]/i.test(core)) return core.length > 2;
+        if (/(.)\1{3,}/i.test(core)) return true;
+        return /[bcdfghjklmnpqrstvwxz]{6,}/i.test(core);
+    });
 };
 
 interface SocialTarget {
     id: string;
     label: string;
     shortLabel: string;
-    aspectRatio: '4:5' | '1:1' | '16:9' | '9:16';
+    aspectRatio: '4:5' | '2:3' | '1:1' | '16:9' | '9:16';
     captionStyle: string;
 }
 
@@ -127,6 +161,13 @@ const SOCIAL_TARGETS: SocialTarget[] = [
         shortLabel: 'Story 9:16',
         aspectRatio: '9:16',
         captionStyle: 'short, punchy, effortless Story/Reels/TikTok caption with 3-5 natural hashtags',
+    },
+    {
+        id: 'pinterest_pin',
+        label: 'Pinterest Pin (2:3)',
+        shortLabel: 'Pinterest 2:3',
+        aspectRatio: '2:3',
+        captionStyle: 'clean, searchable Pinterest Pin description written naturally with clear style/aesthetic keywords people search on Pinterest and 3-5 relevant hashtags',
     },
     {
         id: 'youtube_community',
@@ -210,6 +251,8 @@ interface DailyPostViewProps {
     onPreferencesChange: (p: PreferencesState) => void;
     brandChannelName?: string;
     brandNicheBio?: string;
+    brandLocation?: string;
+    brandVibeTags?: string[];
 }
 
 const CREATIVE_SCENE_SEEDS = [
@@ -525,6 +568,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     onPreferencesChange,
     brandChannelName = '',
     brandNicheBio = '',
+    brandLocation = '',
+    brandVibeTags = [],
 }) => {
     const { user, refreshCredits } = useAuth();
     const { pathname } = useLocation();
@@ -544,6 +589,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [targetId, setTargetId] = useState<string>('instagram_portrait');
     const [postTypeId, setPostTypeId] = useState<string>('lifestyle');
     const [nicheText, setNicheText] = useState<string>(brandNicheBio);
+    const [industryOverride, setIndustryOverride] = useState<string>('auto');
     const [topic, setTopic] = useState<string>('');
     const [headlineOnImage, setHeadlineOnImage] = useState<string>('');
     const [retouchHeadline, setRetouchHeadline] = useState<string>('');
@@ -561,6 +607,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [adhocProducts, setAdhocProducts] = useState<SavedProductRef[]>([]);
     const productUploadInputRef = useRef<HTMLInputElement>(null);
     const [referencePost, setReferencePost] = useState<ImageAsset | null>(null);
+    const [pinterestUrl, setPinterestUrl] = useState<string>('');
+    const [isLoadingPinterest, setIsLoadingPinterest] = useState<boolean>(false);
     const [refCopyElements, setRefCopyElements] = useState<string[]>(['pose', 'background', 'style']);
     const [retouchPhoto, setRetouchPhoto] = useState<ImageAsset | null>(null);
     const [retouchStyle, setRetouchStyle] = useState<'keep_bg' | 'change_bg'>('keep_bg');
@@ -578,6 +626,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [candidateScores, setCandidateScores] = useState<number[]>([]);
     const [candidateScoresVerified, setCandidateScoresVerified] = useState<boolean[]>([]);
     const autoSelectedRef = useRef<boolean>(false);
+    const participantsTouchedRef = useRef<boolean>(false);
+    const [autoAttachedCharId, setAutoAttachedCharId] = useState<string | null>(null);
     const recentIdeasRef = useRef<string[]>([]);
     const recentCaptionsRef = useRef<string[]>([]);
     const lastSuggestedTopicRef = useRef<string>('');
@@ -667,6 +717,12 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const selectedProfileContext = selectedProfileChars
         .map((c) => (c.niche?.trim() ? `${c.name} (${c.niche.trim()})` : c.name))
         .join(', ');
+    // Names reach ideas/captions only for people the user picked on purpose — an
+    // auto-attached profile is just the default face, not a chosen voice.
+    const selectedExplicitChars = selectedProfileChars.filter((c) => c.id !== autoAttachedCharId);
+    const explicitProfileContext = selectedExplicitChars
+        .map((c) => (c.niche?.trim() ? `${c.name} (${c.niche.trim()})` : c.name))
+        .join(', ');
     const activeProfileNiche =
         selectedProfileChars
             .map((c) => c.niche?.trim())
@@ -674,16 +730,44 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
             .join(' · ') ||
         nicheText.trim() ||
         brandNicheBio.trim();
+    // Which real-world playbook does this creator's industry follow? The selected
+    // saved profile wins; the niche text / saved bio fills in for personal use.
+    const activePlaybook = useMemo(() => {
+        const forced =
+            industryOverride !== 'auto' ? NICHE_PLAYBOOKS.find((p) => p.id === industryOverride) : null;
+        if (forced) return forced;
+        return detectNichePlaybook(activeProfileNiche, selectedProfileContext, nicheText);
+    }, [industryOverride, activeProfileNiche, selectedProfileContext, nicheText]);
+
+    useEffect(() => {
+        try {
+            const saved = localStorage.getItem(`crevo.industry.v1.${user?.id || 'anon'}`);
+            setIndustryOverride(
+                saved && (saved === 'auto' || NICHE_PLAYBOOKS.some((p) => p.id === saved)) ? saved : 'auto'
+            );
+        } catch {
+            // ignore storage errors
+        }
+    }, [user?.id]);
+
+    const handleIndustryChange = (value: string) => {
+        setIndustryOverride(value);
+        try {
+            localStorage.setItem(`crevo.industry.v1.${user?.id || 'anon'}`, value);
+        } catch {
+            // ignore storage errors
+        }
+    };
     const fullCreatorContext = [
         brandChannelName?.trim() ? `Brand/Channel: ${brandChannelName.trim()}` : '',
-        selectedProfileContext ? `Selected Profile(s): ${selectedProfileContext}` : '',
+        explicitProfileContext ? `Selected Profile(s): ${explicitProfileContext}` : '',
         activeProfileNiche ? `Niche/About: ${activeProfileNiche}` : '',
     ]
         .filter(Boolean)
         .join(' | ');
     const dailyIdeasCacheKey = buildDailyIdeasCacheKey(
         getTodayDateKey(),
-        `${brandChannelName.trim()}|${selectedProfileContext}|${activeProfileNiche}`
+        `${brandChannelName.trim()}|${selectedProfileContext}|${activeProfileNiche}|${activePlaybook.id}`
     );
 
     useEffect(() => {
@@ -782,11 +866,12 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         }
     };
 
-    // Auto-select single saved character once
+    // Auto-select single saved character once, but label it so it's never a silent surprise
     useEffect(() => {
         if (savedCharacters.length === 1 && !autoSelectedRef.current) {
             autoSelectedRef.current = true;
             setAttachedImages((prev) => (prev.length === 0 ? savedCharacters[0].photos : prev));
+            setAutoAttachedCharId(savedCharacters[0].id);
         }
     }, [savedCharacters]);
 
@@ -934,12 +1019,19 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     }, []);
 
     const toggleCharacter = (char: SavedCharacter) => {
+        participantsTouchedRef.current = true;
         const exists = attachedImages.some((img) => img.characterId === char.id);
         if (exists) {
             setAttachedImages((prev) => prev.filter((img) => img.characterId !== char.id));
+            const escaped = char.name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            if (escaped && new RegExp(`\\b${escaped}\\b`, 'i').test(`${topic} ${headlineOnImage}`)) {
+                toast.info(`${char.name} is removed — the idea text still mentions them, so edit it if needed.`);
+            }
         } else {
             setAttachedImages((prev) => [...prev, ...char.photos]);
         }
+        // Any manual tap makes this an explicit choice (or removes the auto default).
+        if (autoAttachedCharId === char.id) setAutoAttachedCharId(null);
     };
 
     const toggleProduct = (product: SavedProductRef) => {
@@ -1005,6 +1097,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         const files: File[] = Array.from(e.target.files || []);
         e.target.value = '';
         if (files.length === 0) return;
+        participantsTouchedRef.current = true;
         try {
             const added: ImageAsset[] = [];
             let skipped = 0;
@@ -1096,6 +1189,36 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         }
     };
 
+    const handleLoadPinterestPin = async () => {
+        const cleanUrl = pinterestUrl.trim();
+        if (!cleanUrl || isLoadingPinterest) return;
+        setIsLoadingPinterest(true);
+        try {
+            const pin = await apiRequest<{ base64: string; mimeType: string; dataUrl: string; title?: string }>(
+                '/api/trends/pinterest-pin',
+                {
+                    method: 'POST',
+                    body: JSON.stringify({ url: cleanUrl }),
+                }
+            );
+            if (!pin?.base64 || !pin?.mimeType) {
+                throw new Error('Could not extract image from that Pinterest Pin.');
+            }
+            setReferencePost({
+                id: `ref_pin_${Date.now()}`,
+                url: pin.dataUrl || `data:${pin.mimeType};base64,${pin.base64}`,
+                base64: pin.base64,
+                mimeType: pin.mimeType,
+            });
+            setPinterestUrl('');
+            toast.success('Pinterest look loaded! AI will recreate this pose & vibe with your face.');
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not load that Pinterest link.');
+        } finally {
+            setIsLoadingPinterest(false);
+        }
+    };
+
     const handleRetouchPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = '';
@@ -1147,7 +1270,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
 
         const prompt = `Write a genuine, real-human, ready-to-paste social media caption for ${selectedTarget.label}.
 - Caption Tone for THIS post: ${toneDirection}
-- ${contentMode === 'business' ? 'About the Business / What It Sells' : 'About the Person / What They Do'}: ${activeProfileNiche || nicheText.trim() || (contentMode === 'business' ? '(small business page)' : '(everyday personal social media user)')}${selectedProfileContext ? `\n- Featured Profile: ${selectedProfileContext}` : ''}${brandChannelName?.trim() ? `\n- ${contentMode === 'business' ? 'Business / Handle' : 'Brand / Handle'}: ${brandChannelName.trim()}` : ''}
+- ${contentMode === 'business' ? 'About the Business / What It Sells' : 'About the Person / What They Do'}: ${activeProfileNiche || nicheText.trim() || (contentMode === 'business' ? '(small business page)' : '(everyday personal social media user)')}${explicitProfileContext ? `\n- Featured Profile: ${explicitProfileContext}` : ''}${brandChannelName?.trim() ? `\n- ${contentMode === 'business' ? 'Business / Handle' : 'Brand / Handle'}: ${brandChannelName.trim()}` : ''}
 - Context of the photo/post: ${postTopic}
 - Text on image (if any): ${onImageText || '(none — clean real photo)'}${hasVisual ? '\n- Attached Image: Look closely at the finished photo (outfit, setting, expression, mood, and vibe) and write a caption that naturally fits THIS exact moment without describing camera lighting.' : ''}
 - Platform style: ${selectedTarget.captionStyle}${avoidCaptions}
@@ -1211,10 +1334,15 @@ Return STRICT JSON only (no markdown fences) with this exact shape:
         if (isSuggesting) return;
         setIsSuggesting(true);
         try {
-            // Rotate to a fresh, non-repeating scene direction on every click
+            // Rotate to a fresh, non-repeating scene direction on every click.
+            // Matched industries get their real photo styles; everyone else the generic pool.
+            const seedPool =
+                activePlaybook.id === 'generic'
+                    ? CREATIVE_SCENE_SEEDS
+                    : [...activePlaybook.shots, ...activePlaybook.shots];
             sceneSeedCursorRef.current =
-                (sceneSeedCursorRef.current + 1 + Math.floor(Math.random() * 3)) % CREATIVE_SCENE_SEEDS.length;
-            const freshSceneSeed = CREATIVE_SCENE_SEEDS[sceneSeedCursorRef.current];
+                (sceneSeedCursorRef.current + 1 + Math.floor(Math.random() * 3)) % seedPool.length;
+            const freshSceneSeed = seedPool[sceneSeedCursorRef.current];
 
             // Only treat topic as user input if the user actually typed something different from our last auto-suggestion
             const userTypedSeed =
@@ -1225,32 +1353,42 @@ Return STRICT JSON only (no markdown fences) with this exact shape:
                     ? `\n- DO NOT repeat, rephrase, or reuse the setting/theme of any of these recent suggestions:\n  ${recentIdeasRef.current.map((idea, i) => `${i + 1}. ${idea}`).join('\n  ')}`
                     : '';
 
+            const localCtx = buildLocalTrendContext(brandLocation);
+            const radar = await fetchLiveTrendRadar(activeProfileNiche || nicheText, brandLocation);
+            const radarBlock = formatTrendRadarBlock(radar);
             const prompt = `You are a viral social media creative director helping a real creator get maximum likes, saves, and comments on ${selectedTarget.label}.
 
 First, deeply analyze this creator's niche and audience:
 - Brand / Channel: ${brandChannelName?.trim() || '(personal creator)'}
-- Selected Profile(s): ${selectedProfileContext || '(none selected)'}
-- About the Creator / Niche: ${activeProfileNiche || '(personal lifestyle & social creator)'}${nicheText.trim() && nicheText.trim() !== activeProfileNiche ? `\n- Additional Focus Note: ${nicheText.trim()}` : ''}
+- Selected Profile(s): ${explicitProfileContext || '(none selected — do not use any person\'s name)'}
+- About the Creator / Niche: ${activeProfileNiche || '(personal lifestyle & social creator)'}${nicheText.trim() && nicheText.trim() !== activeProfileNiche ? `\n- Additional Focus Note: ${nicheText.trim()}` : ''}${brandVibeTags.length > 0 ? `\n- Personal Aesthetic / Vibe: ${brandVibeTags.join(', ')}` : ''}
 - Full Context: ${fullCreatorContext || '(general creator)'}
 - Selected Post Vibe: ${selectedPostType.label}
 - Fresh Visual Direction Seed (use or adapt specifically to their niche): ${freshSceneSeed}
 - User's own rough idea (if any): ${userTypedSeed || '(none — invent a completely fresh, scroll-stopping, high-engagement idea tailored to their exact niche)'}${avoidList}
 
+${localCtx.promptBlock}${radarBlock}${buildPlaybookIdeaBlock(activePlaybook)}
+
 CRITICAL RULES:
-1. Make the idea 100% tailored to what THEIR specific audience loves to interact with (glamorous, confident, relatable, bold, or high-value depending on their niche — always Instagram/Facebook safe and tasteful).
-2. Be specific about the exact real-world setting, confident pose/body language, camera angle, and lighting so the photo looks like a real photographer shot it.
+1. 0.5-SECOND THUMB-STOP TEST (MANDATORY): People scroll past polite, static, "nice" photos in 0.2 seconds. Build an unmistakable visual pattern-interrupt into the photo (strong light/shadow contrast, crisp flash, real mid-stride movement, magnetic eye contact, candid backstage tension, or an unfinished story moment — NEVER generic standing-and-smiling filler) and, if text-led, a sharp hook that triggers instant curiosity, recognition, a save, or a comment debate.
+2. ROLE REALITY CHECK (CRITICAL): Stay 100% faithful to what THIS exact person actually does. NEVER confuse them with an adjacent trade (e.g. a model poses, shoots, attends castings/fittings and shares editorial or off-duty portraits — NEVER sewing, tailoring, pinning fabric, or operating a sewing machine; a food reviewer eats/tries food — NEVER working as a restaurant chef). Before answering, verify: would a real person in this exact role actually post this today? If not, discard it and write a real one.
+2. Make the idea 100% tailored to what THEIR specific audience loves to interact with right now in ${localCtx.monthYear} and in their local area/season (glamorous, confident, relatable, bold, or high-value depending on their niche — always Instagram/Facebook safe and tasteful).
+2. Pick ONE real post type from the industry playbook above and describe it as that creator would actually post it today. Write in plain, everyday English, the way a real person in this niche would type a post idea. Name what's in the photo and the moment in simple real words. NO camera/lens/film words (e.g. "35mm", "high-angle shot", "bathed in light"), NO clock times ("11:15 PM"), NO invented props, NO hashtags, NO brackets, NO markdown. Every word must be a real, correctly spelled English word — never invent or garble words.
 3. STRICTLY BANNED CLICHÉS: NEVER default to "coffee", "coffee shop", "holding a latte", or "café" unless the user explicitly wrote coffee in their niche or idea.
 4. NEVER mention "Crevo", "AI", or any app/tool name unless it's in their niche.
-5. If Post Vibe is photo-first (${selectedPostType.isPhotoFirst ? 'YES' : 'NO'}), leave "headline" as an empty string "" so it stays a pure, real photograph. Otherwise write a punchy 3-6 word scroll-stopping hook for "headline".
+5. NEVER write a person's name in the topic or headline unless that exact name appears in Selected Profile(s) above. Never invent names.
+6. If Post Vibe is photo-first (${selectedPostType.isPhotoFirst ? 'YES' : 'NO'}), leave "headline" as an empty string "" so it stays a pure, real photograph. Otherwise write a punchy 3-6 word scroll-stopping hook for "headline" in real words.
+7. Vary where the photo happens. Use a place this person really goes (home, street, food spot, gym, travel, outdoors) — never assume every idea belongs in a bedroom or the same room as their saved photos.
 
 Return STRICT JSON only (no markdown fences):
-{"topic":"1-2 sentence vivid, specific real-life photo scene, pose, angle, and high-engagement concept","headline":"${selectedPostType.isPhotoFirst ? '' : 'Short 3-6 word punchy hook'}"}`;
+{"topic":"1-2 sentence real post idea in plain everyday words: what's in the photo and the moment","headline":"${selectedPostType.isPhotoFirst ? '' : 'Short 3-6 word hook in real words'}"}`;
 
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-3.5-flash',
+                    model: 'anthropic/claude-sonnet-5.5',
                     contents: { parts: [{ text: prompt }] },
+                    config: { maxOutputTokens: 900, temperature: 0.9 },
                 }),
             });
             const raw = extractTextFromAiResponse(res);
@@ -1258,13 +1396,15 @@ Return STRICT JSON only (no markdown fences):
             const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
             const sanitizedJson = (jsonMatch ? jsonMatch[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1');
             const parsed = JSON.parse(sanitizedJson);
-            if (parsed.topic) {
-                const nextTopic = String(parsed.topic).trim();
-                setTopic(nextTopic);
-                lastSuggestedTopicRef.current = nextTopic;
-                recentIdeasRef.current = [nextTopic, ...recentIdeasRef.current].slice(0, 8);
+            const nextTopic = cleanSuggestionText(parsed.topic);
+            if (!nextTopic || hasGibberishWord(nextTopic)) {
+                throw new Error('The idea came back garbled — try again.');
             }
-            setHeadlineOnImage(typeof parsed.headline === 'string' ? parsed.headline.trim() : '');
+            setTopic(nextTopic);
+            lastSuggestedTopicRef.current = nextTopic;
+            recentIdeasRef.current = [nextTopic, ...recentIdeasRef.current].slice(0, 8);
+            const nextHeadline = cleanSuggestionText(parsed.headline);
+            setHeadlineOnImage(hasGibberishWord(nextHeadline) ? '' : nextHeadline);
             toast.success('Fresh post idea ready!');
         } catch (err: any) {
             toast.error(err?.message || 'Could not suggest an idea right now.');
@@ -1276,40 +1416,71 @@ Return STRICT JSON only (no markdown fences):
     const handleFetchDailyIdeas = async () => {
         if (isLoadingDailyIdeas) return;
         setIsLoadingDailyIdeas(true);
+        const storedSharedRecent: string[] = (() => {
+            if (!user?.id) return [];
+            try {
+                const raw = localStorage.getItem(`crevo.todayIdea.recent.${user.id}`);
+                const parsed = raw ? JSON.parse(raw) : [];
+                if (!Array.isArray(parsed)) return [];
+                return parsed
+                    .map((item: any) =>
+                        typeof item === 'string'
+                            ? item
+                            : item && typeof item === 'object'
+                              ? `${item.title || ''}${item.scene ? ` — ${item.scene}` : ''}`.trim()
+                              : ''
+                    )
+                    .filter(Boolean)
+                    .slice(-10);
+            } catch {
+                return [];
+            }
+        })();
+        const allAvoidIdeas = Array.from(new Set([...recentIdeasRef.current, ...storedSharedRecent])).slice(0, 12);
         const ideasAvoidList =
-            recentIdeasRef.current.length > 0
-                ? `\n- Do NOT repeat or paraphrase these recently shown ideas: ${recentIdeasRef.current.slice(0, 8).map((t) => `"${t}"`).join(', ')}.`
+            allAvoidIdeas.length > 0
+                ? `\n- ZERO REPETITION LOCK (STRICT): NEVER repeat, remix, or slightly vary ANY prop, gimmick, location, or action from these recently shown ideas (e.g., if a previous idea showed holding photos/prints, NEVER generate another idea holding photos, prints, polaroids, or frames):\n  ${allAvoidIdeas.map((t, i) => `${i + 1}. ${t}`).join('\n  ')}`
                 : '';
         try {
+            const localCtx = buildLocalTrendContext(brandLocation);
+            const radar = await fetchLiveTrendRadar(activeProfileNiche || nicheText, brandLocation);
+            const radarBlock = formatTrendRadarBlock(radar);
             const prompt = `You are a viral social media strategist creating Today's 3 Daily Post Ideas for a creator on ${selectedTarget.label}.
 
 Creator context:
 - Channel / Brand: ${brandChannelName?.trim() || '(personal creator)'}
-- Selected Profile(s): ${selectedProfileContext || '(none selected)'}
-- Niche / Bio: ${activeProfileNiche || '(personal lifestyle, creator growth & everyday moments)'}${nicheText.trim() && nicheText.trim() !== activeProfileNiche ? `\n- Additional Focus Note: ${nicheText.trim()}` : ''}
+- Selected Profile(s): ${explicitProfileContext || '(none selected — do not use any person\'s name)'}
+- Niche / Bio: ${activeProfileNiche || '(personal lifestyle, creator growth & everyday moments)'}${nicheText.trim() && nicheText.trim() !== activeProfileNiche ? `\n- Additional Focus Note: ${nicheText.trim()}` : ''}${brandVibeTags.length > 0 ? `\n- Personal Aesthetic / Vibe: ${brandVibeTags.join(', ')}` : ''}
 
-Generate exactly 3 distinct ideas for today using real post types creators actually publish:
+${localCtx.promptBlock}${radarBlock}${buildPlaybookIdeaBlock(activePlaybook)}
+
+Generate exactly 3 distinct ideas for today (${localCtx.dateLabel}) using real post types creators actually publish right now:
 1. angle: "POV / Relatable", emoji: "💬", postTypeId: "quote"
 2. angle: "Hot Take", emoji: "🔥", postTypeId: "quote"
 3. angle: "Photo Dump / BTS", emoji: "📸", postTypeId: "lifestyle"
 
 RULES:
-- Tailor 100% to the creator's niche. Never default to coffee shops unless coffee is in their niche.
-- Each "topic" must name: exact setting, time of day, what the person is doing, one wardrobe/prop detail, camera angle feel, and facial emotion — specific enough that a photographer could shoot it today.
+- 0.5-SECOND THUMB-STOP TEST (MANDATORY): People scroll past safe, polite posts in 0.2 seconds. Every idea MUST feature a genuine visual stop-trigger (striking light contrast, candid mid-motion energy, direct eye contact, backstage access, or an unfinished story moment — NEVER stiff standing-and-smiling filler) and sharp hooks that spark immediate saves, shares, or comments.
+- ROLE REALITY CHECK (CRITICAL): Stay 100% faithful to what THIS exact person actually does. NEVER confuse their profession with an adjacent trade (e.g. a model poses, shoots, attends castings/fittings and shares editorial or off-duty portraits — NEVER sewing, tailoring, pinning fabric, or operating a sewing machine). If an idea would make a real person in this niche say "what is this?", discard it and write a real one.
+- Tailor 100% to the creator's niche, current ${localCtx.monthYear} social trends, and their local area/season. Each of the 3 ideas must be a different real post type from the industry playbook above, described the way a real person in that industry would type it.
+- Each "topic" is one real post in plain, everyday English: what's in the photo and the moment or message. No camera/lens/film words, no clock times, no invented props, no hashtags, no brackets, no markdown. Every word must be a real, correctly spelled English word.
 - Banned clichés: "golden hour", "grind"/"hustle" poses, "blessed", arms-crossed power stance, generic standing-and-smiling-at-camera.
 - Never mention "Crevo" or "AI" unless it's in their niche.
+- Never write a person's name in "topic", "title" or "headline" unless that exact name appears in Selected Profile(s) above. Never invent names.
+- Vary the location across the 3 ideas: use places this person really goes (home, street, food spots, gym, travel, outdoors). Never make them all a bedroom scene.
 - Image 1 (POV): "headline" must start with "POV:" and feel instantly relatable — e.g. "POV: you're the friend who...".
-- Image 2 (Hot Take): "headline" is a bold 3-6 word opinion on the image.
+- Image 2 (Hot Take): "headline" is a bold 3-6 word opinion on the image, in real words.
 - Image 3 (Photo Dump / BTS): "headline" must be "" — photo-first, like most real feed posts.${ideasAvoidList}
 
 Return STRICT JSON array only (no markdown fences):
-[{"angle":"POV / Relatable","emoji":"💬","title":"Short 4-6 word card title","topic":"1-2 vivid real-life scene & post concept with exact setting, time, action, detail, angle and emotion","headline":"POV: ...","postTypeId":"quote"}]`;
+[{"angle":"POV / Relatable","emoji":"💬","title":"Short 4-6 word card title in plain words","topic":"1-2 sentences in plain everyday words: the real post and what's in the photo","headline":"POV: ...","postTypeId":"quote"}]`;
 
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-3.5-flash',
+                    model: 'anthropic/claude-sonnet-5.5',
                     contents: { parts: [{ text: prompt }] },
+                    config: { maxOutputTokens: 1400, temperature: 0.9 },
                 }),
             });
             const raw = extractTextFromAiResponse(res);
@@ -1323,14 +1494,22 @@ Return STRICT JSON array only (no markdown fences):
             const normalized: DailyIdeaCard[] = parsed.slice(0, 3).map((item: any, idx: number) => ({
                 angle: String(item?.angle || (idx === 0 ? 'POV / Relatable' : idx === 1 ? 'Hot Take' : 'Photo Dump / BTS')),
                 emoji: String(item?.emoji || (idx === 0 ? '💬' : idx === 1 ? '🔥' : '📸')),
-                title: String(item?.title || 'Today’s Post Idea').trim(),
-                topic: String(item?.topic || '').trim(),
-                headline: typeof item?.headline === 'string' ? item.headline.trim() : '',
+                title: cleanSuggestionText(item?.title) || 'Today’s Post Idea',
+                topic: cleanSuggestionText(item?.topic),
+                headline: cleanSuggestionText(item?.headline),
                 postTypeId: POST_TYPES.some((p) => p.id === item?.postTypeId) ? item.postTypeId : 'lifestyle',
-            })).filter((i) => i.topic.length > 0);
+            })).filter((i) => i.topic.length > 0 && !hasGibberishWord(i.topic) && !hasGibberishWord(i.title));
+
+            if (normalized.length === 0) {
+                throw new Error('The ideas came back garbled — try again.');
+            }
 
             if (normalized.length > 0) {
                 setDailyIdeas(normalized);
+                recentIdeasRef.current = [
+                    ...normalized.map((n) => `${n.title} — ${n.topic.slice(0, 120)}`),
+                    ...recentIdeasRef.current,
+                ].slice(0, 12);
                 try {
                     localStorage.setItem(dailyIdeasCacheKey, JSON.stringify(normalized));
                 } catch {
@@ -1879,12 +2058,17 @@ Return STRICT JSON only:
 
                 // Auto-attach any saved character mentioned by name in topic/headline
                 const combinedText = `${cleanTopic} ${cleanHeadline}`;
+                // Name-based auto-attach is only a convenience for users who never made
+                // a choice. Once chips or uploads were touched, that explicit choice wins —
+                // otherwise a name left in an old idea silently re-adds the other person.
                 const autoMatched: ImageAsset[] = [];
-                for (const char of savedCharacters) {
-                    if (attachedImages.some((img) => img.characterId === char.id)) continue;
-                    const escaped = char.name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                    if (escaped && new RegExp(`\\b${escaped}\\b`, 'i').test(combinedText)) {
-                        autoMatched.push(...char.photos);
+                if (!participantsTouchedRef.current) {
+                    for (const char of savedCharacters) {
+                        if (attachedImages.some((img) => img.characterId === char.id)) continue;
+                        const escaped = char.name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                        if (escaped && new RegExp(`\\b${escaped}\\b`, 'i').test(combinedText)) {
+                            autoMatched.push(...char.photos);
+                        }
                     }
                 }
                 imagesForGen = [...attachedImages, ...autoMatched];
@@ -1918,11 +2102,39 @@ Return STRICT JSON only:
                     selectedCreateTouchObjs.length > 0
                         ? ` CAMERA VIBE & STYLE TOUCHES (MANDATORY — VISIBLY APPLY EVERY ONE): ${selectedCreateTouchObjs.map((t) => t.prompt).join('; ')}.${createTouches.includes('glowing_skin') ? ' [SKIN_FINISH:GLOW]' : ''}`
                         : '';
-                bodyPrompt = `DAILY SOCIAL POST FOR ${selectedTarget.label}. ${nicheText.trim() ? `${contentMode === 'business' ? 'Business Profile / Niche' : 'Creator Niche / Identity'}: ${nicheText.trim()}. ` : ''}Post Vibe: ${effectivePostType.label}. Visual direction: ${effectivePostType.visualGuidance} ${
+                const nicheForPrompt = nicheText.trim() || activeProfileNiche.trim();
+                const hasExplicitScene = Boolean(sceneTopic && sceneTopic.trim().length > 10);
+                const playbookPhotoLine = buildPlaybookPhotoLine(activePlaybook, hasExplicitScene);
+                const vibeLine =
+                    brandVibeTags.length > 0
+                        ? `Personal Aesthetic / Vibe: ${brandVibeTags.join(', ')}. `
+                        : '';
+                const locationLine =
+                    brandLocation.trim()
+                        ? `Creator's Area / Climate context: ${brandLocation.trim()} (keep natural light, wardrobe, and street/indoor vibe plausible for this area without forcing tourist landmarks). `
+                        : '';
+                const hasPersonReference = imagesForGen.some((img) => !img.productId);
+                const attachedPersonNames = Array.from(
+                    new Set(
+                        imagesForGen
+                            .filter((img) => !img.productId && img.characterName?.trim())
+                            .map((img) => img.characterName!.trim())
+                    )
+                );
+                const participantLock = hasPersonReference
+                    ? `ONLY the attached participant${attachedPersonNames.length === 1 ? '' : 's'}${
+                          attachedPersonNames.length > 0 ? ` (${attachedPersonNames.join(', ')})` : ''
+                      } may appear in the final image — never add, replace, or duplicate any other person, even if the scene text mentions someone else. Treat the reference photos strictly as identity: never recreate their room, bed, mirror framing or background — build the new location from the scene.`
+                    : 'No real person is attached: if the scene shows a person, cast ONE realistic, anonymous everyday person who fits this niche and the scene — never a celebrity or anyone recognizable — and do NOT render any names, handles or watermarks on the image.';
+                bodyPrompt = `DAILY SOCIAL POST FOR ${selectedTarget.label}. ${nicheForPrompt ? `${contentMode === 'business' ? 'Business Profile / Niche' : 'Creator Niche / Identity'}: ${nicheForPrompt}. ` : ''}${vibeLine}${locationLine}${playbookPhotoLine ? `${playbookPhotoLine} ` : ''}${
+                    hasExplicitScene
+                        ? `PRIMARY SCENE (SINGLE SOURCE OF TRUTH — STAGE THIS EXACT SCENE): ${sceneTopic}. Style finish: ${effectivePostType.label}. `
+                        : `Post Vibe: ${effectivePostType.label}. Visual direction: ${effectivePostType.visualGuidance} `
+                }SCROLL-STOPPING PHOTO CRAFT: Frame for instant mobile thumb-stop — strong subject-background separation, crisp dimensional lighting contrast, magnetic natural expression or candid mid-motion energy, razor-sharp focus on the eyes/focal point, zero flat or stiff stock-photo posing. ${
                     extractedShotSheet
                         ? `EXACT PHOTOGRAPHY SHOT SHEET TO FOLLOW: ${extractedShotSheet}${outfitGuard} `
                         : ''
-                }Topic & scene: ${sceneTopic || 'Create a brand-new real-camera photograph of the Primary Subject following the shot sheet above'}.${createTouchDirective} ${
+                }${!hasExplicitScene ? `Topic & scene: ${sceneTopic || 'Create a brand-new real-camera photograph of the Primary Subject following the shot sheet above'}.` : ''}${createTouchDirective} ${participantLock} ${
                     useLiveOverlay
                         ? `Do NOT render any text, letters, or typography on the image — generate a clean, text-free photograph with calm, uncluttered negative space in the ${overlayPosition} area for a crisp headline overlay.`
                         : cleanHeadline
@@ -1991,12 +2203,18 @@ Return STRICT JSON only:
                 variations: 1,
             };
 
+            const sceneHasWardrobe =
+                /\b(tank|tank top|t-?shirt|tee|shirt|blazer|jacket|coat|hoodie|sweater|cardigan|trousers|pants|jeans|shorts|dress|skirt|suit|vest|denim|leather|linen|silk|crop top|bodysuit|jumpsuit|tracksuit|activewear|leggings|wearing|dressed in|outfit|wardrobe|pleated|tailored|oversized)\b/i.test(
+                    postTextState.body || ''
+                );
             const requestedOutfitSummary =
                 preferences.outfitMode === 'custom' && preferences.customOutfit?.trim()
                     ? `Custom: ${preferences.customOutfit.trim()}`
                     : preferences.outfitMode === 'ai_auto'
                       ? 'Fresh AI-designed outfit different from reference photo'
-                      : 'Keep outfit from user’s own photo';
+                      : dailyMode === 'create' && sceneHasWardrobe
+                        ? 'Follow the wardrobe described in the scene brief'
+                        : 'Keep outfit from user’s own photo';
 
             const wantsGlowingSkinPass =
                 (dailyMode === 'retouch' && retouchTouches.includes('glowing_skin')) ||
@@ -2279,57 +2497,9 @@ Return STRICT JSON only:
                         console.warn('Rebuild quality re-check skipped:', checkErr);
                     }
                 } else {
-                    setGenerationStage('Auditing face likeness, outfit & photo quality...');
-                    const audit = await auditGeneratedDailyPost(finalImage, imagesForGen.filter((img) => !img.productId), {
-                        mode: dailyMode,
-                        requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
-                        requestedOutfit: requestedOutfitSummary,
-                        sceneSummary: captionContext,
-                        requestedTouches: requestedTouchLabels,
-                        wantsGlowingSkin: wantsGlowingSkinPass,
-                    });
-
-                    if (!audit.passed && audit.fixInstructions) {
-                        setGenerationStage('Refining details to pass quality check...');
-                        try {
-                            const retryTextState: TextState = {
-                                ...postTextState,
-                                body: `${postTextState.body}\n\n[MANDATORY QUALITY AUDIT FIX — CORRECT THESE ISSUES]: ${audit.fixInstructions}`,
-                            };
-                            const retryResults = await generateDesign(
-                                ai,
-                                imagesForGen,
-                                effectiveLogo,
-                                effectiveColors,
-                                dailyPrefs,
-                                'daily_post',
-                                null,
-                                '',
-                                retryTextState,
-                                'improve',
-                                null,
-                                selectedTarget.aspectRatio
-                            );
-                            const retryImage = retryResults?.[0]?.image;
-                            if (retryImage?.url) {
-                                // Only swap in the retry if it actually passes the same audit (never replace with something worse)
-                                const retryAudit = await auditGeneratedDailyPost(retryImage, imagesForGen, {
-                                    mode: dailyMode,
-                                    requestedHeadline: useLiveOverlay ? '' : cleanHeadline,
-                                    requestedOutfit: requestedOutfitSummary,
-                                    sceneSummary: captionContext,
-                                    requestedTouches: requestedTouchLabels,
-                                    wantsGlowingSkin: wantsGlowingSkinPass,
-                                });
-                                if (retryAudit.passed) {
-                                    finalImage = retryImage;
-                                    createCandidates[0] = retryImage;
-                                }
-                            }
-                        } catch (retryErr) {
-                            console.warn('Quality audit auto-retry skipped, keeping initial image:', retryErr);
-                        }
-                    }
+                    // Deliver the single generated image directly without running a hidden
+                    // 2nd image retry or extra vision audit calls (keeps cost to 1 image & wait ~35s).
+                    setGenerationStage('Finalizing your post...');
                 }
 
                 if (createCandidates.length > 1) {
@@ -3484,7 +3654,7 @@ Return STRICT JSON only:
                                                         style={{ width: '20px', height: '20px', borderRadius: '50%', objectFit: 'cover' }}
                                                     />
                                                 )}
-                                                <span>{char.name}</span>
+                                                <span>{char.name}{char.id === autoAttachedCharId ? ' (auto)' : ''}</span>
                                                 <span style={{ fontSize: '10.5px', opacity: 0.8 }}>({char.photos.length})</span>
                                                 {selected && <span>✓</span>}
                                             </button>
@@ -3500,6 +3670,16 @@ Return STRICT JSON only:
                                     for 1-tap reuse.
                                 </div>
                             )}
+
+                            <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '6px', lineHeight: 1.45 }}>
+                                {selectedProfileChars.length > 0
+                                    ? `In this post: ${selectedProfileChars
+                                          .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
+                                          .join(', ')} — tap a chip to change.`
+                                    : attachedImages.filter((img) => !img.characterId).length > 0
+                                      ? 'In this post: your uploaded photo.'
+                                      : 'No one selected — AI will create a new person for this photo.'}
+                            </div>
 
                             {dailyMode === 'create' && contentMode === 'business' && (
                                 <div style={{ marginTop: '8px' }}>
@@ -3866,6 +4046,34 @@ Return STRICT JSON only:
                             />
                         </div>
 
+                        {/* Industry playbook */}
+                        <div>
+                            <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
+                                Your Industry <span style={{ fontWeight: 600, textTransform: 'none', color: '#9ca3af' }}>(optional — ideas &amp; photos match what your industry really posts)</span>
+                            </label>
+                            <select
+                                value={industryOverride}
+                                onChange={(e) => handleIndustryChange(e.target.value)}
+                                style={{
+                                    width: '100%',
+                                    padding: '9px 12px',
+                                    borderRadius: '10px',
+                                    border: '1.5px solid #e5e7eb',
+                                    fontSize: '13px',
+                                    color: '#111827',
+                                    background: '#ffffff',
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                <option value="auto">
+                                    Auto-detect from my niche{activePlaybook.id !== 'generic' ? ` — ${activePlaybook.label}` : ''}
+                                </option>
+                                {NICHE_PLAYBOOKS.map((p) => (
+                                    <option key={p.id} value={p.id}>{p.label}</option>
+                                ))}
+                            </select>
+                        </div>
+
                         {/* Optional Camera Vibe & Glow Strip */}
                         <div>
                             <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#6b7280', marginBottom: '7px' }}>
@@ -4101,8 +4309,53 @@ Return STRICT JSON only:
                                     </div>
                                 </div>
                             ) : (
-                                <div style={{ fontSize: '11.5px', color: '#6b7280', lineHeight: 1.4 }}>
-                                    Upload any Instagram/Pinterest photo or post design you love — AI will recreate that exact pose, lighting &amp; style with <strong>your real face</strong>.
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    <div style={{ fontSize: '11.5px', color: '#6b7280', lineHeight: 1.4 }}>
+                                        Upload a photo or paste a <strong>Pinterest Pin link</strong> — AI will recreate that exact pose, lighting &amp; style with <strong>your real face</strong>.
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                        <input
+                                            type="url"
+                                            value={pinterestUrl}
+                                            onChange={(e) => setPinterestUrl(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    void handleLoadPinterestPin();
+                                                }
+                                            }}
+                                            placeholder="Paste Pinterest link (pinterest.com/pin/... or pin.it/...)"
+                                            disabled={isLoadingPinterest}
+                                            style={{
+                                                flex: 1,
+                                                padding: '7px 10px',
+                                                borderRadius: '8px',
+                                                border: '1px solid #d8ccf0',
+                                                background: '#ffffff',
+                                                fontSize: '12px',
+                                                color: '#111827',
+                                                minWidth: 0,
+                                            }}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleLoadPinterestPin()}
+                                            disabled={!pinterestUrl.trim() || isLoadingPinterest}
+                                            style={{
+                                                padding: '7px 11px',
+                                                borderRadius: '8px',
+                                                border: 'none',
+                                                background: !pinterestUrl.trim() || isLoadingPinterest ? '#c4b5fd' : '#571c86',
+                                                color: '#ffffff',
+                                                fontSize: '11.5px',
+                                                fontWeight: 700,
+                                                cursor: !pinterestUrl.trim() || isLoadingPinterest ? 'not-allowed' : 'pointer',
+                                                whiteSpace: 'nowrap',
+                                            }}
+                                        >
+                                            {isLoadingPinterest ? 'Loading…' : '📌 Load Pin'}
+                                        </button>
+                                    </div>
                                 </div>
                             )}
                         </div>

@@ -443,15 +443,33 @@ export async function generateWithFal({ model, contents, config = {} }) {
                     : process.env.FAL_NB3_FALLBACK_MODEL || 'openai/gpt-image-2.5/sunburst/text-to-image';
             console.warn(`fal.ai (${endpoint}) failed (${primaryErr.message}); retrying on ${usedEndpoint}...`);
             data = await postFalJson(usedEndpoint, buildPayloadFor(usedEndpoint), apiKey, 150000);
+        } else if (/^microsoft\/mai-image-2\.7/i.test(endpoint)) {
+            // MAI is the identity-faithful retouch default; Sunburst is the quality
+            // backstop, then Nano Banana 2 as the last in-provider fallback.
+            const sunburstEndpoint =
+                imageUrls.length > 0
+                    ? process.env.FAL_RETOUCH_FALLBACK_MODEL || 'openai/gpt-image-2.5/sunburst/edit'
+                    : process.env.FAL_RETOUCH_FALLBACK_MODEL || 'openai/gpt-image-2.5/sunburst/text-to-image';
+            console.warn(`fal.ai (${endpoint}) failed (${primaryErr.message}); retrying on ${sunburstEndpoint}...`);
+            try {
+                data = await postFalJson(sunburstEndpoint, buildPayloadFor(sunburstEndpoint), apiKey, 150000);
+                usedEndpoint = sunburstEndpoint;
+            } catch (sunburstErr) {
+                usedEndpoint =
+                    imageUrls.length > 0
+                        ? process.env.FAL_EDIT_FALLBACK_MODEL || DEFAULT_FAL_EDIT_FALLBACK
+                        : process.env.FAL_T2I_FALLBACK_MODEL || DEFAULT_FAL_T2I_FALLBACK;
+                console.warn(`fal.ai (${sunburstEndpoint}) failed (${sunburstErr.message}); retrying on ${usedEndpoint}...`);
+                data = await postFalJson(usedEndpoint, buildPayloadFor(usedEndpoint), apiKey, 95000);
+            }
         } else {
-            const canFallBackToNanoBanana = isGptImageFamily || /^microsoft\/mai-image-2\.7/i.test(endpoint);
-            if (!canFallBackToNanoBanana) {
+            if (!isGptImageFamily) {
                 throw primaryErr;
             }
             usedEndpoint =
                 imageUrls.length > 0
-                    ? process.env.FAL_EDIT_FALLBACK_MODEL || DEFAULT_FAL_EDIT_FALLBACK
-                    : process.env.FAL_T2I_FALLBACK_MODEL || DEFAULT_FAL_T2I_FALLBACK;
+                    ? process.env.FAL_EDIT_FALLBACK_MODEL || 'google/nano-banana-3/edit'
+                    : process.env.FAL_T2I_FALLBACK_MODEL || 'google/nano-banana-3';
             console.warn(`fal.ai (${endpoint}) failed (${primaryErr.message}); retrying on ${usedEndpoint}...`);
             data = await postFalJson(usedEndpoint, buildPayloadFor(usedEndpoint), apiKey, 95000);
         }
@@ -528,13 +546,15 @@ export async function generateTextWithFal({ model, contents, config = {} }) {
     let lastErr = null;
     for (const candidateModel of candidateModels) {
         try {
+            const requiresReasoning = /gemini-3\.|claude-(sonnet|opus)-5|gpt-5/i.test(candidateModel);
+            const effectiveMaxTokens = requiresReasoning ? Math.max(maxTokens, 2500) : maxTokens;
             const payload = {
                 prompt,
                 model: candidateModel,
-                max_tokens: maxTokens,
+                max_tokens: effectiveMaxTokens,
                 ...(systemPrompt ? { system_prompt: systemPrompt } : {}),
                 ...(typeof config?.temperature === 'number' ? { temperature: config.temperature } : {}),
-                ...(candidateModel.includes('gemini-3.5') ? { reasoning: true } : {}),
+                ...(requiresReasoning ? { reasoning: true } : {}),
                 ...(imageUrls.length > 0 ? { image_urls: imageUrls } : {}),
             };
             const data = await postFalJson(endpoint, payload, apiKey, 65000);

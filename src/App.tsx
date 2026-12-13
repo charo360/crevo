@@ -99,6 +99,8 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
     const [preferences, setPreferences] = useState<PreferencesState>(prefs.preferences);
     const [brandChannelName, setBrandChannelName] = useState<string>('');
     const [brandNicheBio, setBrandNicheBio] = useState<string>('');
+    const [brandLocation, setBrandLocation] = useState<string>('');
+    const [brandVibeTags, setBrandVibeTags] = useState<string[]>([]);
     const [savedCharacters, setSavedCharacters] = useState<SavedCharacter[]>([]);
     const [savedProducts, setSavedProducts] = useState<SavedProductRef[]>([]);
     const [contentMode, setContentMode] = useState<'creator' | 'business'>('creator');
@@ -121,6 +123,12 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                 }
                 if (typeof bk.niche_bio === 'string' && bk.niche_bio.trim()) {
                     setBrandNicheBio(bk.niche_bio.trim());
+                }
+                if (typeof bk.location === 'string' && bk.location.trim()) {
+                    setBrandLocation(bk.location.trim());
+                }
+                if (Array.isArray(bk.vibe_tags)) {
+                    setBrandVibeTags(bk.vibe_tags.filter((t: unknown) => typeof t === 'string' && t.trim()).slice(0, 4));
                 }
                 if (bk.content_mode === 'business' || bk.content_mode === 'creator') {
                     setContentMode(bk.content_mode);
@@ -1005,6 +1013,8 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
                     onPreferencesChange={setPreferences}
                     brandChannelName={brandChannelName}
                     brandNicheBio={brandNicheBio}
+                    brandLocation={brandLocation}
+                    brandVibeTags={brandVibeTags}
                 />
             ) : (
                 /* Design Studio - generates thumbnails and images */

@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import './new-shell.css';
 
 const NICHES: Array<{ id: string; emoji: string; label: string; bio: string }> = [
+    { id: 'modeling', emoji: '📸', label: 'Modeling', bio: 'Fashion & commercial model' },
     { id: 'fitness', emoji: '💪', label: 'Fitness', bio: 'Fitness & training content' },
     { id: 'food', emoji: '🍳', label: 'Food', bio: 'Food, cooking & recipes' },
     { id: 'fashion', emoji: '👗', label: 'Fashion', bio: 'Fashion & personal style' },
@@ -74,6 +75,7 @@ export const OnboardingScreen: FC = () => {
     const [nicheId, setNicheId] = useState('');
     const [customNiche, setCustomNiche] = useState('');
     const [name, setName] = useState('');
+    const [location, setLocation] = useState('');
     const [photo, setPhoto] = useState('');
     const [logo, setLogo] = useState('');
     const [saving, setSaving] = useState(false);
@@ -150,6 +152,7 @@ export const OnboardingScreen: FC = () => {
                 body: JSON.stringify({
                     channel_name: name.trim() || bk?.channel_name || '',
                     niche_bio: nicheBio,
+                    location: location.trim() || bk?.location || '',
                     characters: nextCharacters,
                     face_images: Array.isArray(bk?.face_images) ? bk.face_images : [],
                     logo_data_url: nextLogo,
@@ -255,6 +258,13 @@ export const OnboardingScreen: FC = () => {
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
                                 maxLength={60}
+                            />
+                            <input
+                                className="onb-input"
+                                placeholder="Your city / area, e.g. Miami, FL or Lagos (optional)"
+                                value={location}
+                                onChange={(e) => setLocation(e.target.value)}
+                                maxLength={80}
                             />
                             <button
                                 type="button"

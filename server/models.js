@@ -81,6 +81,8 @@ const userSchema = new mongoose.Schema(
         brand_kit: {
             channel_name: { type: String, trim: true, default: '' },
             niche_bio: { type: String, trim: true, default: '' },
+            location: { type: String, trim: true, default: '' },
+            vibe_tags: [{ type: String, trim: true }],
             characters: [
                 {
                     id: { type: String, default: '' },

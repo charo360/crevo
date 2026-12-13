@@ -8,6 +8,13 @@ import { useAuth } from '../../contexts/AuthContext';
 import { fetchLibrary, getAuthedLibraryFileUrl, LibraryItem } from '../../services/libraryService';
 import { benchmarkPromptBlock } from './marketBenchmarks';
 import { resolveVerticalPack, VerticalPack } from './verticalPacks';
+import { buildPlaybookIdeaBlock, detectNichePlaybook, NichePlaybook } from '../../lib/nichePlaybooks';
+import {
+    buildLocalTrendContext,
+    fetchLiveTrendRadar,
+    formatTrendRadarBlock,
+    LiveTrendRadar,
+} from '../../lib/localContext';
 
 interface TodayIdea {
     title: string;
@@ -20,11 +27,187 @@ interface TodayIdea {
 interface BrandContext {
     channel: string;
     niche: string;
+    location: string;
+    vibeTags: string[];
     profiles: string;
     mode: 'creator' | 'business';
     vertical: VerticalPack;
+    playbook: NichePlaybook;
     products: Array<{ name: string; price: string; description: string }>;
 }
+
+interface RecentSceneEntry {
+    title: string;
+    scene: string;
+}
+
+const CREATOR_CREATIVE_WORLDS: string[] = [
+    'Night street direct-flash moment — stepping onto a city sidewalk or out of a car after dark with crisp flash contrast and neon/streetlight bokeh.',
+    'Bold architectural concrete, brutalist stairwell, or sculptural archway in sharp afternoon sunlight with dramatic geometric shadows.',
+    'Sleek chrome elevator or modern lobby mirror check — candid arrival energy heading to a shoot, casting, or event.',
+    'High-contrast studio seamless backdrop with a single dramatic strobe/rim light and bold full-body or waist-up movement — ZERO handheld props.',
+    'Open rooftop or top-deck parking garage at twilight — wind catching hair/fabric, wide skyline depth, heroic low-angle presence.',
+    'Backstage dressing room or studio prep corner — real call-time atmosphere, vanity bulbs or lighting stands softly visible behind.',
+    'City crosswalk, rainy evening avenue, or transit platform in motion — 35mm off-duty paparazzi energy, turning mid-stride.',
+    'Intimate raw close-up portrait in raking window light — razor-sharp eye contact, real skin texture, subtle head tilt, ZERO props.',
+    'Sunlit stone steps, coastal boardwalk, or open outdoor terrace — effortless off-duty styling with crisp sunlit texture and breeze.',
+    'Moody late-night restaurant corner, hotel lounge, or dim corridor with warm ambient light and crisp on-camera flash.',
+    'Minimalist gallery corridor, sunlit doorway frame, or clean modern interior with strong negative space and sharp wardrobe silhouette.',
+    'Dynamic daytime street-corner walk in bright sun — candid mid-step stride, oversized tailored outerwear or clean basics, real urban energy.',
+];
+
+const BUSINESS_CREATIVE_WORLDS: string[] = [
+    'Ultra-tactile close-up hero frame of the product on a real raw surface (stone, wood, linen, or counter) in crisp directional daylight.',
+    'Real hands-in-action moment — preparing, styling, pouring, packing, or handing over the product/service mid-motion.',
+    'Exterior storefront, doorstep delivery, or real local street context in natural light that signals a real, thriving business.',
+    'Behind-the-scenes craft/prep bench showing the real tools, raw materials, or setup before doors open.',
+    'In-the-wild customer lifestyle shot — the product being used naturally in an everyday setting, zero stock-ad stiffness.',
+    'Clean editorial overhead flat-lay or styled counter arrangement with sharp shadow geometry and clear scale.',
+    'Bold, high-contrast studio/minimal backdrop composition designed to stop the scroll instantly at phone size.',
+    'Warm golden-hour or evening ambient atmosphere showing the space/product coming alive at the end of the day.',
+];
+
+const readRecentScenes = (key: string): RecentSceneEntry[] => {
+    if (!key) return [];
+    const raw = readStoredJson<Array<string | RecentSceneEntry>>(key);
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .map((item) => {
+            if (typeof item === 'string') return { title: item.trim(), scene: '' };
+            if (item && typeof item === 'object') {
+                return {
+                    title: typeof item.title === 'string' ? item.title.trim() : '',
+                    scene: typeof item.scene === 'string' ? item.scene.trim() : '',
+                };
+            }
+            return { title: '', scene: '' };
+        })
+        .filter((e) => e.title || e.scene)
+        .slice(-16);
+};
+
+const formatAvoidScenesBlock = (recent: RecentSceneEntry[]): string => {
+    if (!recent.length) return '';
+    const lines = recent
+        .slice(-14)
+        .map((r, i) => `${i + 1}. "${r.title}"${r.scene ? ` — [${r.scene}]` : ''}`)
+        .join('\n');
+    return `\nZERO REPETITION LOCK (STRICT — NON-NEGOTIABLE):
+- Every new idea MUST feel completely independent and inventive: a BRAND-NEW setting, pose, action, lighting setup, and visual hook.
+- NEVER reuse, remix, or slightly vary ANY prop, gimmick, wall/location, or action from these recently shown ideas (for example: if a recent idea showed someone holding printed photos/polaroids/frames, you are STRICTLY FORBIDDEN from generating ANY idea involving holding photos, prints, polaroids, contact sheets, or pictures again):
+${lines}`;
+};
+
+interface TasteMemory {
+    liked: Array<{ title: string; format?: string }>;
+    skipped: Array<{ title: string; format?: string }>;
+}
+
+const VISUAL_CREATOR_VERTICALS = new Set(['modeling', 'fashion', 'glamour', 'beauty', 'photography', 'music', 'travel']);
+
+const VISUAL_CREATOR_FORMATS: Array<{ label: string; short: string; directive: string }> = [
+    {
+        label: 'Editorial lookbook',
+        short: 'Editorial',
+        directive:
+            'PHOTO-FIRST. A crisp, magazine-worthy portrait or full-body frame that looks like a real test shoot, campaign, or lookbook shot — effortless pose, clean light, strong silhouette. No on-image text.',
+    },
+    {
+        label: 'Off-duty street style',
+        short: 'Street style',
+        directive:
+            'PHOTO-FIRST. A candid mid-step or sidewalk moment wearing an effortless off-duty outfit between castings, shoots, or errands — real movement, real street context, zero stiff posing. No on-image text.',
+    },
+    {
+        label: 'POV: only we get it',
+        short: 'POV',
+        directive:
+            'TEXT-LED. A hyper-relatable "POV: ..." moment that only people inside this creative/modeling world truly understand. The photo is the punchline; the short on-image caption carries instant recognition and shares.',
+    },
+    {
+        label: 'On-set / backstage BTS',
+        short: 'On-set BTS',
+        directive:
+            'PHOTO-FIRST. Real behind-the-scenes access: hair & makeup mirror before call time, standing by studio light stands or seamless backdrop, or checking frames between takes. Authentic curiosity; no on-image text.',
+    },
+    {
+        label: 'Digitals / raw portrait',
+        short: 'Digitals',
+        directive:
+            'PHOTO-FIRST. Clean, unretouched natural-light portrait or agency-style digital against a simple wall or window — minimal styling, real skin texture, quiet confidence. No on-image text.',
+    },
+    {
+        label: 'Photo dump moment',
+        short: 'Photo dump',
+        directive:
+            'PHOTO-FIRST. A candid, imperfect camera-roll highlight from a real shoot day, fitting, or night out — personality and atmosphere over studio polish. No on-image text.',
+    },
+    {
+        label: 'Ask your audience',
+        short: 'Ask audience',
+        directive:
+            'PHOTO-FIRST. Invite followers into your creative world with an unforgettable, magnetic frame (a bold look, daring pose, unexpected setting, or fresh styling choice) where the question belongs in the post caption — keep the photograph 100% clean with NO text stamped on the image (headline = "").',
+    },
+    {
+        label: 'Unpopular truth',
+        short: 'Hot take',
+        directive:
+            'TEXT-LED. A confident, real insider take about your industry that stops people scrolling and sparks real comments. Short punchy on-image hook; candid, stylish photo.',
+    },
+    {
+        label: 'Day in the life',
+        short: 'Day-in-life',
+        directive:
+            'PHOTO-FIRST. One specific, quietly aspirational slice of a real day in this creator’s life and city — natural, effortless, zero ad feel. No on-image text.',
+    },
+];
+
+const getFormatsForContext = (ctx: BrandContext) => {
+    if (ctx.mode === 'business') return BRAND_FORMATS;
+    if (VISUAL_CREATOR_VERTICALS.has(ctx.vertical.key) || VISUAL_CREATOR_VERTICALS.has(ctx.playbook.id)) {
+        return VISUAL_CREATOR_FORMATS;
+    }
+    return WINNING_FORMATS;
+};
+
+const readTasteMemory = (userId: string | undefined): TasteMemory => {
+    if (!userId) return { liked: [], skipped: [] };
+    const stored = readStoredJson<TasteMemory>(`crevo.taste.v1.${userId}`);
+    return {
+        liked: Array.isArray(stored?.liked) ? stored.liked.slice(-6) : [],
+        skipped: Array.isArray(stored?.skipped) ? stored.skipped.slice(-6) : [],
+    };
+};
+
+const recordTaste = (userId: string | undefined, kind: 'liked' | 'skipped', entry: { title: string; format?: string }) => {
+    if (!userId || !entry.title?.trim()) return;
+    const prev = readTasteMemory(userId);
+    const list = prev[kind].filter((item) => item.title !== entry.title);
+    list.push({ title: entry.title.trim().slice(0, 80), format: entry.format });
+    storeJson(`crevo.taste.v1.${userId}`, {
+        ...prev,
+        [kind]: list.slice(-6),
+    });
+};
+
+const formatTasteBlock = (taste: TasteMemory): string => {
+    const lines: string[] = [];
+    if (taste.liked.length > 0) {
+        lines.push(
+            `- Ideas this creator LOVED and actually turned into posts (match this realism, tone, and quality bar without repeating them): ${taste.liked
+                .map((x) => `"${x.title}"${x.format ? ` (${x.format})` : ''}`)
+                .join(', ')}`
+        );
+    }
+    if (taste.skipped.length > 0) {
+        lines.push(
+            `- Angles this creator recently SKIPPED (steer away from these themes/vibes): ${taste.skipped
+                .map((x) => `"${x.title}"${x.format ? ` (${x.format})` : ''}`)
+                .join(', ')}`
+        );
+    }
+    return lines.length > 0 ? `\nCREATOR TASTE MEMORY:\n${lines.join('\n')}` : '';
+};
 
 const POST_TYPE_IDS = ['lifestyle', 'editorial', 'fitness', 'tip', 'quote', 'promo'];
 
@@ -165,67 +348,105 @@ const storeJson = (key: string, value: unknown) => {
     }
 };
 
-const ideaPrompt = (ctx: BrandContext, weekday: string, angle: { label: string; directive: string }, avoidTitles: string[]) => `You are the creative director behind the most original ${ctx.mode === 'business' ? 'brand' : 'creator'} accounts in the world — the kind people screenshot and steal ideas from. Create ONE scroll-stopping post CONCEPT for today (${weekday}) — a real post type ${ctx.mode === 'business' ? 'businesses' : 'creators'} in this niche actually publish on Instagram and TikTok, executed with an idea no generic template app would ever produce.
+const ideaPrompt = (
+    ctx: BrandContext,
+    angle: { label: string; directive: string },
+    recentScenes: RecentSceneEntry[],
+    worldSeed: string,
+    radar: LiveTrendRadar | null,
+    taste: TasteMemory
+) => {
+    const localCtx = buildLocalTrendContext(ctx.location);
+    const playbookBlock = buildPlaybookIdeaBlock(ctx.playbook);
+    const radarBlock = formatTrendRadarBlock(radar);
+    const tasteBlock = formatTasteBlock(taste);
+    const avoidBlock = formatAvoidScenesBlock(recentScenes);
+    return `You are the creative director behind the most original ${ctx.mode === 'business' ? 'brand' : 'creator'} accounts in the world — the kind people screenshot and steal ideas from. Create ONE scroll-stopping post CONCEPT for today (${localCtx.dateLabel}) — a real post type ${ctx.mode === 'business' ? 'businesses' : 'creators'} in this niche actually publish on Instagram and TikTok right now.
 
 ${ctx.mode === 'business' ? 'Business' : 'Creator'} context:
 - Name / Brand: ${ctx.channel || (ctx.mode === 'business' ? '(small business)' : '(personal creator)')}
 - Profile(s): ${ctx.profiles || '(none)'}
-- ${ctx.mode === 'business' ? 'What it sells / who for' : 'Niche / About'}: ${ctx.niche || (ctx.mode === 'business' ? '(products, offers & customer announcements)' : '(personal lifestyle, everyday moments & creator growth)')}
+- ${ctx.mode === 'business' ? 'What it sells / who for' : 'Niche / About'}: ${ctx.niche || (ctx.mode === 'business' ? '(products, offers & customer announcements)' : '(personal lifestyle, everyday moments & creator growth)')}${ctx.vibeTags.length > 0 ? `\n- Personal Aesthetic / Vibe: ${ctx.vibeTags.join(', ')} (stay true to this look & mood)` : ''}
 
-SECTOR PLAYBOOK — ${ctx.vertical.label}: ${ctx.mode === 'business' ? ctx.vertical.business : ctx.vertical.creator}
+${localCtx.promptBlock}${radarBlock}${tasteBlock}
+
+SECTOR PLAYBOOK — ${ctx.vertical.label}: ${ctx.mode === 'business' ? ctx.vertical.business : ctx.vertical.creator}${playbookBlock}
 ${ctx.mode === 'business' && ctx.products.length > 0 ? `PRODUCTS ON SALE — every idea must feature exactly ONE, named exactly as listed:\n${ctx.products.map((p) => `- ${p.name}${p.price ? ` (${p.price})` : ''}${p.description ? `: ${p.description}` : ''}`).join('\n')}\nThe chosen product's exact name MUST appear in the "topic" as an object physically present in the scene. Mention the price only where it feels natural (offers, announcements) — never as a parenthetical label next to the name.` : ''}
 
 TODAY'S WINNING FORMAT — ${angle.label}:
 ${angle.directive}
 
-${benchmarkPromptBlock(ctx.mode, getTodayKey())}
+FRESH CREATIVE WORLD TO STAGE THIS IN (MANDATORY — build the scene inside this specific world so every idea feels completely fresh and independent):
+${worldSeed}
+
+${benchmarkPromptBlock(ctx.mode, getTodayKey(), 3, ctx.vertical.key)}
 
 RULES:
+- 0.5-SECOND THUMB-STOP TEST (MANDATORY): People scroll past "nice" or "safe" photos in 0.2 seconds. Every idea MUST have an unmistakable visual pattern-interrupt AND emotional hook:
+  * Visual stop-trigger in "topic": include ONE concrete, scroll-stopping visual hook — dramatic light/shadow contrast, direct on-camera flash, mid-step motion, tight magnetic eye contact, candid backstage tension, striking wardrobe-vs-background contrast, or an unfinished story moment (something just happened or is about to happen). NEVER write static, polite "standing and smiling" or "relaxing peacefully" scenes.
+  * Hook stop-trigger in "headline" (for TEXT-LED formats): write a sharp, punchy line that sparks instant curiosity, recognition ("literally me"), a save, or a debate in the comments. NEVER write bland filler like "Behind the scenes today", "Day in my life", or "New look".
+  * Before outputting JSON, ask yourself: "Would a stranger scrolling fast on Instagram or TikTok actually STOP their thumb on this?" If it feels safe, generic, or forgettable, throw it out and upgrade it.
+- ROLE REALITY CHECK (CRITICAL): Stay 100% faithful to what THIS exact person or business actually does in real life. NEVER confuse their profession with an adjacent trade (for example: a model poses, shoots, attends castings/fittings and shares editorial or off-duty portraits — NEVER sewing, tailoring, pinning fabric, or operating a sewing machine; a food reviewer eats/tries food — NEVER working as a restaurant chef). Before writing your JSON, ask: "Would a real person in this exact role actually post this today?" If the answer is no, throw it out and write a real one.
 ${ctx.mode === 'business' ? `- This account belongs to a BUSINESS posting for its customers — every idea must promote its product, service, shop or expertise. Never use personal-creator formats (POV, photo dump, day in the life, hot takes about the owner's mood).
 - It must be a real post this business would publish this week — not an ad-agency campaign, not a stock product mockup, not a motivational poster.
 - "topic": 1-2 vivid sentences a photographer could shoot today. It MUST name: the product or service in focus, the exact setting and surface, time of day and lighting, one specific prop or styling detail, the camera angle/lens feel, and whether a person is present (hands, staff, customer) or the product stands alone. No vague moods.
 - "headline": the text that will appear ON the image. Formats marked TEXT-LED (announcement, offer, social proof, how it works, launch teaser) MUST return a short concrete line of 3-10 words with the actual news, offer or benefit. Formats marked PHOTO-FIRST (product hero, teaser frame, team / behind the scenes) MUST return "" — most real brand photos carry no text on the image.
 - "postTypeId": the vibe that genuinely fits THIS idea — use 'promo' for offers and announcements, 'quote' for social proof and how-it-works, 'lifestyle'/'editorial' for photo-first shots.
 - When PRODUCTS ON SALE is listed, feature exactly one of those products by its real name and listed price — never invent products, prices, discounts, reviews or awards. Without a product list, keep any prices plausible and generic.
-- BANNED clichés: "golden hour", "grind"/"hustle", "blessed", "living my best life", stock-photo handshakes, arms-crossed team lineups, generic motivational posters.` : `- Tailor it 100% to this creator's niche. Never default to coffee shops unless coffee is in their niche.
+- BANNED clichés: "golden hour", "grind"/"hustle", "blessed", "living my best life", stock-photo handshakes, arms-crossed team lineups, generic motivational posters.` : `- Tailor it 100% to this creator's niche, current ${localCtx.monthYear} trends, and their local area/season. Never default to coffee shops unless coffee is in their niche.
 - This is a winning CONCEPT, not just a pretty photo: there must be a hook that stops the thumb and a payoff worth a save, a comment or a share. The photo serves the concept.
 - The idea must feel like it comes from THIS person's real, current life — not an ad, not a stock concept, not a motivational poster.
 - "topic": 1-2 vivid sentences that a photographer could shoot today. It MUST name: the exact location or setting, time of day, what the person is doing, one specific wardrobe or prop detail, the camera angle/lens feel, and the emotion on their face. No vague moods.
 - "headline": the text that will appear ON the image. Formats marked TEXT-LED (POV, hot take, mistake callout, myth-buster, micro-tip, ask your audience, stop doing this, challenge result) MUST return a short quotable hook of 3-10 words; POV must start with "POV:". Formats marked PHOTO-FIRST (before/after, behind the curtain, photo dump, day in the life) MUST return "" — like most real feed posts, they carry no text on the image.
 - "postTypeId": the vibe that genuinely fits THIS idea — vary it across ideas instead of always choosing lifestyle.
-- Cover a specific, fresh situation today: a different season of their life, project or moment than the obvious cliché of this niche.
+- Cover a specific, fresh situation today that feels timely and real for this niche right now.
 - BANNED clichés: "golden hour", "grind"/"hustle" poses, "blessed", "living my best life", "main character energy", arms-crossed power stance, generic standing-and-smiling-at-camera.`}
 - "title": a 4-7 word card title that carries the hook — not a label like "Today's idea" and not a plain photo caption.
 - "format": exactly "${angle.label}".
-- NEVER mention "Crevo" or "AI".
-${avoidTitles.length > 0 ? `- Do NOT reuse or paraphrase any of these previously shown ideas: ${avoidTitles.map((t) => `"${t}"`).join(', ')}.` : ''}
+- NEVER mention "Crevo" or "AI".${avoidBlock}
 
 Return STRICT JSON only (no markdown fences):
 {"title":"...","topic":"...","headline":"...","format":"${angle.label}","postTypeId":"lifestyle"}`;
+};
 
 const feedPrompt = (
     ctx: BrandContext,
-    weekday: string,
     angles: Array<{ label: string; directive: string }>,
-    avoidTitles: string[]
-) => `You are the creative director behind the most original ${ctx.mode === 'business' ? 'brand' : 'creator'} accounts in the world — the kind people screenshot and steal ideas from. Give this ${ctx.mode === 'business' ? 'business' : 'creator'} THREE different post CONCEPTS for today (${weekday}) — a mini content plan built from post types ${ctx.mode === 'business' ? 'real businesses' : 'real creators'} actually publish, each executed with an idea no generic template app would produce.
+    recentScenes: RecentSceneEntry[],
+    worldSeeds: string[],
+    radar: LiveTrendRadar | null,
+    taste: TasteMemory
+) => {
+    const localCtx = buildLocalTrendContext(ctx.location);
+    const playbookBlock = buildPlaybookIdeaBlock(ctx.playbook);
+    const radarBlock = formatTrendRadarBlock(radar);
+    const tasteBlock = formatTasteBlock(taste);
+    const avoidBlock = formatAvoidScenesBlock(recentScenes);
+    return `You are the creative director behind the most original ${ctx.mode === 'business' ? 'brand' : 'creator'} accounts in the world — the kind people screenshot and steal ideas from. Give this ${ctx.mode === 'business' ? 'business' : 'creator'} THREE different post CONCEPTS for today (${localCtx.dateLabel}) — a mini content plan built from post types ${ctx.mode === 'business' ? 'real businesses' : 'real creators'} actually publish right now.
 
 ${ctx.mode === 'business' ? 'Business' : 'Creator'} context:
 - Name / Brand: ${ctx.channel || (ctx.mode === 'business' ? '(small business)' : '(personal creator)')}
 - Profile(s): ${ctx.profiles || '(none)'}
-- ${ctx.mode === 'business' ? 'What it sells / who for' : 'Niche / About'}: ${ctx.niche || (ctx.mode === 'business' ? '(products, offers & customer announcements)' : '(personal lifestyle, everyday moments & creator growth)')}
+- ${ctx.mode === 'business' ? 'What it sells / who for' : 'Niche / About'}: ${ctx.niche || (ctx.mode === 'business' ? '(products, offers & customer announcements)' : '(personal lifestyle, everyday moments & creator growth)')}${ctx.vibeTags.length > 0 ? `\n- Personal Aesthetic / Vibe: ${ctx.vibeTags.join(', ')} (stay true to this look & mood)` : ''}
 
-SECTOR PLAYBOOK — ${ctx.vertical.label}: ${ctx.mode === 'business' ? ctx.vertical.business : ctx.vertical.creator}
+${localCtx.promptBlock}${radarBlock}${tasteBlock}
+
+SECTOR PLAYBOOK — ${ctx.vertical.label}: ${ctx.mode === 'business' ? ctx.vertical.business : ctx.vertical.creator}${playbookBlock}
 ${ctx.mode === 'business' && ctx.products.length > 0 ? `PRODUCTS ON SALE — each idea must feature exactly ONE, named exactly as listed; the three ideas should feature different products when possible:\n${ctx.products.map((p) => `- ${p.name}${p.price ? ` (${p.price})` : ''}${p.description ? `: ${p.description}` : ''}`).join('\n')}\nEach chosen product's exact name MUST appear in that idea's "topic" as an object physically present in the scene. Mention the price only where it feels natural (offers, announcements) — never as a parenthetical label next to the name.` : ''}
 
-Use these three real post formats, one each, in this order:
+Use these three real post formats AND assign each to its OWN distinct creative world (no two ideas may share the same location, lighting, prop, or action):
 1. ${angles[0].label}: ${angles[0].directive}
+   → Creative World 1: ${worldSeeds[0]}
 2. ${angles[1].label}: ${angles[1].directive}
+   → Creative World 2: ${worldSeeds[1]}
 3. ${angles[2].label}: ${angles[2].directive}
+   → Creative World 3: ${worldSeeds[2]}
 
-${benchmarkPromptBlock(ctx.mode, getTodayKey())}
+${benchmarkPromptBlock(ctx.mode, getTodayKey(), 3, ctx.vertical.key)}
 
 RULES:
+- 0.5-SECOND THUMB-STOP TEST (MANDATORY): People scroll past "nice" or "safe" posts in 0.2 seconds. Every one of the 3 ideas MUST have a genuine visual pattern-interrupt in "topic" (bold lighting contrast, crisp direct flash, real mid-stride movement, magnetic eye contact, candid backstage tension, or an unfinished story moment — NEVER generic standing-and-smiling or calm-by-the-window filler) AND (when TEXT-LED) a sharp hook that triggers an immediate save, share, or comment debate. Discard any idea that feels safe or forgettable.
+- ROLE REALITY CHECK (CRITICAL): Every single idea must stay 100% faithful to what THIS exact person or business actually does in real life. NEVER confuse their profession with an adjacent trade (e.g. a model poses, shoots, attends castings/fittings and shares editorial or off-duty portraits — NEVER sewing, tailoring, pinning fabric, or operating a sewing machine). If an idea would make a real person in this niche say "what is this?", discard it and write a real one.
 ${ctx.mode === 'business' ? `- This account belongs to a BUSINESS posting for its customers — every idea must promote its product, service, shop or expertise. Never use personal-creator formats (POV, photo dump, day in the life).
 - Each idea is a winning CONCEPT: a hook that stops the thumb and a payoff worth a save, a comment or a share.
 - Make the three genuinely unique: different format mechanics, different product angles, different settings, different hooks. No two may feel like variations of the same photo or the same offer.
@@ -234,7 +455,7 @@ ${ctx.mode === 'business' ? `- This account belongs to a BUSINESS posting for it
 - "headline": the text that will appear ON the image. Formats marked TEXT-LED (announcement, offer, social proof, how it works, launch teaser) MUST return a short concrete line of 3-10 words with the actual news, offer or benefit. Formats marked PHOTO-FIRST (product hero, teaser frame, team / behind the scenes) MUST return "" — most real brand photos carry no text on the image.
 - "postTypeId": one of ${POST_TYPE_IDS.join(', ')} — use 'promo' for offers/announcements, 'quote' for social proof/how-to, 'lifestyle'/'editorial' for photo-first shots.
 - When PRODUCTS ON SALE is listed, feature exactly one of those products by its real name and listed price — never invent products, prices, discounts, reviews or awards. Without a product list, keep any prices plausible and generic.
-- BANNED clichés: "golden hour", "grind"/"hustle", "blessed", stock-photo handshakes, arms-crossed team lineups, generic motivational posters.` : `- Tailor every idea 100% to this creator's niche. Never default to coffee shops unless coffee is in their niche.
+- BANNED clichés: "golden hour", "grind"/"hustle", "blessed", stock-photo handshakes, arms-crossed team lineups, generic motivational posters.` : `- Tailor every idea 100% to this creator's niche, current ${localCtx.monthYear} trends, and their local area/season. Never default to coffee shops unless coffee is in their niche.
 - Each idea is a winning CONCEPT, not just a pretty photo: a hook that stops the thumb and a payoff worth a save, a comment or a share.
 - Each idea must feel like it comes from THIS person's real, current life — not an ad, not a stock concept, not a motivational poster.
 - Make the three genuinely unique: different format mechanics, different moments of the day, different settings, different hooks. No two may feel like variations of the same photo or the same advice.
@@ -242,15 +463,15 @@ ${ctx.mode === 'business' ? `- This account belongs to a BUSINESS posting for it
 - "topic": 1-2 vivid sentences that a photographer could shoot today. It MUST name: the exact location or setting, time of day, what the person is doing, one specific wardrobe or prop detail, the camera angle/lens feel, and the emotion on their face. No vague moods.
 - "headline": the text that will appear ON the image. Formats marked TEXT-LED (POV, hot take, mistake callout, myth-buster, micro-tip, ask your audience, stop doing this, challenge result) MUST return a short quotable hook of 3-10 words; POV must start with "POV:". Formats marked PHOTO-FIRST (before/after, behind the curtain, photo dump, day in the life) MUST return "" — like most real feed posts, they carry no text on the image.
 - "postTypeId": one of ${POST_TYPE_IDS.join(', ')} — vary it across the three ideas.
-- Cover specific, fresh situations: different seasons of their life, projects or moments rather than the obvious cliché of this niche.
+- Cover specific, fresh situations that feel timely and authentic for this niche right now.
 - BANNED clichés: "golden hour", "grind"/"hustle" poses, "blessed", "living my best life", "main character energy", arms-crossed power stance, generic standing-and-smiling-at-camera.`}
 - "title": a 4-7 word card title that carries the hook — not a label like "Idea 1" and not a plain photo caption.
 - "format": the exact winning-format label for that idea.
-- NEVER mention "Crevo" or "AI".
-${avoidTitles.length > 0 ? `- Do NOT reuse or paraphrase any of these previously shown ideas: ${avoidTitles.map((t) => `"${t}"`).join(', ')}.` : ''}
+- NEVER mention "Crevo" or "AI".${avoidBlock}
 
 Return STRICT JSON array only (no markdown fences), exactly 3 objects:
 [{"title":"...","topic":"...","headline":"...","format":"${angles[0].label}","postTypeId":"lifestyle"},{"title":"...","topic":"...","headline":"...","format":"${angles[1].label}","postTypeId":"editorial"},{"title":"...","topic":"...","headline":"...","format":"${angles[2].label}","postTypeId":"tip"}]`;
+};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -382,9 +603,12 @@ export const TodayScreen: FC = () => {
     const [brand, setBrand] = useState<BrandContext>({
         channel: '',
         niche: '',
+        location: '',
+        vibeTags: [],
         profiles: '',
         mode: 'creator',
         vertical: resolveVerticalPack(''),
+        playbook: detectNichePlaybook(''),
         products: [],
     });
     const [idea, setIdea] = useState<TodayIdea | null>(null);
@@ -602,9 +826,11 @@ export const TodayScreen: FC = () => {
     }, []);
 
     const generateIdea = useCallback(async (ctx: BrandContext, force: boolean, formatOverride?: { label: string; short?: string; directive: string }) => {
-        const ideaCacheKey = user ? `crevo.todayIdea.v5.${user.id}.${ctx.mode}.${todayKey}` : '';
+        const ideaCacheKey = user ? `crevo.todayIdea.v11.${user.id}.${ctx.mode}.${todayKey}` : '';
         const angleCursorKey = user ? `crevo.todayIdea.angle.${user.id}.${ctx.mode}` : '';
-        const formats = ctx.mode === 'business' ? BRAND_FORMATS : WINNING_FORMATS;
+        const worldCursorKey = user ? `crevo.todayIdea.world.${user.id}.${ctx.mode}` : '';
+        const formats = getFormatsForContext(ctx);
+        const worlds = ctx.mode === 'business' ? BUSINESS_CREATIVE_WORLDS : CREATOR_CREATIVE_WORLDS;
         if (!ideaCacheKey) return;
         setIdeaError('');
         if (!force) {
@@ -626,26 +852,33 @@ export const TodayScreen: FC = () => {
 
         setIdeaLoading(true);
         try {
-            const weekday = new Date().toLocaleDateString(undefined, { weekday: 'long' });
-            const storedRecent = ideaNoveltyKey ? readStoredJson<string[]>(ideaNoveltyKey) : null;
-            const avoidTitles = Array.isArray(storedRecent)
-                ? storedRecent.filter((t) => typeof t === 'string' && t.trim()).slice(-12)
-                : [];
+            const recentScenes = readRecentScenes(ideaNoveltyKey);
             let cursor = 0;
+            let worldCursor = 0;
             try {
                 cursor = Number(localStorage.getItem(angleCursorKey) || '0') || 0;
+                worldCursor = Number(localStorage.getItem(worldCursorKey) || '0') || 0;
             } catch {
                 cursor = 0;
+                worldCursor = 0;
             }
-            if (force) cursor += 1;
+            if (force) {
+                cursor += 1;
+                // Jump by a coprime step (+1 or +5) so consecutive ideas never feel remotely similar
+                worldCursor += 1 + (cursor % 2 === 0 ? 4 : 0);
+            }
             const angle =
                 formatOverride ??
                 formats[((cursor % formats.length) + formats.length) % formats.length];
+            const worldSeed = worlds[((worldCursor % worlds.length) + worlds.length) % worlds.length];
+            const radar = await fetchLiveTrendRadar(ctx.niche, ctx.location);
+            const taste = readTasteMemory(user?.id);
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-3.5-flash',
-                    contents: { parts: [{ text: ideaPrompt(ctx, weekday, angle, avoidTitles) }] },
+                    model: 'anthropic/claude-sonnet-5.5',
+                    contents: { parts: [{ text: ideaPrompt(ctx, angle, recentScenes, worldSeed, radar, taste) }] },
+                    config: { maxOutputTokens: 900, temperature: 0.9 },
                 }),
             });
             const parsed = readJson<any>(extractText(res), /\{[\s\S]*\}/);
@@ -666,18 +899,21 @@ export const TodayScreen: FC = () => {
             }
             if (angleCursorKey) {
                 try {
-                    // Advance past the format that was just used, so tomorrow's idea
-                    // rotates to the next angle instead of repeating the first one.
                     const storedCursor = formatOverride
                         ? formats.findIndex((f) => f.label === angle.label) + 1
                         : cursor + 1;
                     localStorage.setItem(angleCursorKey, String(storedCursor));
+                    localStorage.setItem(worldCursorKey, String(worldCursor + 1));
                 } catch {
                     // ignore storage errors
                 }
             }
             if (ideaNoveltyKey) {
-                storeJson(ideaNoveltyKey, [...avoidTitles, next.title].filter(Boolean).slice(-12));
+                const updated: RecentSceneEntry[] = [
+                    ...recentScenes,
+                    { title: next.title, scene: next.topic.slice(0, 140) },
+                ].slice(-16);
+                storeJson(ideaNoveltyKey, updated);
             }
         } catch (err: any) {
             setIdeaError(err?.message || 'Could not load today’s idea.');
@@ -688,9 +924,11 @@ export const TodayScreen: FC = () => {
     }, [user?.id, todayKey, ideaNoveltyKey]);
 
     const generateFeed = useCallback(async (ctx: BrandContext, force: boolean) => {
-        const feedCacheKey = user ? `crevo.todayFeed.v5.${user.id}.${ctx.mode}.${todayKey}` : '';
+        const feedCacheKey = user ? `crevo.todayFeed.v11.${user.id}.${ctx.mode}.${todayKey}` : '';
         const angleCursorKey = user ? `crevo.todayIdea.angle.${user.id}.${ctx.mode}` : '';
-        const formats = ctx.mode === 'business' ? BRAND_FORMATS : WINNING_FORMATS;
+        const worldCursorKey = user ? `crevo.todayIdea.world.${user.id}.${ctx.mode}` : '';
+        const formats = getFormatsForContext(ctx);
+        const worlds = ctx.mode === 'business' ? BUSINESS_CREATIVE_WORLDS : CREATOR_CREATIVE_WORLDS;
         if (!feedCacheKey) return;
         if (!force) {
             try {
@@ -709,26 +947,37 @@ export const TodayScreen: FC = () => {
 
         setFeedLoading(true);
         try {
-            const weekday = new Date().toLocaleDateString(undefined, { weekday: 'long' });
-            const storedRecent = ideaNoveltyKey ? readStoredJson<string[]>(ideaNoveltyKey) : null;
-            const avoidTitles = Array.isArray(storedRecent)
-                ? storedRecent.filter((t) => typeof t === 'string' && t.trim()).slice(-12)
-                : [];
+            const recentScenes = readRecentScenes(ideaNoveltyKey);
             let cursor = 0;
+            let worldCursor = 0;
             try {
                 cursor = Number(localStorage.getItem(angleCursorKey) || '0') || 0;
+                worldCursor = Number(localStorage.getItem(worldCursorKey) || '0') || 0;
             } catch {
                 cursor = 0;
+                worldCursor = 0;
             }
-            if (force) cursor += 3;
+            if (force) {
+                cursor += 3;
+                worldCursor += 3;
+            } else {
+                // Offset feed worlds away from the main hero idea's world so all 4 visible cards are different worlds
+                worldCursor += 2;
+            }
             const angles = [0, 1, 2].map(
                 (i) => formats[(((cursor + i) % formats.length) + formats.length) % formats.length]
             );
+            const worldSeeds = [0, 2, 5].map(
+                (step) => worlds[(((worldCursor + step) % worlds.length) + worlds.length) % worlds.length]
+            );
+            const radar = await fetchLiveTrendRadar(ctx.niche, ctx.location);
+            const taste = readTasteMemory(user?.id);
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'google/gemini-3.5-flash',
-                    contents: { parts: [{ text: feedPrompt(ctx, weekday, angles, avoidTitles) }] },
+                    model: 'anthropic/claude-sonnet-5.5',
+                    contents: { parts: [{ text: feedPrompt(ctx, angles, recentScenes, worldSeeds, radar, taste) }] },
+                    config: { maxOutputTokens: 1400, temperature: 0.9 },
                 }),
             });
             const parsed = readJson<any[]>(extractText(res), /\[[\s\S]*\]/);
@@ -752,12 +1001,17 @@ export const TodayScreen: FC = () => {
             if (angleCursorKey) {
                 try {
                     localStorage.setItem(angleCursorKey, String(cursor + list.length));
+                    localStorage.setItem(worldCursorKey, String(worldCursor + 3));
                 } catch {
                     // ignore storage errors
                 }
             }
             if (ideaNoveltyKey) {
-                storeJson(ideaNoveltyKey, [...avoidTitles, ...list.map((i) => i.title)].filter(Boolean).slice(-12));
+                const updated: RecentSceneEntry[] = [
+                    ...recentScenes,
+                    ...list.map((i) => ({ title: i.title, scene: i.topic.slice(0, 140) })),
+                ].slice(-16);
+                storeJson(ideaNoveltyKey, updated);
             }
         } catch {
             toast.error('Couldn’t refresh ideas — try again in a moment.');
@@ -798,10 +1052,17 @@ export const TodayScreen: FC = () => {
                     .filter(Boolean);
                 const isBiz = bk?.content_mode === 'business';
                 const bio = typeof bk?.niche_bio === 'string' ? bk.niche_bio.trim() : '';
+                const location = typeof bk?.location === 'string' ? bk.location.trim() : '';
+                const vibeTags = Array.isArray(bk?.vibe_tags)
+                    ? bk.vibe_tags.filter((t: unknown) => typeof t === 'string' && t.trim()).slice(0, 4)
+                    : [];
                 const channelName = typeof bk?.channel_name === 'string' ? bk.channel_name.trim() : '';
+                const nicheSignal = `${charNiches.join(' ')} ${bio} ${channelName}`;
                 const ctx: BrandContext = {
                     channel: channelName,
                     niche: isBiz ? bio || charNiches.join(' · ') : charNiches.join(' · ') || bio,
+                    location,
+                    vibeTags,
                     profiles: characters
                         .map((c: any) => {
                             const name = typeof c?.name === 'string' ? c.name.trim() : '';
@@ -812,7 +1073,8 @@ export const TodayScreen: FC = () => {
                         .slice(0, 3)
                         .join(', '),
                     mode: isBiz ? 'business' : 'creator',
-                    vertical: resolveVerticalPack(`${bio} ${channelName}`),
+                    vertical: resolveVerticalPack(nicheSignal),
+                    playbook: detectNichePlaybook(...charNiches, bio, channelName),
                     products: Array.isArray(bk?.products)
                         ? bk.products
                               .filter((p: any) => typeof p?.name === 'string' && p.name.trim())
@@ -834,9 +1096,12 @@ export const TodayScreen: FC = () => {
                 const emptyCtx: BrandContext = {
                     channel: '',
                     niche: '',
+                    location: '',
+                    vibeTags: [],
                     profiles: '',
                     mode: 'creator',
                     vertical: resolveVerticalPack(''),
+                    playbook: detectNichePlaybook(''),
                     products: [],
                 };
                 generateIdea(emptyCtx, false);
@@ -848,6 +1113,7 @@ export const TodayScreen: FC = () => {
     }, [generateIdea, generateFeed, navigate, user?.id]);
 
     const useIdea = (chosen: TodayIdea) => {
+        recordTaste(user?.id, 'liked', { title: chosen.title, format: chosen.format });
         try {
             sessionStorage.setItem(
                 'crevo.dailyPost.seed',
@@ -904,7 +1170,7 @@ export const TodayScreen: FC = () => {
     };
 
     const modeLabel = brand.mode === 'business' ? brand.channel || 'My business' : 'Me';
-    const modeFormats = brand.mode === 'business' ? BRAND_FORMATS : WINNING_FORMATS;
+    const modeFormats = getFormatsForContext(brand);
 
     const ideaText = idea
         ? `${idea.title}\n\n${idea.topic}${idea.headline ? `\n\nHook: ${idea.headline}` : ''}`
@@ -1041,7 +1307,12 @@ export const TodayScreen: FC = () => {
                             <button
                                 type="button"
                                 className="ns-ghost-btn"
-                                onClick={() => generateIdea(brand, true)}
+                                onClick={() => {
+                                    if (idea) {
+                                        recordTaste(user?.id, 'skipped', { title: idea.title, format: idea.format });
+                                    }
+                                    void generateIdea(brand, true);
+                                }}
                             >
                                 ↻ New idea
                             </button>

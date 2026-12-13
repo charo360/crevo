@@ -37,12 +37,20 @@ export const VERTICAL_PACKS: VerticalPack[] = [
             'Food business grammar: hero dishes on real surfaces, steam or condensation, hands serving, prep benches; menu items with price context where plausible.',
     },
     {
+        key: 'modeling',
+        label: 'Modeling & editorial',
+        creator:
+            'Model & editorial grammar: confident natural poses, clean agency digitals/polaroids, off-duty street-style walking shots, studio test-shoot portraits, and backstage call-time moments. A model is the subject in front of the camera — NEVER depict them tailoring, sewing, cutting fabric, or doing garment construction.',
+        business:
+            'Modeling agency / campaign grammar: clean editorial lookbook frames, studio lighting and seamless backdrop context, casting and campaign talent portraits; never garment-making or tailoring scenes.',
+    },
+    {
         key: 'fashion',
         label: 'Fashion & style',
         creator:
-            'Editorial wardrobe grammar: full-body and detail crops (fabric, stitching, shoe), consistent color story, movement (walking, turning) over static posing.',
+            'Editorial wardrobe grammar: full-body outfit checks, street-style movement (walking, turning), mirror try-ons, and styled accessories; never sewing or tailoring unless the creator is explicitly a tailor.',
         business:
-            'Boutique grammar: garment on rail with store context, styled flat-lay with a size cue (hand or body), fabric macro, fitting-room mirror moment.',
+            'Boutique grammar: garment on rail with store context, styled flat-lay with a size cue (hand or body), fabric texture, fitting-room mirror moment.',
     },
     {
         key: 'beauty',
@@ -104,6 +112,7 @@ export const VERTICAL_PACKS: VerticalPack[] = [
 
 const KEYWORD_MAP: Array<{ key: string; words: string[] }> = [
     { key: 'glamour', words: ['onlyfans', 'glamour', 'boudoir', 'lingerie', 'adult creator', 'sensual', 'self-empowerment'] },
+    { key: 'modeling', words: ['model', 'modeling', 'modelling', 'runway', 'lookbook', 'editorial model', 'commercial model', 'photo model', 'comp card', 'brand ambassador'] },
     { key: 'fitness', words: ['fitness', 'gym', 'workout', 'training', 'coach', 'health', 'yoga', 'pilates', 'nutrition', 'weight'] },
     { key: 'food', words: ['food', 'recipe', 'cook', 'bake', 'bakery', 'restaurant', 'cafe', 'coffee', 'chef', 'kitchen', 'pastry'] },
     { key: 'fashion', words: ['fashion', 'style', 'boutique', 'clothing', 'apparel', 'outfit', 'streetwear', 'jewel', 'accessor'] },

@@ -5,14 +5,14 @@
  */
 
 export const GEMINI_MODELS = {
-    // Primary: Google Nano Banana 3 on fal.ai for scene creation (best speed at 1K,
-    // strong identity and typography). Retouch stays on Sunburst: NB3 under-edits
-    // subtle in-place retouches (~5% pixels changed vs ~32% for Sunburst on the same
-    // photo), so users saw "no change". mai-image-2.7 for transparent face cutouts,
+    // Primary: OpenAI GPT Image 2.5 Sunburst on fal.ai for scene creation (best
+    // editorial swag, natural poses, lighting, and facial expression). Retouch
+    // stays on Microsoft MAI Image 2.7 for identity-faithful in-place edits.
+    // Google Nano Banana 3 remains the server-side backstop if Sunburst fails.
     // Gemini 3.5 Flash for text.
     PRIMARY: {
-        IMAGE: 'fal:google/nano-banana-3/edit',
-        RETOUCH_IMAGE: 'fal:openai/gpt-image-2.5/sunburst/edit',
+        IMAGE: 'fal:openai/gpt-image-2.5/sunburst/edit',
+        RETOUCH_IMAGE: 'fal:microsoft/mai-image-2.7/edit',
         FACE_CUTOUT: 'fal:microsoft/mai-image-2.7/edit',
         TEXT: 'google/gemini-3.5-flash',
     },
