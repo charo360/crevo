@@ -603,6 +603,7 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     const [includeLogo, setIncludeLogo] = useState<boolean>(false);
     const [useBrandColors, setUseBrandColors] = useState<boolean>(false);
     const [attachedImages, setAttachedImages] = useState<ImageAsset[]>([]);
+    const [uploadedPhotos, setUploadedPhotos] = useState<ImageAsset[]>([]);
     const [attachedProductIds, setAttachedProductIds] = useState<string[]>([]);
     const [adhocProducts, setAdhocProducts] = useState<SavedProductRef[]>([]);
     const productUploadInputRef = useRef<HTMLInputElement>(null);
@@ -1157,12 +1158,24 @@ Return STRICT JSON only (no markdown fences):
         }
     };
 
-    const useOnlyUploadedPhotos = () => {
+    const toggleUploadedPhoto = (photo: ImageAsset) => {
         participantsTouchedRef.current = true;
-        const nextImages = attachedImages.filter((img) => !img.characterId);
+        const exists = attachedImages.some((img) => img.id === photo.id);
+        const nextImages = exists
+            ? attachedImages.filter((img) => img.id !== photo.id)
+            : [...attachedImages, photo];
         setAttachedImages(nextImages);
-        setAutoAttachedCharId(null);
-        if (nextImages.length > 0 && topic.trim().length >= 12) {
+        if (nextImages.some((img) => !img.productId) && topic.trim().length >= 12) {
+            void adaptSceneToCast(nextImages, topic, headlineOnImage);
+        }
+    };
+
+    const removeUploadedPhoto = (photoId: string) => {
+        participantsTouchedRef.current = true;
+        setUploadedPhotos((prev) => prev.filter((p) => p.id !== photoId));
+        const nextImages = attachedImages.filter((img) => img.id !== photoId);
+        setAttachedImages(nextImages);
+        if (nextImages.some((img) => !img.productId) && topic.trim().length >= 12) {
             void adaptSceneToCast(nextImages, topic, headlineOnImage);
         }
     };
@@ -1248,6 +1261,7 @@ Return STRICT JSON only (no markdown fences):
                 });
             }
             if (added.length > 0) {
+                setUploadedPhotos((prev) => [...prev, ...added]);
                 const nextImages = [...attachedImages, ...added];
                 setAttachedImages(nextImages);
                 if (topic.trim().length >= 12) {
@@ -3786,7 +3800,7 @@ Return STRICT JSON only:
                                 </button>
                             </div>
 
-                            {savedCharacters.length > 0 ? (
+                            {savedCharacters.length > 0 || uploadedPhotos.length > 0 ? (
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                                     {savedCharacters.map((char) => {
                                         const selected = attachedImages.some((img) => img.characterId === char.id);
@@ -3823,6 +3837,60 @@ Return STRICT JSON only:
                                             </button>
                                         );
                                     })}
+                                    {uploadedPhotos.map((photo, idx) => {
+                                        const selected = attachedImages.some((img) => img.id === photo.id);
+                                        const label = `Photo ${idx + 1}`;
+                                        return (
+                                            <button
+                                                key={photo.id}
+                                                type="button"
+                                                onClick={() => toggleUploadedPhoto(photo)}
+                                                style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '6px',
+                                                    padding: '4px 8px 4px 4px',
+                                                    borderRadius: '999px',
+                                                    border: selected ? '1.5px solid #571c86' : '1px solid #d8ccf0',
+                                                    background: selected ? 'linear-gradient(135deg, #571c86, #7e22ce)' : '#ffffff',
+                                                    color: selected ? '#ffffff' : '#2b2338',
+                                                    fontSize: '12px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                }}
+                                            >
+                                                <img
+                                                    src={photo.url}
+                                                    alt={label}
+                                                    style={{ width: '20px', height: '20px', borderRadius: '50%', objectFit: 'cover' }}
+                                                />
+                                                <span>{label}</span>
+                                                {selected && <span>✓</span>}
+                                                <span
+                                                    role="button"
+                                                    aria-label={`Remove ${label}`}
+                                                    onClick={(ev) => {
+                                                        ev.stopPropagation();
+                                                        removeUploadedPhoto(photo.id);
+                                                    }}
+                                                    style={{
+                                                        marginLeft: '2px',
+                                                        width: '16px',
+                                                        height: '16px',
+                                                        borderRadius: '50%',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        background: selected ? 'rgba(255,255,255,0.22)' : 'rgba(87,28,134,0.1)',
+                                                        fontSize: '11px',
+                                                        lineHeight: 1,
+                                                    }}
+                                                >
+                                                    ×
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             ) : (
                                 <div style={{ fontSize: '12px', color: '#6b7280' }}>
@@ -3834,39 +3902,22 @@ Return STRICT JSON only:
                                 </div>
                             )}
 
-                            <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '6px', lineHeight: 1.45, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-                                <span>
-                                    {selectedProfileChars.length > 0 && nonCharacterUploads.length > 0
-                                        ? `In this post: ${selectedProfileChars
-                                              .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
-                                              .join(', ')} + ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'} (together)`
-                                        : selectedProfileChars.length > 0
-                                          ? `In this post: ${selectedProfileChars
-                                                .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
-                                                .join(', ')} — tap a chip to change.`
-                                          : nonCharacterUploads.length > 0
-                                            ? `In this post: ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'}.`
-                                            : 'No one selected — AI will create a new person for this photo.'}
-                                </span>
-                                {selectedProfileChars.length > 0 && nonCharacterUploads.length > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={useOnlyUploadedPhotos}
-                                        disabled={isAdaptingCast || isGenerating}
-                                        style={{
-                                            padding: '2px 8px',
-                                            borderRadius: '999px',
-                                            border: '1px solid #d8ccf0',
-                                            background: '#ffffff',
-                                            color: '#571c86',
-                                            fontSize: '10.5px',
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        Only uploaded photo
-                                    </button>
-                                )}
+                            <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '6px', lineHeight: 1.45 }}>
+                                {(() => {
+                                    const activeLabels = [
+                                        ...selectedProfileChars.map(
+                                            (c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`
+                                        ),
+                                        ...uploadedPhotos
+                                            .map((p, idx) =>
+                                                attachedImages.some((img) => img.id === p.id) ? `Photo ${idx + 1}` : ''
+                                            )
+                                            .filter(Boolean),
+                                    ];
+                                    return activeLabels.length > 0
+                                        ? `In this post: ${activeLabels.join(', ')} — tap any chip to select or remove.`
+                                        : 'No one selected — AI will create a new person for this photo.';
+                                })()}
                             </div>
 
                             {dailyMode === 'create' && contentMode === 'business' && (
@@ -3961,9 +4012,11 @@ Return STRICT JSON only:
                                 </div>
                             )}
 
-                            {nonCharacterUploads.length > 0 && (
+                            {nonCharacterUploads.filter((u) => !uploadedPhotos.some((p) => p.id === u.id)).length > 0 && (
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
-                                    {nonCharacterUploads.map((img) => (
+                                    {nonCharacterUploads
+                                        .filter((u) => !uploadedPhotos.some((p) => p.id === u.id))
+                                        .map((img) => (
                                         <div
                                             key={img.id}
                                             style={{
