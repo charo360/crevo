@@ -154,17 +154,17 @@ function extractPromptAndImages(contents, systemInstruction) {
         if (seg.type === 'text') {
             flushMarkers();
             textChunks.push(seg.text);
-        } else if (multiImage && seg.index <= 5) {
+        } else if (multiImage && seg.index <= 8) {
             pendingMarkers.push(`[Image ${seg.index}]`);
         }
     }
     flushMarkers();
 
-    if (imageUrls.length > 5) {
-        console.warn(`fal.ai accepts at most 5 images; dropping ${imageUrls.length - 5} extra image(s).`);
+    if (imageUrls.length > 8) {
+        console.warn(`fal.ai accepts at most 8 images; dropping ${imageUrls.length - 8} extra image(s).`);
     }
     const prompt = textChunks.join('\n\n').slice(0, 19500).trim();
-    return { prompt, imageUrls: imageUrls.slice(0, 5) };
+    return { prompt, imageUrls: imageUrls.slice(0, 8) };
 }
 
 async function resolveOutputImage(imageEntry) {
@@ -370,7 +370,7 @@ export async function generateWithFal({ model, contents, config = {} }) {
         if (isGpt) {
             return {
                 prompt,
-                ...(send ? { image_urls: imageUrls } : {}),
+                ...(send ? { image_urls: imageUrls.slice(0, 8) } : {}),
                 image_size: (!preserveSourceFraming && mappedSize) || 'auto',
                 quality: config?.imageQuality || 'high',
                 num_images: 1,
@@ -381,7 +381,7 @@ export async function generateWithFal({ model, contents, config = {} }) {
         if (isSeedream) {
             return {
                 prompt,
-                ...(send ? { image_urls: imageUrls } : {}),
+                ...(send ? { image_urls: imageUrls.slice(0, 5) } : {}),
                 image_size: (!preserveSourceFraming && mappedSize) || 'auto',
                 num_images: 1,
                 enable_safety_checker: true,
@@ -391,7 +391,7 @@ export async function generateWithFal({ model, contents, config = {} }) {
         if (isFlux3) {
             return {
                 prompt,
-                ...(send ? { image_urls: imageUrls } : {}),
+                ...(send ? { image_urls: imageUrls.slice(0, 5) } : {}),
                 aspect_ratio: preserveSourceFraming ? 'auto' : normalizedRatio || 'auto',
                 resolution: String(
                     process.env.FAL_IMAGE_RESOLUTION || process.env.FAL_RETOUCH_RESOLUTION || '1k'
@@ -403,7 +403,7 @@ export async function generateWithFal({ model, contents, config = {} }) {
         if (isNb3) {
             return {
                 prompt,
-                ...(send ? { image_urls: imageUrls } : {}),
+                ...(send ? { image_urls: imageUrls.slice(0, 5) } : {}),
                 aspect_ratio: preserveSourceFraming ? 'auto' : normalizedRatio || 'auto',
                 resolution: String(
                     process.env.FAL_IMAGE_RESOLUTION || process.env.FAL_RETOUCH_RESOLUTION || '1K'
@@ -420,7 +420,7 @@ export async function generateWithFal({ model, contents, config = {} }) {
             sync_mode: true,
         };
         if (send) {
-            payload.image_urls = imageUrls;
+            payload.image_urls = imageUrls.slice(0, 5);
         }
         if ((isAutoMode || imageUrls.length === 0) && mappedSize) {
             payload.image_size = mappedSize;

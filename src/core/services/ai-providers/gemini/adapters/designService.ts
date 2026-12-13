@@ -427,27 +427,41 @@ export const generateDesign = async (
                 });
             }
 
+            // Fairly budget reference images within fal.ai's 5-image cap so adding
+            // 3-photo saved characters NEVER pushes uploaded photos or other people past slot 5.
+            const MAX_TOTAL_REF_IMAGES = 5;
+            const reservedNonCharSlots =
+                unnamedImages.length +
+                productGroups.size +
+                (referenceThumbnail ? 1 : 0) +
+                (logoPart ? 1 : 0);
+            const remainingForNamed = Math.max(namedGroups.size, MAX_TOTAL_REF_IMAGES - reservedNonCharSlots);
+            const maxPhotosPerNamedChar =
+                namedGroups.size > 0
+                    ? Math.max(1, Math.floor(remainingForNamed / namedGroups.size))
+                    : 3;
+
             let charGroupIdx = 0;
             namedGroups.forEach(({ name, photos }) => {
                 charGroupIdx += 1;
+                const budgetedPhotos = photos.slice(0, maxPhotosPerNamedChar);
                 const countText =
-                    photos.length > 1
-                        ? `The following ${photos.length} reference photos ALL show the SAME exact real person ("${name}") from different angles/framing. Study ALL ${photos.length} photos together to lock 100% of "${name}"'s exact facial geometry (eyes, eyelids, eyebrows, nose bridge/tip, lips, teeth, jawline, cheeks, ears, hairline, hairstyle, facial hair, glasses, age, exact skin tone and natural pores/texture) AND their exact real body build (neck, shoulder width, torso proportions, arms, and posture)`
+                    budgetedPhotos.length > 1
+                        ? `The following ${budgetedPhotos.length} reference photos ALL show the SAME exact real person ("${name}") from different angles/framing. Study ALL ${budgetedPhotos.length} photos together to lock 100% of "${name}"'s exact facial geometry (eyes, eyelids, eyebrows, nose bridge/tip, lips, teeth, jawline, cheeks, ears, hairline, hairstyle, facial hair, glasses, age, exact skin tone and natural pores/texture) AND their exact real body build (neck, shoulder width, torso proportions, arms, and posture)`
                         : `This reference photo shows the exact real person named "${name}". Preserve 100% of "${name}"'s exact facial geometry, skin texture, hair, and real body proportions`;
                 allImageParts.push({
                     text: `NAMED CHARACTER #${charGroupIdx} — "${name}": ${countText}. Whenever "${name}" appears in the final image, they MUST look 100% identical to a real unretouched photograph of THIS exact person — NEVER alter their face, NEVER change their body size/shape, NEVER beautify or airbrush them, and NEVER blend them with anyone else. If a reference photo also shows other people, reproduce ONLY "${name}" and leave everyone else out of the final image:`,
                 });
-                photos.forEach((p) => {
+                budgetedPhotos.forEach((p) => {
                     allImageParts.push({ inlineData: { data: p.base64, mimeType: p.mimeType } });
                 });
             });
 
-            if (unnamedImages.length > 0 && namedGroups.size > 0) {
+            unnamedImages.forEach((img, idx) => {
+                const personNum = idx + 1;
                 allImageParts.push({
-                    text: `ADDITIONAL UPLOADED SUBJECT PHOTO${unnamedImages.length === 1 ? '' : 'S'} (SEPARATE PERSON — MUST ALSO APPEAR IN THE FINAL IMAGE): The following uploaded photo${unnamedImages.length === 1 ? ' shows another real person/subject' : 's show additional real people/subjects'} the user explicitly added to this post. Include ${unnamedImages.length === 1 ? 'this exact person' : 'these exact people'} naturally TOGETHER with the named character(s) above in the final scene, keeping 100% of their exact real face, hair, skin tone, and build — never omit them and never merge their face with the named character:`,
+                    text: `UPLOADED PERSON #${personNum} (100% EXACT FACE & IDENTITY LOCK — NON-NEGOTIABLE): Study this uploaded reference photo closely and lock 100% of THIS exact real person's facial geometry (eyes, eyelids, eyebrows, nose, lips, jawline, cheeks, forehead, hairline, exact hairstyle, exact skin tone, age, and natural body build). This exact person MUST appear clearly in the final photograph looking 100% identical to THIS real person — NEVER substitute a different face, NEVER invent a generic lookalike, NEVER beautify or change their facial features, and NEVER blend their face with any other person:`,
                 });
-            }
-            unnamedImages.forEach((img) => {
                 allImageParts.push({ inlineData: { data: img.base64, mimeType: img.mimeType } });
             });
 
