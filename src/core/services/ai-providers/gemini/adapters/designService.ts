@@ -442,7 +442,7 @@ export const generateDesign = async (
                 });
             });
 
-            if (unnamedImages.length > 0 && namedCharacterGroups.size > 0) {
+            if (unnamedImages.length > 0 && namedGroups.size > 0) {
                 allImageParts.push({
                     text: `ADDITIONAL UPLOADED SUBJECT PHOTO${unnamedImages.length === 1 ? '' : 'S'} (SEPARATE PERSON — MUST ALSO APPEAR IN THE FINAL IMAGE): The following uploaded photo${unnamedImages.length === 1 ? ' shows another real person/subject' : 's show additional real people/subjects'} the user explicitly added to this post. Include ${unnamedImages.length === 1 ? 'this exact person' : 'these exact people'} naturally TOGETHER with the named character(s) above in the final scene, keeping 100% of their exact real face, hair, skin tone, and build — never omit them and never merge their face with the named character:`,
                 });
