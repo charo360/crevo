@@ -442,6 +442,11 @@ export const generateDesign = async (
                 });
             });
 
+            if (unnamedImages.length > 0 && namedCharacterGroups.size > 0) {
+                allImageParts.push({
+                    text: `ADDITIONAL UPLOADED SUBJECT PHOTO${unnamedImages.length === 1 ? '' : 'S'} (SEPARATE PERSON — MUST ALSO APPEAR IN THE FINAL IMAGE): The following uploaded photo${unnamedImages.length === 1 ? ' shows another real person/subject' : 's show additional real people/subjects'} the user explicitly added to this post. Include ${unnamedImages.length === 1 ? 'this exact person' : 'these exact people'} naturally TOGETHER with the named character(s) above in the final scene, keeping 100% of their exact real face, hair, skin tone, and build — never omit them and never merge their face with the named character:`,
+                });
+            }
             unnamedImages.forEach((img) => {
                 allImageParts.push({ inlineData: { data: img.base64, mimeType: img.mimeType } });
             });
@@ -488,9 +493,11 @@ export const generateDesign = async (
                 ({ name, photos }) => `"${name}" (${photos.length} reference photo${photos.length > 1 ? 's' : ''})`
             );
             const namedCharactersDirective =
-                namedCharacterSummary.length > 0
-                    ? `\n\n[NAMED CHARACTERS PROVIDED — 100% REAL FACE & BODY IDENTITY LOCK]\nThe user attached labeled reference photos for: ${namedCharacterSummary.join(', ')}. Each character's reference photos show the SAME real person from multiple angles. Reproduce their exact real face AND exact real body build with photographic fidelity so anyone who knows them in real life immediately recognizes them as 100% real—zero face drift, zero body morphing, and never blend or swap faces between characters.`
-                    : '';
+                namedCharacterSummary.length > 0 && unnamedImages.length > 0
+                    ? `\n\n[ALL ATTACHED SUBJECTS — 100% REAL FACE & BODY IDENTITY LOCK (MANDATORY)]\nThe user attached labeled reference photos for: ${namedCharacterSummary.join(', ')} PLUS ${unnamedImages.length} additional uploaded photo${unnamedImages.length === 1 ? '' : 's'} showing another real person/subject. You MUST include BOTH the named character(s) AND the person/subject from the additional uploaded photo(s) naturally together in the final scene — reproduce EVERY attached person's exact real face, hair, skin tone, and body build with total photographic fidelity. NEVER drop or omit the additional uploaded photo, and NEVER blend or swap faces between people.`
+                    : namedCharacterSummary.length > 0
+                      ? `\n\n[NAMED CHARACTERS PROVIDED — 100% REAL FACE & BODY IDENTITY LOCK]\nThe user attached labeled reference photos for: ${namedCharacterSummary.join(', ')}. Each character's reference photos show the SAME real person from multiple angles. Reproduce their exact real face AND exact real body build with photographic fidelity so anyone who knows them in real life immediately recognizes them as 100% real—zero face drift, zero body morphing, and never blend or swap faces between characters.`
+                      : '';
             const productDirective =
                 productGroups.size > 0
                     ? `\n\n[PRODUCTS PROVIDED — REAL MERCHANDISE, EXACT FIDELITY]\nThe user attached reference photos of real products they sell: ${Array.from(productGroups.values())

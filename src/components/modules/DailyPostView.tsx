@@ -2114,18 +2114,25 @@ Return STRICT JSON only:
                     brandLocation.trim()
                         ? `Creator's Area / Climate context: ${brandLocation.trim()} (keep natural light, wardrobe, and street/indoor vibe plausible for this area without forcing tourist landmarks). `
                         : '';
-                const hasPersonReference = imagesForGen.some((img) => !img.productId);
+                const personImages = imagesForGen.filter((img) => !img.productId);
+                const hasPersonReference = personImages.length > 0;
                 const attachedPersonNames = Array.from(
                     new Set(
-                        imagesForGen
-                            .filter((img) => !img.productId && img.characterName?.trim())
+                        personImages
+                            .filter((img) => img.characterName?.trim())
                             .map((img) => img.characterName!.trim())
                     )
                 );
+                const uploadedExtraCount = personImages.filter((img) => !img.characterId).length;
+                const totalParticipantCount = attachedPersonNames.length + uploadedExtraCount;
                 const participantLock = hasPersonReference
-                    ? `ONLY the attached participant${attachedPersonNames.length === 1 ? '' : 's'}${
-                          attachedPersonNames.length > 0 ? ` (${attachedPersonNames.join(', ')})` : ''
-                      } may appear in the final image — never add, replace, or duplicate any other person, even if the scene text mentions someone else. Treat the reference photos strictly as identity: never recreate their room, bed, mirror framing or background — build the new location from the scene.`
+                    ? attachedPersonNames.length > 0 && uploadedExtraCount > 0
+                        ? `MANDATORY MULTI-SUBJECT CAST (${totalParticipantCount} PEOPLE TOGETHER): Feature BOTH ${attachedPersonNames.join(' and ')} AND the ${uploadedExtraCount === 1 ? 'person shown in the additional uploaded photo' : `${uploadedExtraCount} people shown in the additional uploaded photos`} TOGETHER in this scene — every attached person MUST clearly appear in the final photograph with 100% faithful face, hair, skin tone, and natural build (never omit or drop the uploaded photo's subject, and never blend their faces). Treat all reference photos strictly as identity — build the new location from the scene.`
+                        : uploadedExtraCount > 0
+                          ? `ONLY the ${uploadedExtraCount === 1 ? 'exact person shown in the attached uploaded photo' : `${uploadedExtraCount} exact people shown in the attached uploaded photos`} may appear in the final image — reproduce their exact real face, hair, skin tone, and natural build with 100% fidelity, and never add, replace, or duplicate any other person. Treat the uploaded photo strictly as identity: never recreate their old room or background — build the new location from the scene.`
+                          : `ONLY the attached participant${attachedPersonNames.length === 1 ? '' : 's'}${
+                                attachedPersonNames.length > 0 ? ` (${attachedPersonNames.join(', ')})` : ''
+                            } may appear in the final image — never add, replace, or duplicate any other person, even if the scene text mentions someone else. Treat the reference photos strictly as identity: never recreate their room, bed, mirror framing or background — build the new location from the scene.`
                     : 'No real person is attached: if the scene shows a person, cast ONE realistic, anonymous everyday person who fits this niche and the scene — never a celebrity or anyone recognizable — and do NOT render any names, handles or watermarks on the image.';
                 bodyPrompt = `DAILY SOCIAL POST FOR ${selectedTarget.label}. ${nicheForPrompt ? `${contentMode === 'business' ? 'Business Profile / Niche' : 'Creator Niche / Identity'}: ${nicheForPrompt}. ` : ''}${vibeLine}${locationLine}${playbookPhotoLine ? `${playbookPhotoLine} ` : ''}${
                     hasExplicitScene
@@ -3673,13 +3680,17 @@ Return STRICT JSON only:
                             )}
 
                             <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '6px', lineHeight: 1.45 }}>
-                                {selectedProfileChars.length > 0
+                                {selectedProfileChars.length > 0 && nonCharacterUploads.length > 0
                                     ? `In this post: ${selectedProfileChars
                                           .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
-                                          .join(', ')} — tap a chip to change.`
-                                    : attachedImages.filter((img) => !img.characterId).length > 0
-                                      ? 'In this post: your uploaded photo.'
-                                      : 'No one selected — AI will create a new person for this photo.'}
+                                          .join(', ')} + ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'} — both will appear together (tap a chip above to remove it if you only want the uploaded photo).`
+                                    : selectedProfileChars.length > 0
+                                      ? `In this post: ${selectedProfileChars
+                                            .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
+                                            .join(', ')} — tap a chip to change.`
+                                      : nonCharacterUploads.length > 0
+                                        ? `In this post: ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'}.`
+                                        : 'No one selected — AI will create a new person for this photo.'}
                             </div>
 
                             {dailyMode === 'create' && contentMode === 'business' && (
