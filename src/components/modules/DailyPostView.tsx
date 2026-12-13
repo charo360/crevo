@@ -641,6 +641,8 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
     }, [brandNicheBio]);
 
     const [isSuggesting, setIsSuggesting] = useState<boolean>(false);
+    const [isAdaptingCast, setIsAdaptingCast] = useState<boolean>(false);
+    const castAdaptReqIdRef = useRef<number>(0);
     const [dailyIdeas, setDailyIdeas] = useState<DailyIdeaCard[]>([]);
     const [isLoadingDailyIdeas, setIsLoadingDailyIdeas] = useState<boolean>(false);
     const [seededFromToday, setSeededFromToday] = useState<boolean>(false);
@@ -1018,20 +1020,151 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
         };
     }, []);
 
+    const collectCastThumbnails = async (imgs: ImageAsset[]) => {
+        const personImgs = imgs.filter((img) => !img.productId);
+        const representatives: Array<{ label: string; img: ImageAsset }> = [];
+        const seenCharIds = new Set<string>();
+        for (const img of personImgs) {
+            if (img.characterId) {
+                if (seenCharIds.has(img.characterId)) continue;
+                seenCharIds.add(img.characterId);
+                representatives.push({
+                    label: img.characterName?.trim() || 'Saved character',
+                    img,
+                });
+            } else {
+                representatives.push({
+                    label: `Uploaded person #${representatives.filter((r) => r.label.startsWith('Uploaded')).length + 1}`,
+                    img,
+                });
+            }
+            if (representatives.length >= 4) break;
+        }
+        const parts: any[] = [];
+        const labels: string[] = [];
+        for (const rep of representatives) {
+            if (!rep.img.base64 || !rep.img.mimeType) continue;
+            try {
+                const tiny = await optimizeImage(rep.img.base64, rep.img.mimeType, {
+                    maxWidth: 384,
+                    maxHeight: 384,
+                    quality: 0.7,
+                    maxSizeKB: 75,
+                    format: 'image/jpeg',
+                });
+                parts.push({ inlineData: { data: tiny.base64, mimeType: tiny.mimeType } });
+                labels.push(rep.label);
+            } catch {
+                // Skip thumbnail if compression fails
+            }
+        }
+        return { parts, labels, count: representatives.length };
+    };
+
+    const adaptSceneToCast = async (nextImages: ImageAsset[], currentTopic: string, currentHeadline: string) => {
+        const cleanCurrentTopic = currentTopic.trim();
+        if (dailyMode !== 'create' || cleanCurrentTopic.length < 12) return;
+        const reqId = ++castAdaptReqIdRef.current;
+        setIsAdaptingCast(true);
+        try {
+            const { parts, labels, count } = await collectCastThumbnails(nextImages);
+            if (count === 0) return;
+
+            const castLine =
+                count === 1
+                    ? `1 person total (${labels[0] || 'attached subject'})`
+                    : `${count} people together in the SAME scene (${labels.join(' + ')})`;
+
+            const namedInCast = Array.from(
+                new Set(
+                    nextImages
+                        .filter((img) => !img.productId && img.characterName?.trim())
+                        .map((img) => img.characterName!.trim())
+                )
+            );
+
+            const prompt = `You are a top fashion & social media creative director. Look closely at the ${parts.length} attached person photo(s) to see the EXACT number of people, each person's gender, apparent age/vibe, and natural styling.
+
+Current post idea (written BEFORE the user changed who is in the photo):
+- Current Scene / Topic: ${cleanCurrentTopic}
+- Current Text on Image: ${currentHeadline.trim() || '(none — keep empty "")'}
+- NEW Cast in This Post: ${castLine}
+- Named character(s) still in cast: ${namedInCast.length > 0 ? namedInCast.join(', ') : '(none — do NOT keep any removed person’s name!)'}
+
+TASK: Adapt the scene so it looks 100% natural, stylish, and real for THIS EXACT CAST (${castLine}), keeping the same core location, lighting, camera vibe, and viral hook energy while adapting poses, body language, wardrobe, pronouns, and social chemistry to the exact gender(s) you see in the photos:
+- If 1 person (Solo Woman): adapt pronouns ("she/her"), wardrobe, posture, and editorial styling authentically for HER — remove any leftover male name/pronouns or menswear.
+- If 1 person (Solo Man): adapt pronouns ("he/him"), wardrobe, posture, and editorial styling authentically for HIM — remove any leftover female name/pronouns or womenswear.
+- If 2 people — Man + Woman: adapt into a natural, magnetic editorial duo/co-model/couple shot — complementary wardrobe styling (his look paired naturally with her look), authentic chemistry, balanced framing so BOTH faces are clear and sharp.
+- If 2 people — Woman + Woman: adapt into an effortless, high-style editorial duo / best-friend shot — coordinated fashion looks, natural shared energy, confident poses side-by-side or mid-stride.
+- If 2 people — Man + Man: adapt into a sharp, confident brotherhood / menswear campaign / creative collaborators shot — relaxed shoulder-to-shoulder or staggered street-editorial stance with strong independent swag and natural masculine spacing (never awkward romantic posing).
+- If 3+ people (Group): stage an effortless staggered editorial group moment where EVERY person is clearly visible and naturally interacting.
+- Keep plain, vivid photography English (1-3 sentences). NEVER mention "uploaded photo" or "reference image".
+- For "headline": if Current Text on Image was empty, return "". Otherwise keep it punchy and self-explanatory (updating any outdated name/pronoun if needed).
+
+Return STRICT JSON only (no markdown fences):
+{"topic":"...","headline":"..."}`;
+
+            const res = await apiRequest<any>('/api/ai/generate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    model: 'google/gemini-3.5-flash',
+                    contents: { parts: [...parts, { text: prompt }] },
+                    config: { maxOutputTokens: 700, temperature: 0.7 },
+                }),
+            });
+            if (castAdaptReqIdRef.current !== reqId) return;
+            const raw = extractTextFromAiResponse(res);
+            const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+            const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+            const sanitized = (jsonMatch ? jsonMatch[0] : cleaned).replace(/\\([^"\\/bfnrtu])/g, '$1');
+            const parsed = JSON.parse(sanitized);
+            const adaptedTopic = cleanSuggestionText(parsed.topic);
+            if (adaptedTopic && !hasGibberishWord(adaptedTopic)) {
+                setTopic(adaptedTopic);
+                lastSuggestedTopicRef.current = adaptedTopic;
+                if (currentHeadline.trim() && typeof parsed.headline === 'string') {
+                    const adaptedHeadline = cleanSuggestionText(parsed.headline);
+                    if (adaptedHeadline && !hasGibberishWord(adaptedHeadline)) {
+                        setHeadlineOnImage(adaptedHeadline);
+                    }
+                }
+                toast.success(
+                    count > 1
+                        ? `Scene adapted for ${count} people based on the photos!`
+                        : 'Scene adapted to match the person in your photo!'
+                );
+            }
+        } catch (err) {
+            console.warn('Cast prompt adaptation skipped:', err);
+        } finally {
+            if (castAdaptReqIdRef.current === reqId) {
+                setIsAdaptingCast(false);
+            }
+        }
+    };
+
     const toggleCharacter = (char: SavedCharacter) => {
         participantsTouchedRef.current = true;
         const exists = attachedImages.some((img) => img.characterId === char.id);
-        if (exists) {
-            setAttachedImages((prev) => prev.filter((img) => img.characterId !== char.id));
-            const escaped = char.name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            if (escaped && new RegExp(`\\b${escaped}\\b`, 'i').test(`${topic} ${headlineOnImage}`)) {
-                toast.info(`${char.name} is removed — the idea text still mentions them, so edit it if needed.`);
-            }
-        } else {
-            setAttachedImages((prev) => [...prev, ...char.photos]);
-        }
+        const nextImages = exists
+            ? attachedImages.filter((img) => img.characterId !== char.id)
+            : [...attachedImages, ...char.photos];
+        setAttachedImages(nextImages);
         // Any manual tap makes this an explicit choice (or removes the auto default).
         if (autoAttachedCharId === char.id) setAutoAttachedCharId(null);
+        if (nextImages.some((img) => !img.productId) && topic.trim().length >= 12) {
+            void adaptSceneToCast(nextImages, topic, headlineOnImage);
+        }
+    };
+
+    const useOnlyUploadedPhotos = () => {
+        participantsTouchedRef.current = true;
+        const nextImages = attachedImages.filter((img) => !img.characterId);
+        setAttachedImages(nextImages);
+        setAutoAttachedCharId(null);
+        if (nextImages.length > 0 && topic.trim().length >= 12) {
+            void adaptSceneToCast(nextImages, topic, headlineOnImage);
+        }
     };
 
     const toggleProduct = (product: SavedProductRef) => {
@@ -1115,7 +1248,11 @@ export const DailyPostView: FC<DailyPostViewProps> = ({
                 });
             }
             if (added.length > 0) {
-                setAttachedImages((prev) => [...prev, ...added]);
+                const nextImages = [...attachedImages, ...added];
+                setAttachedImages(nextImages);
+                if (topic.trim().length >= 12) {
+                    void adaptSceneToCast(nextImages, topic, headlineOnImage);
+                }
             } else if (skipped > 0) {
                 toast.warning('Please select a JPG, PNG, WebP, or HEIC photo.');
             }
@@ -1356,6 +1493,20 @@ Return STRICT JSON only (no markdown fences) with this exact shape:
             const localCtx = buildLocalTrendContext(brandLocation);
             const radar = await fetchLiveTrendRadar(activeProfileNiche || nicheText, brandLocation);
             const radarBlock = formatTrendRadarBlock(radar);
+            const castThumbs = await collectCastThumbnails(attachedImages);
+            const castGuidanceBlock =
+                castThumbs.count > 1
+                    ? `\nCAST IN THIS POST (${castThumbs.count} PEOPLE TOGETHER — ${castThumbs.labels.join(' + ')}):
+- Look at the attached ${castThumbs.parts.length} photo(s) to see each person's exact gender and vibe!
+- Write a native ${castThumbs.count}-person scene featuring ALL of them together with gender-authentic chemistry, posture, spacing, and coordinated styling:
+  * Man + Woman: magnetic co-model/couple/editorial duo energy with complementary wardrobe.
+  * Woman + Woman: chic editorial duo / best-friend energy with coordinated looks and shared confidence.
+  * Man + Man: sharp menswear / brotherhood / collaborators stance with independent swag and natural masculine spacing (never awkward romantic posing).
+  * Group (3+): natural staggered editorial group energy.`
+                    : castThumbs.count === 1
+                      ? `\nCAST IN THIS POST (1 PERSON — ${castThumbs.labels[0]}):
+- Look at the attached photo to match THIS exact person's gender, pronouns, wardrobe style, and editorial energy authentically.`
+                      : '';
             const prompt = `You are a viral social media creative director helping a real creator get maximum likes, saves, and comments on ${selectedTarget.label}.
 
 First, deeply analyze this creator's niche and audience:
@@ -1365,7 +1516,7 @@ First, deeply analyze this creator's niche and audience:
 - Full Context: ${fullCreatorContext || '(general creator)'}
 - Selected Post Vibe: ${selectedPostType.label}
 - Fresh Visual Direction Seed (use or adapt specifically to their niche): ${freshSceneSeed}
-- User's own rough idea (if any): ${userTypedSeed || '(none — invent a completely fresh, scroll-stopping, high-engagement idea tailored to their exact niche)'}${avoidList}
+- User's own rough idea (if any): ${userTypedSeed || '(none — invent a completely fresh, scroll-stopping, high-engagement idea tailored to their exact niche)'}${avoidList}${castGuidanceBlock}
 
 ${localCtx.promptBlock}${radarBlock}${buildPlaybookIdeaBlock(activePlaybook)}
 
@@ -1386,8 +1537,8 @@ Return STRICT JSON only (no markdown fences):
             const res = await apiRequest<any>('/api/ai/generate', {
                 method: 'POST',
                 body: JSON.stringify({
-                    model: 'anthropic/claude-sonnet-5.5',
-                    contents: { parts: [{ text: prompt }] },
+                    model: castThumbs.parts.length > 0 ? 'google/gemini-3.5-flash' : 'anthropic/claude-sonnet-5.5',
+                    contents: { parts: [...castThumbs.parts, { text: prompt }] },
                     config: { maxOutputTokens: 900, temperature: 0.9 },
                 }),
             });
@@ -2134,11 +2285,15 @@ Return STRICT JSON only:
                                 attachedPersonNames.length > 0 ? ` (${attachedPersonNames.join(', ')})` : ''
                             } may appear in the final image — never add, replace, or duplicate any other person, even if the scene text mentions someone else. Treat the reference photos strictly as identity: never recreate their room, bed, mirror framing or background — build the new location from the scene.`
                     : 'No real person is attached: if the scene shows a person, cast ONE realistic, anonymous everyday person who fits this niche and the scene — never a celebrity or anyone recognizable — and do NOT render any names, handles or watermarks on the image.';
+                const multiSubjectDirection =
+                    totalParticipantCount >= 2
+                        ? ` MULTI-SUBJECT GENDER & CHEMISTRY DIRECTION (${totalParticipantCount} PEOPLE): Inspect every attached person's gender and build — compose all ${totalParticipantCount} people together with authentic, gender-appropriate editorial chemistry and spacing (Man+Woman: sleek complementary styling & magnetic duo energy; Woman+Woman: chic coordinated editorial best-friend/co-model presence; Man+Man: sharp brotherhood/menswear editorial stance with confident independent spacing, never awkward romantic posing; 3+: staggered editorial framing where every face is unobstructed, well-lit, and tack-sharp).`
+                        : '';
                 bodyPrompt = `DAILY SOCIAL POST FOR ${selectedTarget.label}. ${nicheForPrompt ? `${contentMode === 'business' ? 'Business Profile / Niche' : 'Creator Niche / Identity'}: ${nicheForPrompt}. ` : ''}${vibeLine}${locationLine}${playbookPhotoLine ? `${playbookPhotoLine} ` : ''}${
                     hasExplicitScene
                         ? `PRIMARY SCENE (SINGLE SOURCE OF TRUTH — STAGE THIS EXACT SCENE): ${sceneTopic}. Style finish: ${effectivePostType.label}. `
                         : `Post Vibe: ${effectivePostType.label}. Visual direction: ${effectivePostType.visualGuidance} `
-                }SCROLL-STOPPING PHOTO CRAFT: Frame for instant mobile thumb-stop — strong subject-background separation, crisp dimensional lighting contrast, magnetic natural expression or candid mid-motion energy, razor-sharp focus on the eyes/focal point, zero flat or stiff stock-photo posing. ${
+                }SCROLL-STOPPING PHOTO CRAFT: Frame for instant mobile thumb-stop — strong subject-background separation, crisp dimensional lighting contrast, magnetic natural expression or candid mid-motion energy, razor-sharp focus on the eyes/focal point, zero flat or stiff stock-photo posing.${multiSubjectDirection} ${
                     extractedShotSheet
                         ? `EXACT PHOTOGRAPHY SHOT SHEET TO FOLLOW: ${extractedShotSheet}${outfitGuard} `
                         : ''
@@ -3679,18 +3834,39 @@ Return STRICT JSON only:
                                 </div>
                             )}
 
-                            <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '6px', lineHeight: 1.45 }}>
-                                {selectedProfileChars.length > 0 && nonCharacterUploads.length > 0
-                                    ? `In this post: ${selectedProfileChars
-                                          .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
-                                          .join(', ')} + ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'} — both will appear together (tap a chip above to remove it if you only want the uploaded photo).`
-                                    : selectedProfileChars.length > 0
-                                      ? `In this post: ${selectedProfileChars
-                                            .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
-                                            .join(', ')} — tap a chip to change.`
-                                      : nonCharacterUploads.length > 0
-                                        ? `In this post: ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'}.`
-                                        : 'No one selected — AI will create a new person for this photo.'}
+                            <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '6px', lineHeight: 1.45, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+                                <span>
+                                    {selectedProfileChars.length > 0 && nonCharacterUploads.length > 0
+                                        ? `In this post: ${selectedProfileChars
+                                              .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
+                                              .join(', ')} + ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'} (together)`
+                                        : selectedProfileChars.length > 0
+                                          ? `In this post: ${selectedProfileChars
+                                                .map((c) => `${c.name}${c.id === autoAttachedCharId ? ' (auto)' : ''}`)
+                                                .join(', ')} — tap a chip to change.`
+                                          : nonCharacterUploads.length > 0
+                                            ? `In this post: ${nonCharacterUploads.length} uploaded photo${nonCharacterUploads.length === 1 ? '' : 's'}.`
+                                            : 'No one selected — AI will create a new person for this photo.'}
+                                </span>
+                                {selectedProfileChars.length > 0 && nonCharacterUploads.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={useOnlyUploadedPhotos}
+                                        disabled={isAdaptingCast || isGenerating}
+                                        style={{
+                                            padding: '2px 8px',
+                                            borderRadius: '999px',
+                                            border: '1px solid #d8ccf0',
+                                            background: '#ffffff',
+                                            color: '#571c86',
+                                            fontSize: '10.5px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        Only uploaded photo
+                                    </button>
+                                )}
                             </div>
 
                             {dailyMode === 'create' && contentMode === 'business' && (
@@ -3802,7 +3978,13 @@ Return STRICT JSON only:
                                             <img src={img.url} alt="Uploaded" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                             <button
                                                 type="button"
-                                                onClick={() => setAttachedImages((prev) => prev.filter((i) => i.id !== img.id))}
+                                                onClick={() => {
+                                                    const nextImages = attachedImages.filter((i) => i.id !== img.id);
+                                                    setAttachedImages(nextImages);
+                                                    if (nextImages.some((i) => !i.productId) && topic.trim().length >= 12) {
+                                                        void adaptSceneToCast(nextImages, topic, headlineOnImage);
+                                                    }
+                                                }}
                                                 style={{
                                                     position: 'absolute',
                                                     top: '2px',
@@ -3828,27 +4010,54 @@ Return STRICT JSON only:
 
                         {/* 3. Topic + Suggest Idea */}
                         <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                                <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '6px', flexWrap: 'wrap' }}>
+                                <label style={{ fontSize: '12px', fontWeight: 800, color: '#374151', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                                     3. What&apos;s today&apos;s post about?
+                                    {isAdaptingCast && (
+                                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#7c3aed' }}>
+                                            ✨ Adapting to your photo(s)...
+                                        </span>
+                                    )}
                                 </label>
-                                <button
-                                    type="button"
-                                    onClick={handleSuggestIdea}
-                                    disabled={isSuggesting || isGenerating}
-                                    style={{
-                                        padding: '4px 10px',
-                                        borderRadius: '999px',
-                                        border: '1px solid #d8ccf0',
-                                        background: '#faf7ff',
-                                        color: '#571c86',
-                                        fontSize: '11.5px',
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    {attachedImages.some((i) => !i.productId) && topic.trim().length >= 12 && !isAdaptingCast && (
+                                        <button
+                                            type="button"
+                                            onClick={() => void adaptSceneToCast(attachedImages, topic, headlineOnImage)}
+                                            disabled={isSuggesting || isGenerating}
+                                            style={{
+                                                padding: '4px 9px',
+                                                borderRadius: '999px',
+                                                border: '1px solid #d8ccf0',
+                                                background: '#ffffff',
+                                                color: '#571c86',
+                                                fontSize: '11px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                            title="Rewrite this scene to match the exact people, count, and genders in your attached photos"
+                                        >
+                                            🔄 Fit to cast
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={handleSuggestIdea}
+                                        disabled={isSuggesting || isGenerating || isAdaptingCast}
+                                        style={{
+                                            padding: '4px 10px',
+                                            borderRadius: '999px',
+                                            border: '1px solid #d8ccf0',
+                                            background: '#faf7ff',
+                                            color: '#571c86',
+                                            fontSize: '11.5px',
                                         fontWeight: 700,
                                         cursor: isSuggesting ? 'wait' : 'pointer',
                                     }}
                                 >
                                     {isSuggesting ? 'Thinking...' : '✨ Suggest Idea'}
                                 </button>
+                                </div>
                             </div>
                             <textarea
                                 value={topic}
