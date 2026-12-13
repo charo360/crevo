@@ -397,7 +397,8 @@ ${ctx.mode === 'business' ? `- This account belongs to a BUSINESS posting for it
 - This is a winning CONCEPT, not just a pretty photo: there must be a hook that stops the thumb and a payoff worth a save, a comment or a share. The photo serves the concept.
 - The idea must feel like it comes from THIS person's real, current life — not an ad, not a stock concept, not a motivational poster.
 - "topic": 1-2 vivid sentences that a photographer could shoot today. It MUST name: the exact location or setting, time of day, what the person is doing, one specific wardrobe or prop detail, the camera angle/lens feel, and the emotion on their face. No vague moods.
-- "headline": the text that will appear ON the image. Formats marked TEXT-LED (POV, hot take, mistake callout, myth-buster, micro-tip, ask your audience, stop doing this, challenge result) MUST return a short quotable hook of 3-10 words; POV must start with "POV:". Formats marked PHOTO-FIRST (before/after, behind the curtain, photo dump, day in the life) MUST return "" — like most real feed posts, they carry no text on the image.
+- "headline": the text that will appear ON the image. Formats marked TEXT-LED (POV, hot take, mistake callout, myth-buster, micro-tip, ask your audience, stop doing this, challenge result) MUST return a short quotable hook of 4-12 words; POV must start with "POV:". Formats marked PHOTO-FIRST (before/after, behind the curtain, photo dump, day in the life, editorial lookbook, off-duty street style, digitals, on-set BTS, ask your audience for visual creators) MUST return "" — like most real feed posts, they carry no text on the image.
+  * STANDALONE HOOK RULE (CRITICAL): Viewers on Instagram/TikTok NEVER see the card "title" — they ONLY see the photo + "headline". Any non-empty "headline" MUST make 100% instant sense ALL BY ITSELF to a stranger in 1 second with zero missing context, cryptic quotes, or vague pronouns (BAD: "POV: 'Quick one tomorrow' at 11:42pm" — nobody knows who texted or what 'quick one' means; GOOD: "POV: your agent texts '7am casting tomorrow' mid-dessert"). Never rely on the "title" to explain the "headline".
 - "postTypeId": the vibe that genuinely fits THIS idea — vary it across ideas instead of always choosing lifestyle.
 - Cover a specific, fresh situation today that feels timely and real for this niche right now.
 - BANNED clichés: "golden hour", "grind"/"hustle" poses, "blessed", "living my best life", "main character energy", arms-crossed power stance, generic standing-and-smiling-at-camera.`}
@@ -461,7 +462,8 @@ ${ctx.mode === 'business' ? `- This account belongs to a BUSINESS posting for it
 - Make the three genuinely unique: different format mechanics, different moments of the day, different settings, different hooks. No two may feel like variations of the same photo or the same advice.
 - Mix like a real feed: at least one of the three must be PHOTO-FIRST (empty headline) and at least one TEXT-LED — that is how real creators post day to day.
 - "topic": 1-2 vivid sentences that a photographer could shoot today. It MUST name: the exact location or setting, time of day, what the person is doing, one specific wardrobe or prop detail, the camera angle/lens feel, and the emotion on their face. No vague moods.
-- "headline": the text that will appear ON the image. Formats marked TEXT-LED (POV, hot take, mistake callout, myth-buster, micro-tip, ask your audience, stop doing this, challenge result) MUST return a short quotable hook of 3-10 words; POV must start with "POV:". Formats marked PHOTO-FIRST (before/after, behind the curtain, photo dump, day in the life) MUST return "" — like most real feed posts, they carry no text on the image.
+- "headline": the text that will appear ON the image. Formats marked TEXT-LED (POV, hot take, mistake callout, myth-buster, micro-tip, ask your audience, stop doing this, challenge result) MUST return a short quotable hook of 4-12 words; POV must start with "POV:". Formats marked PHOTO-FIRST (before/after, behind the curtain, photo dump, day in the life, editorial lookbook, off-duty street style, digitals, on-set BTS, ask your audience for visual creators) MUST return "" — like most real feed posts, they carry no text on the image.
+  * STANDALONE HOOK RULE (CRITICAL): Viewers on Instagram/TikTok NEVER see the card "title" — they ONLY see the photo + "headline". Any non-empty "headline" MUST make 100% instant sense ALL BY ITSELF to a stranger in 1 second with zero missing context, cryptic quotes, or vague pronouns (BAD: "POV: 'Quick one tomorrow' at 11:42pm" — nobody knows who texted or what 'quick one' means; GOOD: "POV: your agent texts '7am casting tomorrow' mid-dessert"). Never rely on the "title" to explain the "headline".
 - "postTypeId": one of ${POST_TYPE_IDS.join(', ')} — vary it across the three ideas.
 - Cover specific, fresh situations that feel timely and authentic for this niche right now.
 - BANNED clichés: "golden hour", "grind"/"hustle" poses, "blessed", "living my best life", "main character energy", arms-crossed power stance, generic standing-and-smiling-at-camera.`}
@@ -826,7 +828,7 @@ export const TodayScreen: FC = () => {
     }, []);
 
     const generateIdea = useCallback(async (ctx: BrandContext, force: boolean, formatOverride?: { label: string; short?: string; directive: string }) => {
-        const ideaCacheKey = user ? `crevo.todayIdea.v11.${user.id}.${ctx.mode}.${todayKey}` : '';
+        const ideaCacheKey = user ? `crevo.todayIdea.v12.${user.id}.${ctx.mode}.${todayKey}` : '';
         const angleCursorKey = user ? `crevo.todayIdea.angle.${user.id}.${ctx.mode}` : '';
         const worldCursorKey = user ? `crevo.todayIdea.world.${user.id}.${ctx.mode}` : '';
         const formats = getFormatsForContext(ctx);
@@ -924,7 +926,7 @@ export const TodayScreen: FC = () => {
     }, [user?.id, todayKey, ideaNoveltyKey]);
 
     const generateFeed = useCallback(async (ctx: BrandContext, force: boolean) => {
-        const feedCacheKey = user ? `crevo.todayFeed.v11.${user.id}.${ctx.mode}.${todayKey}` : '';
+        const feedCacheKey = user ? `crevo.todayFeed.v12.${user.id}.${ctx.mode}.${todayKey}` : '';
         const angleCursorKey = user ? `crevo.todayIdea.angle.${user.id}.${ctx.mode}` : '';
         const worldCursorKey = user ? `crevo.todayIdea.world.${user.id}.${ctx.mode}` : '';
         const formats = getFormatsForContext(ctx);

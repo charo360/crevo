@@ -81,7 +81,7 @@ const getTodayDateKey = () => {
 
 const buildDailyIdeasCacheKey = (dateKey: string, profileSig: string) => {
     const slug = profileSig.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48);
-    return `crevo.dailyIdeas.v7.${dateKey}.${slug || 'default'}`;
+    return `crevo.dailyIdeas.v8.${dateKey}.${slug || 'default'}`;
 };
 
 // Keep AI suggestions to plain, real words: strip tags/markdown/URLs and flag
@@ -1377,7 +1377,7 @@ CRITICAL RULES:
 3. STRICTLY BANNED CLICHÉS: NEVER default to "coffee", "coffee shop", "holding a latte", or "café" unless the user explicitly wrote coffee in their niche or idea.
 4. NEVER mention "Crevo", "AI", or any app/tool name unless it's in their niche.
 5. NEVER write a person's name in the topic or headline unless that exact name appears in Selected Profile(s) above. Never invent names.
-6. If Post Vibe is photo-first (${selectedPostType.isPhotoFirst ? 'YES' : 'NO'}), leave "headline" as an empty string "" so it stays a pure, real photograph. Otherwise write a punchy 3-6 word scroll-stopping hook for "headline" in real words.
+6. If Post Vibe is photo-first (${selectedPostType.isPhotoFirst ? 'YES' : 'NO'}), leave "headline" as an empty string "" so it stays a pure, real photograph. Otherwise write a punchy 4-11 word scroll-stopping hook for "headline" in real words that makes 100% instant sense ALL BY ITSELF to a stranger without any extra title or explanation (never cryptic quotes or missing context).
 7. Vary where the photo happens. Use a place this person really goes (home, street, food spot, gym, travel, outdoors) — never assume every idea belongs in a bedroom or the same room as their saved photos.
 
 Return STRICT JSON only (no markdown fences):
@@ -1468,8 +1468,9 @@ RULES:
 - Never mention "Crevo" or "AI" unless it's in their niche.
 - Never write a person's name in "topic", "title" or "headline" unless that exact name appears in Selected Profile(s) above. Never invent names.
 - Vary the location across the 3 ideas: use places this person really goes (home, street, food spots, gym, travel, outdoors). Never make them all a bedroom scene.
-- Image 1 (POV): "headline" must start with "POV:" and feel instantly relatable — e.g. "POV: you're the friend who...".
-- Image 2 (Hot Take): "headline" is a bold 3-6 word opinion on the image, in real words.
+- STANDALONE HOOK RULE (CRITICAL): Viewers on Instagram/TikTok NEVER see the card "title" — they ONLY see the photo + "headline". Any non-empty "headline" MUST make 100% instant sense ALL BY ITSELF in 1 second with zero missing context or cryptic quotes (e.g. BAD: "POV: 'Quick one tomorrow' at 11:42pm"; GOOD: "POV: your agent texts '7am casting tomorrow' mid-dessert").
+- Image 1 (POV): "headline" must start with "POV:" and be instantly clear and relatable on its own.
+- Image 2 (Hot Take): "headline" is a bold, self-explanatory 4-10 word opinion on the image, in real words.
 - Image 3 (Photo Dump / BTS): "headline" must be "" — photo-first, like most real feed posts.${ideasAvoidList}
 
 Return STRICT JSON array only (no markdown fences):
