@@ -3170,7 +3170,7 @@ async function executeYoutubeImport({ parsedUrl, onProgress }) {
 
         const jsRuntime = resolveYtdlpJsRuntime();
         const pluginDirs = String(process.env.YTDLP_PLUGIN_DIRS || '').trim();
-        const potBaseUrl = String(process.env.YTDLP_POT_BASE_URL || '').trim();
+        const potBaseUrl = String(process.env.YTDLP_POT_BASE_URL || 'http://172.17.0.1:4416').trim();
 
         // Download up to 1080p Full HD MP4 via yt-dlp (capped at 500MB) with live progress lines
         const ytArgs = [
