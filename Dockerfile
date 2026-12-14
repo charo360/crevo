@@ -14,11 +14,12 @@ FROM node:22-alpine
 
 WORKDIR /usr/src/app
 
-# Install native FFmpeg, DejaVu fonts (ASS subtitles), Python3, latest yt-dlp, and Bun JS runtime (YouTube URL import)
-RUN apk add --no-cache ffmpeg font-dejavu python3 curl \
+# Install native FFmpeg, DejaVu fonts (ASS subtitles), Python3, latest yt-dlp, Bun JS runtime, and PO Token plugin (YouTube URL import)
+RUN apk add --no-cache ffmpeg font-dejavu python3 curl py3-pip \
     && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
     && chmod a+rx /usr/local/bin/yt-dlp \
     && npm install -g bun \
+    && pip install --break-system-packages bgutil-ytdlp-pot-provider \
     && npm cache clean --force
 
 COPY package.json package-lock.json ./
