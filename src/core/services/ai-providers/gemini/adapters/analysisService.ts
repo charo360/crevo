@@ -2,6 +2,35 @@ import { GoogleGenAI, Part, Type, Modality } from "@google/genai";
 import { ImageAsset, AnalysisResult } from '../../../../../types';
 import { VIBE_STYLES } from '../../../../../constants';
 import { getModelWithFallback, callWithFallback } from '../config';
+import { ScoredVideoFrame } from '../../../../../shared/utils/video-utils';
+
+function formatFrameEvidenceLabel(frame: ScoredVideoFrame, idx: number): string {
+    const parts: string[] = [`Frame ${idx}`];
+    if (frame.timestamp !== undefined) parts.push(`at ${frame.timestamp}s`);
+    if (frame.reason === 'audio_peak') parts.push('[audio/reaction peak]');
+    else if (frame.reason === 'scene_anchor') parts.push('[distinct scene]');
+    if (frame.qualityScore !== undefined) {
+        const sharpPct = frame.sharpness !== undefined ? ` sharp=${Math.round(frame.sharpness * 100)}%` : '';
+        parts.push(`(measured quality=${frame.qualityScore}/100${sharpPct})`);
+    }
+    return `${parts.join(' ')}:`;
+}
+
+function getBestQualityFallbackIndices(frames: ScoredVideoFrame[], count: number): number[] {
+    const indexed = frames.map((f, idx) => ({
+        idx,
+        score: (f.qualityScore ?? 50) + (f.reason === 'audio_peak' ? 5 : 0),
+    }));
+    const hasMeasured = frames.some((f) => f.qualityScore !== undefined);
+    if (hasMeasured) {
+        return indexed
+            .sort((a, b) => b.score - a.score)
+            .slice(0, count)
+            .map((x) => x.idx);
+    }
+    const mid = Math.floor(frames.length / 2);
+    return Array.from(new Set([mid, Math.max(0, mid - 1), Math.min(frames.length - 1, mid + 1)])).slice(0, count);
+}
 
 export const extractFacesFromImage = async (
     ai: GoogleGenAI, 
@@ -65,25 +94,27 @@ export const extractFacesFromImage = async (
  */
 export const extractBestFacesFromVideoFrames = async (
     ai: GoogleGenAI,
-    frames: ImageAsset[]
+    frames: Array<ImageAsset | ScoredVideoFrame>
 ): Promise<{ cutouts: ImageAsset[]; selectedMoments: ImageAsset[]; scannedCount: number }> => {
     if (!frames || frames.length === 0) {
         throw new Error("No video frames available to extract faces from.");
     }
 
-    let bestIndices: number[] = [0];
+    const scoredFrames = frames as ScoredVideoFrame[];
+    let bestIndices: number[] = getBestQualityFallbackIndices(scoredFrames, 1);
 
-    if (frames.length > 1) {
+    if (scoredFrames.length > 1) {
         try {
             const parts: Part[] = [];
-            frames.forEach((frame, idx) => {
-                parts.push({ text: `Frame ${idx}:` });
+            scoredFrames.forEach((frame, idx) => {
+                parts.push({ text: formatFrameEvidenceLabel(frame, idx) });
                 parts.push({ inlineData: { data: frame.base64, mimeType: frame.mimeType } });
             });
             parts.push({
-                text: `You are a veteran YouTube Thumbnail Designer selecting the BEST real reference shots from ${frames.length} frames of a video (indexed 0 to ${frames.length - 1}).
+                text: `You are a veteran YouTube Thumbnail Designer selecting the BEST real reference shots from ${scoredFrames.length} signal-filtered frames of a video (indexed 0 to ${scoredFrames.length - 1}).
+Each frame includes measured pixel sharpness/quality scores and whether it came from an audio/reaction peak or distinct scene.
 Choose up to 4 frame indices in priority order:
-1. Index #1 MUST be the sharpest, clearest, well-lit, eyes-open, most expressive shot of the MAIN speaker/subject at the right emotional moment (strictly avoid motion blur, blinking, awkward mid-word mouths, or backs of heads).
+1. Index #1 MUST be the sharpest, clearest, well-lit, eyes-open, most expressive shot of the MAIN speaker/subject at a compelling emotional moment (prefer high measured quality/sharpness; strictly avoid motion blur, blinking, awkward mid-word mouths, or backs of heads).
 2. If MULTIPLE DIFFERENT PEOPLE appear across the video (e.g. guest, co-host, interviewee, friend), you MUST prioritize picking the sharpest, best-lit frame of EACH distinct person so the final thumbnail can feature everyone accurately.
 3. For any remaining slots (up to 4 total), pick the single most compelling real story moment / reaction / hero object from another part of the video so the final thumbnail looks 100% authentic and realistic.
 
@@ -95,13 +126,13 @@ Return ONLY valid JSON: { "bestFrameIndices": [0, 3, 5, 7] }`,
                     ai.models.generateContent({
                         model: getModelWithFallback('TEXT', false),
                         contents: { parts },
-                        config: { responseMimeType: 'application/json' },
+                        config: { responseMimeType: 'application/json', temperature: 0.2 } as any,
                     }),
                 () =>
                     ai.models.generateContent({
                         model: getModelWithFallback('TEXT', true),
                         contents: { parts },
-                        config: { responseMimeType: 'application/json' },
+                        config: { responseMimeType: 'application/json', temperature: 0.2 } as any,
                     }),
                 'Frame selection fallback'
             );
@@ -114,7 +145,7 @@ Return ONLY valid JSON: { "bestFrameIndices": [0, 3, 5, 7] }`,
                     new Set(
                         parsed.bestFrameIndices
                             .map((n: any) => Number(n))
-                            .filter((n: number) => Number.isInteger(n) && n >= 0 && n < frames.length)
+                            .filter((n: number) => Number.isInteger(n) && n >= 0 && n < scoredFrames.length)
                     )
                 ) as number[];
                 if (valid.length > 0) {
@@ -122,26 +153,26 @@ Return ONLY valid JSON: { "bestFrameIndices": [0, 3, 5, 7] }`,
                 }
             }
         } catch (pickErr) {
-            console.warn('Smart multi-frame face selector fell back to middle frame:', pickErr);
-            bestIndices = [Math.floor(frames.length / 2)];
+            console.warn('Smart multi-frame face selector fell back to highest measured quality frame:', pickErr);
+            bestIndices = getBestQualityFallbackIndices(scoredFrames, 4);
         }
     }
 
-    const primaryFrame = frames[bestIndices[0]] || frames[0];
+    const primaryFrame = scoredFrames[bestIndices[0]] || scoredFrames[0];
     const cutouts = await extractFacesFromImage(ai, primaryFrame);
 
     // Include up to 3 distinct secondary real frames (other people / peak moments) from across the video
     const selectedMoments: ImageAsset[] = bestIndices
         .slice(1, 4)
         .map((idx, pos) => ({
-            ...frames[idx],
+            ...scoredFrames[idx],
             id: `video_moment_${Date.now()}_${pos}`,
         }));
 
     return {
         cutouts,
         selectedMoments,
-        scannedCount: frames.length,
+        scannedCount: scoredFrames.length,
     };
 };
 
@@ -264,22 +295,24 @@ export const analyzeVideoAndSuggestStyles = async (
  */
 export const pickBestThumbnailShotsFromFrames = async (
     ai: GoogleGenAI,
-    frames: ImageAsset[],
+    frames: Array<ImageAsset | ScoredVideoFrame>,
     maxShots: number = 3
 ): Promise<ImageAsset[]> => {
     if (!frames || frames.length === 0) return [];
     if (frames.length === 1) return frames;
 
+    const scoredFrames = frames as ScoredVideoFrame[];
+
     try {
         const parts: Part[] = [];
-        frames.forEach((frame, idx) => {
-            parts.push({ text: `Frame ${idx}:` });
+        scoredFrames.forEach((frame, idx) => {
+            parts.push({ text: formatFrameEvidenceLabel(frame, idx) });
             parts.push({ inlineData: { data: frame.base64, mimeType: frame.mimeType } });
         });
         parts.push({
-            text: `You are a veteran YouTube Thumbnail Designer picking the BEST ${maxShots} real shots from ${frames.length} frames of a short clip (indexed 0 to ${frames.length - 1}).
+            text: `You are a veteran YouTube Thumbnail Designer picking the BEST ${maxShots} real shots from ${scoredFrames.length} sharpness-scored frames of a video clip (indexed 0 to ${scoredFrames.length - 1}).
 Ranking rules:
-1. #1 MUST be the sharpest, brightest, clearest close-up or medium shot showing a human face with eyes open and strong/engaging expression (NEVER pick black/dark frames, motion blur, blinking, backs of heads, or empty B-roll if a clear face exists).
+1. #1 MUST be the sharpest, brightest, clearest close-up or medium shot showing a human face with eyes open and strong/engaging expression (favor high measured quality/sharpness; NEVER pick black/dark frames, motion blur, blinking, backs of heads, or empty B-roll if a clear face exists).
 2. #2 and #3 should be the next best distinct clear shots (a different reaction, second speaker/person, or key visual moment).
 Return ONLY valid JSON: { "bestFrameIndices": [2, 4, 1] }`,
         });
@@ -308,20 +341,19 @@ Return ONLY valid JSON: { "bestFrameIndices": [2, 4, 1] }`,
                 new Set(
                     parsed.bestFrameIndices
                         .map((n: any) => Number(n))
-                        .filter((n: number) => Number.isInteger(n) && n >= 0 && n < frames.length)
+                        .filter((n: number) => Number.isInteger(n) && n >= 0 && n < scoredFrames.length)
                 )
             ).slice(0, maxShots) as number[];
             if (valid.length > 0) {
-                return valid.map((idx) => frames[idx]);
+                return valid.map((idx) => scoredFrames[idx]);
             }
         }
     } catch (err) {
-        console.warn('AI best-shot selection fell back to middle frames:', err);
+        console.warn('AI best-shot selection fell back to highest measured quality frames:', err);
     }
 
-    // Smart non-edge fallback if AI fails
-    const mid = Math.floor(frames.length / 2);
-    return [frames[mid], frames[Math.max(0, mid - 1)], frames[Math.min(frames.length - 1, mid + 1)]]
-        .filter((v, i, arr) => v && arr.indexOf(v) === i)
-        .slice(0, maxShots);
+    // Quality-ranked fallback if AI fails
+    return getBestQualityFallbackIndices(scoredFrames, maxShots)
+        .map((idx) => scoredFrames[idx])
+        .filter(Boolean);
 };

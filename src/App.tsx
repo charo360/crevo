@@ -13,7 +13,7 @@ import {
     generateDesign, resizeThumbnailForSize, generateImage, editImage, 
     upscaleImage, analyzeVideoAndSuggestStyles, extractBestFacesFromVideoFrames
 } from './core/services/ai-providers/gemini';
-import { extractFramesFromVideo } from './shared/utils/video-utils';
+import { extractSmartThumbnailFrames } from './shared/utils/video-utils';
 import { loadPreferences, savePreferences, loadEditorState, saveEditorState, clearEditorState } from './shared/utils/storage-utils';
 import { Header } from './components/layout/Header';
 import { Canvas } from './components/layout/Canvas';
@@ -491,7 +491,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         try {
             let videoFrames: ImageAsset[] = [];
             if (videoAsset) {
-                videoFrames = await extractFramesFromVideo(videoAsset.url, trimTimes.start, trimTimes.end, 3, videoAsset.file);
+                videoFrames = await extractSmartThumbnailFrames(videoAsset.url, trimTimes.start, trimTimes.end, 4, videoAsset.file);
             }
             // Auto-attach any saved character explicitly mentioned by name in the headline/subheadline/body/title
             const combinedPromptText = [
@@ -576,7 +576,7 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
         setAnalysisResult(null);
 
         try {
-            const frames = await extractFramesFromVideo(videoAsset.url, trimTimes.start, trimTimes.end, 5, videoAsset.file);
+            const frames = await extractSmartThumbnailFrames(videoAsset.url, trimTimes.start, trimTimes.end, 6, videoAsset.file);
             const result = await analyzeVideoAndSuggestStyles(ai.current, frames);
             if (user) {
                 await deductCredits(user.id, 'Analyze Video', CREDIT_COSTS.ANALYZE_VIDEO, { feature: 'analyze_video' });
@@ -615,8 +615,8 @@ export const App: FC<AppProps> = ({ initialPlatform = 'youtube_improve', onPlatf
 
         setIsExtractingFaces(true);
         try {
-            // Scan 8 evenly spaced frames across the selected clip range to capture different people & peak moments
-            const frames = await extractFramesFromVideo(videoAsset.url, trimTimes.start, trimTimes.end, 8, videoAsset.file);
+            // Scan signal-selected, sharpness-filtered frames (audio peaks + distinct scenes) to capture peak expressions & distinct people
+            const frames = await extractSmartThumbnailFrames(videoAsset.url, trimTimes.start, trimTimes.end, 8, videoAsset.file);
             if (!frames || frames.length === 0) {
                 throw new Error("Could not extract frames from the video.");
             }

@@ -19,12 +19,16 @@ import {
     RepurposeMetadata 
 } from '../../../types/repurpose';
 import { analyzeVideoForViralMoments } from '../../../core/algorithms/content-analysis/viral-detection';
-import { processVideoClip, getVideoMetadata, generateThumbnail, clearCachedVideoInput, ensureServerVideoUpload } from '../../../core/processors/video';
+import { processVideoClip, getVideoMetadata, generateThumbnail, clearCachedVideoInput, ensureServerVideoUpload, getCachedServerUploadId } from '../../../core/processors/video';
 import { getAuthToken } from '../../../lib/api';
 import { getApiBaseUrl } from '../../../lib/capacitor';
 import { saveRepurposedVideo, saveViralClips, saveMLAnalysis } from './repurposeDatabase';
 import { saveVideoClipToLibrary } from '../../../services/libraryService';
-import { extractFramesFromVideo } from '../../../shared/utils/video-utils';
+import {
+    extractFramesFromVideo,
+    analyzeVideoSignalsOnServer,
+    VideoSignalAnalysis,
+} from '../../../shared/utils/video-utils';
 import { fetchTranscript } from '../../../shared/utils/youtube-utils';
 import { imageGenRateLimiter } from '../../../core/infrastructure/rate-limiting';
 import { toast } from 'react-toastify';
@@ -36,6 +40,7 @@ const DEFAULT_OPTIONS: ClipGenerationOptions = {
     platforms: ['youtube_shorts', 'tiktok', 'instagram_reels'],
     include_captions: true,
     include_transitions: true,
+    crop_mode: 'auto_track',
     virality_threshold: 65,
     overlap_prevention: true,
     progress_bar: true,
@@ -61,6 +66,7 @@ export async function repurposeVideo(
         height: number;
         frames: string[];
         fileSize?: number;
+        signals?: VideoSignalAnalysis | null;
     }
 ): Promise<RepurposeResult> {
     const jobStartTime = Date.now();
@@ -73,20 +79,35 @@ export async function repurposeVideo(
         const metadata = preloaded
             ? { duration: preloaded.duration, width: preloaded.width, height: preloaded.height }
             : await getVideoMetadata(videoFile);
-        
-        // Step 2: Extract 8-14 evenly spaced frames for fast single-pass AI analysis
-        onProgress?.(12, 100, 'Extracting preview frames...');
+
+        // Step 2: Run deterministic signal pass (scene cuts + audio peaks + silences + storyboard)
+        let signals: VideoSignalAnalysis | null = preloaded?.signals || null;
         const targetFrames = Math.min(14, Math.max(6, Math.ceil(metadata.duration / 10)));
+        if (!signals) {
+            onProgress?.(10, 100, 'Scanning scene cuts & audio peaks...');
+            const cachedUploadId = getCachedServerUploadId(videoFile);
+            signals = await analyzeVideoSignalsOnServer({
+                uploadId: cachedUploadId,
+                sourceFile: cachedUploadId ? null : videoFile,
+                maxFrames: targetFrames,
+                mode: 'full',
+                buildContactSheet: true,
+            });
+        }
+
+        onProgress?.(16, 100, 'Extracting preview frames...');
         const frames =
-            preloaded && Array.isArray(preloaded.frames) && preloaded.frames.length > 0
-                ? preloaded.frames
-                : await extractFramesFromVideo(
-                      videoUrl,
-                      0,
-                      metadata.duration,
-                      targetFrames,
-                      videoFile
-                  );
+            signals?.frames && signals.frames.length > 0
+                ? signals.frames
+                : preloaded && Array.isArray(preloaded.frames) && preloaded.frames.length > 0
+                  ? preloaded.frames
+                  : await extractFramesFromVideo(
+                        videoUrl,
+                        0,
+                        metadata.duration,
+                        targetFrames,
+                        videoFile
+                    );
         onProgress?.(20, 100, 'AI detecting top viral moments...');
         
         // Step 3: Fetch transcript if not provided and URL is YouTube
@@ -121,7 +142,7 @@ export async function repurposeVideo(
             metadata: repurposeMetadata,
         };
         
-        // Step 5: Run ML analysis to find viral moments
+        // Step 5: Run signal-first ML analysis to find viral moments
         onProgress?.(22, 100, 'AI detecting top viral moments...');
         toast.info('Identifying viral moments...');
         const mlAnalysis = await analyzeVideoForViralMoments(
@@ -131,7 +152,8 @@ export async function repurposeVideo(
             videoTranscript,
             frames,
             repurposedVideo.id,
-            originalTitle
+            originalTitle,
+            signals
         );
         onProgress?.(30, 100, 'Uploading video (0%)...');
         
@@ -294,7 +316,7 @@ export async function recutViralClip(
         includeCaptions: options.include_captions,
         captionStyle: options.caption_style || 'hormozi',
         captionPosition: options.caption_position || 'bottom',
-        cropMode: options.crop_mode === 'auto_track' ? 'center' : options.crop_mode || 'center',
+        cropMode: options.crop_mode || 'auto_track',
     });
 
     let thumbnailUrl = '';
@@ -368,7 +390,7 @@ async function generateClipFromMoment(
             includeCaptions: options.include_captions,
             captionStyle: options.caption_style || 'hormozi',
             captionPosition: options.caption_position || 'bottom',
-            cropMode: options.crop_mode === 'auto_track' ? 'center' : options.crop_mode || 'center',
+            cropMode: options.crop_mode || 'auto_track',
             onUploadProgress,
         }
     );
@@ -552,6 +574,7 @@ export async function submitBackgroundRepurposeJob(
         height: number;
         frames: string[];
         fileSize?: number;
+        signals?: VideoSignalAnalysis | null;
     }
 ): Promise<BackgroundJobSubmission> {
     const token = getAuthToken();
@@ -561,20 +584,41 @@ export async function submitBackgroundRepurposeJob(
 
     const finalOptions = { ...DEFAULT_OPTIONS, ...options };
 
-    // 1. Metadata & preview frames
+    // 1. Metadata + upload once (instant 100% if already imported via YouTube URL!)
     onProgress?.(5, 100, 'Reading video metadata...');
     const metadata = preloaded
         ? { duration: preloaded.duration, width: preloaded.width, height: preloaded.height }
         : await getVideoMetadata(videoFile);
 
-    onProgress?.(12, 100, 'Extracting preview frames...');
-    const targetFrames = Math.min(14, Math.max(6, Math.ceil(metadata.duration / 10)));
-    const frames =
-        preloaded && Array.isArray(preloaded.frames) && preloaded.frames.length > 0
-            ? preloaded.frames
-            : await extractFramesFromVideo(videoUrl, 0, metadata.duration, targetFrames, videoFile);
+    onProgress?.(10, 100, 'Uploading video to server (0%)...');
+    const uploadId = await ensureServerVideoUpload(videoFile, (pct) => {
+        onProgress?.(10 + Math.round(pct * 0.25), 100, `Uploading video (${pct}%)...`);
+    });
+    if (!uploadId) {
+        throw new Error('Could not upload video to server for background processing.');
+    }
 
-    // 2. YouTube transcript if applicable
+    // 2. Deterministic signal pass (scene cuts, 1s audio RMS peaks, silence pauses, storyboard sheet)
+    const targetFrames = Math.min(14, Math.max(6, Math.ceil(metadata.duration / 10)));
+    let signals: VideoSignalAnalysis | null = preloaded?.signals || null;
+    if (!signals) {
+        onProgress?.(38, 100, 'Scanning scene cuts, audio peaks & sharp frames...');
+        signals = await analyzeVideoSignalsOnServer({
+            uploadId,
+            maxFrames: targetFrames,
+            mode: 'full',
+            buildContactSheet: true,
+        });
+    }
+
+    const frames =
+        signals?.frames && signals.frames.length > 0
+            ? signals.frames
+            : preloaded && Array.isArray(preloaded.frames) && preloaded.frames.length > 0
+              ? preloaded.frames
+              : await extractFramesFromVideo(videoUrl, 0, metadata.duration, targetFrames, videoFile);
+
+    // 3. YouTube transcript if applicable
     let videoTranscript: string | null = null;
     if (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be')) {
         try {
@@ -584,16 +628,17 @@ export async function submitBackgroundRepurposeJob(
         }
     }
 
-    // 3. AI viral moment detection + human titles & hashtags
-    onProgress?.(22, 100, 'AI finding top viral moments & writing titles...');
+    // 4. Signal-first AI viral moment detection + human titles & hashtags
+    onProgress?.(48, 100, 'AI finding top viral moments & writing titles...');
     const mlAnalysis = await analyzeVideoForViralMoments(
         ai,
         videoUrl,
-        metadata.duration,
+        signals?.duration || metadata.duration,
         videoTranscript,
         frames,
         `repurpose_${Date.now()}_${userId}`,
-        originalTitle
+        originalTitle,
+        signals
     );
 
     const filteredMoments = mlAnalysis.viral_moments
@@ -664,16 +709,7 @@ export async function submitBackgroundRepurposeJob(
         }
     }
 
-    // 4. Upload video to server once (instant 100% if already imported via YouTube URL!)
-    onProgress?.(35, 100, 'Uploading video to server (0%)...');
-    const uploadId = await ensureServerVideoUpload(videoFile, (pct) => {
-        onProgress?.(35 + Math.round(pct * 0.25), 100, `Uploading video (${pct}%)...`);
-    });
-    if (!uploadId) {
-        throw new Error('Could not upload video to server for background processing.');
-    }
-
-    // 5. Submit background job to server queue
+    // 5. Submit background job to server queue (uploadId already cached from Step 1!)
     onProgress?.(62, 100, 'Adding video to 1080p HD encoding queue...');
     const res = await fetch(`${API_BASE}/api/repurpose/jobs`, {
         method: 'POST',
@@ -688,7 +724,7 @@ export async function submitBackgroundRepurposeJob(
             includeCaptions: Boolean(finalOptions.include_captions),
             captionStyle: finalOptions.caption_style || 'hormozi',
             captionPosition: finalOptions.caption_position || 'bottom',
-            cropMode: finalOptions.crop_mode || 'center',
+            cropMode: finalOptions.crop_mode || 'auto_track',
             includeTransitions: finalOptions.include_transitions !== false,
             notifyByEmail,
             polish: {

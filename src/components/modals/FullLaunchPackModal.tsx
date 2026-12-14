@@ -624,16 +624,42 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
             const upJson = await uploadRes.json();
             uploadId = upJson.uploadId;
         } else if (looksLikeYouTubeUrl) {
-            setStageText('Importing YouTube video & extracting extra frames for viral clips...');
-            const imp = await apiRequest<any>('/api/video/import-url', {
+            setStageText('Importing YouTube video (3%)...');
+            const impInit = await apiRequest<any>('/api/video/import-url', {
                 method: 'POST',
-                body: JSON.stringify({ url: videoInput.trim() }),
+                body: JSON.stringify({ url: videoInput.trim(), async: true }),
             });
+            let imp = impInit;
+            if (impInit?.importJobId) {
+                const startTs = Date.now();
+                while (Date.now() - startTs < 11 * 60 * 1000) {
+                    await new Promise((r) => setTimeout(r, 650));
+                    const st = await apiRequest<any>(
+                        `/api/video/import-url/status/${encodeURIComponent(impInit.importJobId)}`
+                    );
+                    if (st?.stage) {
+                        setStageText(`${st.stage} (${Math.round(st.progress || 0)}%)`);
+                    }
+                    if (st?.status === 'completed' && st.result) {
+                        imp = st.result;
+                        break;
+                    }
+                    if (st?.status === 'failed') {
+                        throw new Error(st?.error || 'Could not import YouTube video.');
+                    }
+                }
+            }
             uploadId = imp.uploadId;
             duration = Number(imp.duration || 120);
-            if (Array.isArray(imp.frames)) {
-                imp.frames.slice(0, 4).forEach((f: any, idx: number) => {
-                    const dataUrl = f?.dataUrl || '';
+            const preferredFrames =
+                Array.isArray(imp?.signals?.thumbnailCandidates) && imp.signals.thumbnailCandidates.length > 0
+                    ? imp.signals.thumbnailCandidates
+                    : Array.isArray(imp?.frames)
+                      ? imp.frames
+                      : [];
+            if (preferredFrames.length > 0) {
+                preferredFrames.slice(0, 4).forEach((f: any, idx: number) => {
+                    const dataUrl = typeof f === 'string' ? f : f?.url || f?.dataUrl || '';
                     if (dataUrl.startsWith('data:image/')) {
                         serverFrames.push({
                             id: `yt_frame_${idx}_${Date.now()}`,
@@ -692,7 +718,7 @@ export const FullLaunchPackModal: FC<FullLaunchPackModalProps> = ({
                 includeCaptions: true,
                 captionStyle: 'hormozi',
                 captionPosition: 'bottom',
-                cropMode: 'center',
+                cropMode: 'auto_track',
                 includeTransitions: true,
                 notifyByEmail: true,
             }),

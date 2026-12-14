@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { execFile, execFileSync } from 'child_process';
+import { execFile, execFileSync, spawn } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -38,6 +38,14 @@ import { generateWithOpenRouter } from './openrouter.js';
 import { getLiveTrendRadar, resolvePinterestPinImage } from './trendRadar.js';
 import { generateWithFal, generateTextWithFal, hasFalKey, isFalModel, isFalUpscaleModel, transcribeAudioWithFal } from './fal.js';
 import { scoreRetouchCandidates } from './retouchMetrics.js';
+import {
+    analyzeVideoSignals,
+    extractSmartPosterFrame,
+    planShotAwareFaceFraming,
+    buildSmartReframeFilterParts,
+    computeExactCropX,
+    detectSplitPodcastCenters,
+} from './videoSignals.js';
 import {
     sendWelcomeEmail,
     sendOnboardingDay2Email,
@@ -2354,140 +2362,154 @@ async function probeVideoDimensions(inputPath) {
     }
 }
 
-// Samples frames through Gemini vision to find the main speaker's horizontal position per frame,
-// used to pan the crop window so the active speaker stays centered on vertical reframes.
-async function detectSubjectCenters({ inputPath, start, duration }) {
-    const openrouterKey = process.env.OPENROUTER_API_KEY;
-    if (!openrouterKey) return null;
+function parseFaceLocationsJson(rawText, sampleCount) {
+    if (!rawText) return null;
+    const cleaned = String(rawText).replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
 
-    const sampleCount = Math.max(6, Math.min(18, Math.round(duration / 2) || 8));
-    const frameDir = fs.mkdtempSync(path.join(VIDEO_TMP_DIR, 'track_'));
+    // 1. Standard JSON object parse
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+        try {
+            const parsed = JSON.parse(jsonMatch[0]);
+            if (Array.isArray(parsed?.frames) && parsed.frames.length > 0) {
+                return parsed.frames.slice(0, sampleCount).map((entry) => {
+                    const faces = Array.isArray(entry?.faces)
+                        ? entry.faces.map(Number).filter((n) => Number.isFinite(n) && n >= 0 && n <= 1)
+                        : [];
+                    const sp = Number(entry?.speaker);
+                    const speaker = Number.isFinite(sp)
+                        ? Math.max(0, Math.min(1, sp))
+                        : faces.length > 0
+                          ? faces[Math.floor(faces.length / 2)]
+                          : 0.5;
+                    return { faces, speaker };
+                });
+            }
+            if (Array.isArray(parsed?.centers) && parsed.centers.length > 0) {
+                return parsed.centers.slice(0, sampleCount).map((v) => {
+                    const c = Math.max(0, Math.min(1, Number(v) || 0.5));
+                    return { faces: [c], speaker: c };
+                });
+            }
+        } catch {
+            // Fall through to partial-JSON recovery below
+        }
+    }
 
-    try {
-        await execFileAsync('ffmpeg', [
-            '-y',
-            '-ss', start.toFixed(3),
-            '-i', inputPath,
-            '-t', duration.toFixed(3),
-            '-vf', `fps=${(sampleCount / Math.max(1, duration)).toFixed(4)},scale=360:-2`,
-            '-frames:v', String(sampleCount),
-            '-q:v', '5',
-            path.join(frameDir, 'f_%03d.jpg'),
-        ], { timeout: 90000, maxBuffer: 5 * 1024 * 1024 });
+    // 2. Partial-JSON recovery if a vision model truncated the tail of the array
+    const salvaged = [];
+    const itemRe = /\{\s*"faces"\s*:\s*\[([^\]]*)\]\s*,\s*"speaker"\s*:\s*([\d.]+)\s*\}/g;
+    let m;
+    while ((m = itemRe.exec(cleaned)) !== null && salvaged.length < sampleCount) {
+        const faces = m[1]
+            .split(',')
+            .map((s) => Number(s.trim()))
+            .filter((n) => Number.isFinite(n) && n >= 0 && n <= 1);
+        const sp = Number(m[2]);
+        const speaker = Number.isFinite(sp)
+            ? Math.max(0, Math.min(1, sp))
+            : faces.length > 0
+              ? faces[Math.floor(faces.length / 2)]
+              : 0.5;
+        salvaged.push({ faces, speaker });
+    }
+    if (salvaged.length >= Math.max(2, Math.ceil(sampleCount * 0.5))) {
+        return salvaged;
+    }
 
-        const files = fs.readdirSync(frameDir)
-            .filter((f) => f.startsWith('f_') && f.endsWith('.jpg'))
-            .sort();
-        if (files.length === 0) return null;
+    return null;
+}
 
-        const batchSize = 6;
-        const centers = [];
-        for (let i = 0; i < files.length; i += batchSize) {
-            const batch = files.slice(i, i + batchSize);
-            const content = [];
-            batch.forEach((file, bi) => {
-                content.push({ type: 'text', text: `Frame ${i + bi + 1}:` });
-                content.push({
-                    type: 'image_url',
-                    image_url: {
-                        url: `data:image/jpeg;base64,${fs.readFileSync(path.join(frameDir, file)).toString('base64')}`,
+// Locates ALL visible human faces + active speaker horizontal positions (0.0 left -> 1.0 right)
+// across a single labeled contact sheet (#1..#N) using FAL vision (Gemini -> GPT-4o-mini retry),
+// with OpenRouter fallback and partial-JSON recovery.
+async function locateFacesInContactSheet(sheet, sampleCount) {
+    if (!sheet?.base64 || !sampleCount) return null;
+
+    const prompt =
+        `The image above is a ${sheet.cols}x${sheet.rows} grid of ${sampleCount} numbered video frames (#1 through #${sampleCount}, left-to-right, top-to-bottom). ` +
+        `Each tile preserves the full original horizontal width from 0.0 (left edge of that tile) to 1.0 (right edge of that tile).\n` +
+        `For EACH tile #1 to #${sampleCount} in exact order, find EVERY visible human face/person inside that tile:\n` +
+        `- "faces": array of horizontal center coordinates (0.0 to 1.0 within that tile) for every clearly visible person's face, sorted left-to-right (use [] if no person is visible).\n` +
+        `- "speaker": horizontal center coordinate (0.0 to 1.0 within that tile) of the primary/active speaker (or 0.5 if no person is visible).\n` +
+        `Be accurate to the actual horizontal position of each face inside its tile — do NOT default to 0.5 when a person is on the left (~0.2-0.35) or right (~0.65-0.8).\n` +
+        `Return ONLY compact valid JSON with exactly ${sampleCount} entries:\n` +
+        `{"frames":[{"faces":[0.24,0.76],"speaker":0.24}]}`;
+
+    // 1. Prefer FAL vision router (Gemini 3.5 Flash first, then fast non-reasoning GPT-4o-mini retry if needed)
+    if (hasFalKey()) {
+        const falModels = ['google/gemini-3.5-flash', 'openai/gpt-4o-mini'];
+        for (const modelSlug of falModels) {
+            try {
+                const falRes = await generateTextWithFal({
+                    model: modelSlug,
+                    contents: {
+                        parts: [
+                            { inlineData: { data: sheet.base64, mimeType: sheet.mimeType || 'image/jpeg' } },
+                            { text: prompt },
+                        ],
+                    },
+                    config: {
+                        responseMimeType: 'application/json',
+                        temperature: 0.1,
+                        maxOutputTokens: 4096,
                     },
                 });
-            });
-            content.push({
-                type: 'text',
-                text: `Frames above are evenly spaced stills from a video, in order. For each frame, locate the main on-screen person (speaker or subject). Return ONLY JSON {"centers":[c1,c2,...]} with exactly ${batch.length} numbers where each number is the horizontal center of the main person's face from 0.0 (left edge) to 1.0 (right edge), or 0.5 if no person is visible. No commentary.`,
-            });
+                const parsed = parseFaceLocationsJson(falRes?.text || '', sampleCount);
+                if (parsed && parsed.length > 0) {
+                    return parsed;
+                }
+                console.warn(
+                    `[SmartFrame] FAL vision (${modelSlug}) returned unparseable output (${String(falRes?.text || '').slice(0, 120)}), trying next model...`
+                );
+            } catch (falErr) {
+                console.warn(`[SmartFrame] FAL vision (${modelSlug}) failed:`, falErr?.message || falErr);
+            }
+        }
+    }
 
+    // 2. Fallback to direct OpenRouter if FAL was unavailable
+    if (process.env.OPENROUTER_API_KEY) {
+        try {
             const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
                 method: 'POST',
                 headers: {
-                    Authorization: `Bearer ${openrouterKey}`,
+                    Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
                     'Content-Type': 'application/json',
                     'HTTP-Referer': 'https://revo3.ai',
-                    'X-Title': 'Revo3.ai Speaker Tracking',
+                    'X-Title': 'Revo3.ai Smart Face Framing',
                 },
                 body: JSON.stringify({
-                    model: 'google/gemini-3.5-flash',
+                    model: process.env.OPENROUTER_TEXT_MODEL || 'google/gemini-3.5-flash',
                     temperature: 0.1,
-                    max_tokens: 1500,
-                    reasoning: { effort: 'low' },
-                    messages: [{ role: 'user', content }],
+                    max_tokens: 3000,
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [
+                                {
+                                    type: 'image_url',
+                                    image_url: { url: `data:${sheet.mimeType || 'image/jpeg'};base64,${sheet.base64}` },
+                                },
+                                { type: 'text', text: prompt },
+                            ],
+                        },
+                    ],
                 }),
             });
-            if (!resp.ok) {
-                console.warn(`Speaker tracking vision call failed (${resp.status})`);
-                continue;
+            if (resp.ok) {
+                const data = await resp.json();
+                const parsed = parseFaceLocationsJson(data?.choices?.[0]?.message?.content || '', sampleCount);
+                if (parsed && parsed.length > 0) return parsed;
+            } else {
+                console.warn(`[SmartFrame] OpenRouter vision fallback returned ${resp.status}`);
             }
-
-            const data = await resp.json();
-            const raw = String(data?.choices?.[0]?.message?.content || '');
-            const jsonMatch = raw.match(/\{[\s\S]*\}/);
-            if (!jsonMatch) {
-                console.warn(`Speaker tracking returned no JSON centers (finish: ${data?.choices?.[0]?.finish_reason}, content: ${raw.slice(0, 140)})`);
-                continue;
-            }
-            try {
-                const parsed = JSON.parse(jsonMatch[0]);
-                const arr = Array.isArray(parsed?.centers) ? parsed.centers : [];
-                for (const v of arr) {
-                    const n = Number(v);
-                    if (Number.isFinite(n)) centers.push(Math.max(0, Math.min(1, n)));
-                }
-            } catch {
-                // skip unparseable batch
-            }
-            while (centers.length < Math.min(files.length, i + batch.length)) {
-                centers.push(centers.length ? centers[centers.length - 1] : 0.5);
-            }
-        }
-
-        if (centers.length === 0) return null;
-        return {
-            centers: centers.slice(0, files.length),
-            interval: duration / Math.max(1, files.length),
-        };
-    } catch (err) {
-        console.warn('Speaker tracking skipped:', err?.message || err);
-        return null;
-    } finally {
-        try {
-            fs.rmSync(frameDir, { recursive: true, force: true });
-        } catch {
-            // ignore
+        } catch (orErr) {
+            console.warn('[SmartFrame] OpenRouter vision fallback failed:', orErr?.message || orErr);
         }
     }
-}
 
-// Builds the crop x(t) expression: smoothed, slew-limited piecewise-linear pan across the source frame.
-function buildPanCropExpression(centers, interval, panRange, duration) {
-    const smoothed = [];
-    let prev = Number.isFinite(centers[0]) ? centers[0] : 0.5;
-    for (const c of centers) {
-        prev += (c - prev) * 0.5;
-        smoothed.push(prev);
-    }
-    const maxStep = 0.1;
-    for (let i = 1; i < smoothed.length; i++) {
-        const delta = smoothed[i] - smoothed[i - 1];
-        if (Math.abs(delta) > maxStep) smoothed[i] = smoothed[i - 1] + Math.sign(delta) * maxStep;
-    }
-
-    const xs = smoothed.map((v) => Math.round(Math.max(0, Math.min(panRange, v * panRange))));
-    const times = xs.map((_, i) => Math.min(duration, (i + 0.5) * interval));
-
-    let expr = String(xs[xs.length - 1]);
-    for (let i = xs.length - 1; i >= 1; i--) {
-        const x0 = xs[i - 1];
-        const x1 = xs[i];
-        const t0 = times[i - 1].toFixed(2);
-        const t1 = times[i].toFixed(2);
-        const dt = Math.max(0.1, times[i] - times[i - 1]).toFixed(2);
-        const segment = `${x0}+(${x1 - x0})*(t-${t0})/${dt}`;
-        expr = `if(lt(t,${t1}),${segment},${expr})`;
-    }
-    expr = `if(lt(t,${times[0].toFixed(2)}),${xs[0]},${expr})`;
-    return `max(0,min(${panRange},${expr}))`;
+    return null;
 }
 
 function buildDynamicZoomFilter(outputWidth, outputHeight, duration) {
@@ -2611,24 +2633,41 @@ async function buildClipVideoFilterGraph({
 
     const chainTail = [...polishFilters, ...postFilters].join(',');
     const tail = chainTail ? `,${chainTail}` : '';
-    const normalizedCrop = String(cropMode || 'center').toLowerCase();
+    // Keep full headroom & edges on split-screen / blur-fit layouts (avoid zoom cropping faces or edges)
+    const noZoomTail = postFilters.length > 0 ? `,${postFilters.join(',')}` : '';
+    const normalizedCrop = String(cropMode || 'auto_track').toLowerCase();
+    console.log(
+        `[ClipFrame] cropMode=${normalizedCrop} size=${outputWidth}x${outputHeight} start=${start.toFixed(1)}s dur=${duration.toFixed(1)}s`
+    );
     const filterParts = [];
     const hasLogo = Boolean(logoPath && fs.existsSync(logoPath));
     const wantBar = Boolean(progressBar);
     const finalLabel = hasLogo || wantBar ? '[vbase]' : '[v]';
 
     if (normalizedCrop === 'split_podcast' && outputHeight > outputWidth) {
-        // 2-Speaker Podcast Split-Screen: stack Left Speaker on top & Right Speaker on bottom with crisp seam divider
+        // 2-Speaker Podcast Split-Screen (Full Vertical Headroom + Local Neural Face Centering):
+        // Uses offline UltraFace ONNX (~90ms) to locate the real left & right faces before horizontal crop.
         const halfH = Math.floor(outputHeight / 2);
+        const dims = await probeVideoDimensions(inputPath);
+        const halfScaledW = dims
+            ? Math.max(outputWidth, Math.round((dims.width * halfH) / dims.height / 2) * 2)
+            : Math.max(outputWidth, Math.round((16 * halfH) / 9 / 2) * 2);
+        const { leftFaceX, rightFaceX } = await detectSplitPodcastCenters(
+            inputPath,
+            start,
+            duration,
+            VIDEO_TMP_DIR
+        );
+        const topX = computeExactCropX(leftFaceX, halfScaledW, outputWidth);
+        const botX = computeExactCropX(rightFaceX, halfScaledW, outputWidth);
+        console.log(
+            `[SplitPodcast] leftFaceX=${leftFaceX.toFixed(2)} (topX=${topX}px), rightFaceX=${rightFaceX.toFixed(2)} (botX=${botX}px)`
+        );
         filterParts.push(`[0:v]split=2[left_raw][right_raw]`);
+        filterParts.push(`[left_raw]scale=${halfScaledW}:${halfH}:flags=lanczos,crop=${outputWidth}:${halfH}:${topX}:0[top_v]`);
+        filterParts.push(`[right_raw]scale=${halfScaledW}:${halfH}:flags=lanczos,crop=${outputWidth}:${halfH}:${botX}:0[bot_v]`);
         filterParts.push(
-            `[left_raw]crop=iw/2:ih:0:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[top_v]`
-        );
-        filterParts.push(
-            `[right_raw]crop=iw/2:ih:iw/2:0,scale=${outputWidth}:${halfH}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${halfH}[bot_v]`
-        );
-        filterParts.push(
-            `[top_v][bot_v]vstack=inputs=2,drawbox=x=0:y=${halfH - 2}:w=${outputWidth}:h=4:color=black@0.85:t=fill${tail}${finalLabel}`
+            `[top_v][bot_v]vstack=inputs=2,drawbox=x=0:y=${halfH - 2}:w=${outputWidth}:h=4:color=black@0.85:t=fill${noZoomTail}${finalLabel}`
         );
     } else if (normalizedCrop === 'blur_fit' && outputHeight > outputWidth) {
         // Cinematic Full-Frame Blur Fit: full uncropped 16:9 frame centered over a silky blurred vertical backdrop
@@ -2639,28 +2678,48 @@ async function buildClipVideoFilterGraph({
         filterParts.push(
             `[fg_raw]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:flags=lanczos[fg_v]`
         );
-        filterParts.push(`[bg_v][fg_v]overlay=(W-w)/2:(H-h)/2${tail}${finalLabel}`);
+        filterParts.push(`[bg_v][fg_v]overlay=(W-w)/2:(H-h)/2${noZoomTail}${finalLabel}`);
     } else if (normalizedCrop === 'auto_track' && outputHeight > outputWidth) {
-        // AI speaker tracking: scale tall enough to pan horizontally, follow the main speaker's face.
+        // Shot-aware Smart Face Framing:
+        // - Single speaker / tight group -> exact centered 9:16 crop that snaps instantly on scene cuts
+        // - 2 people side-by-side too wide for 9:16 -> automatic top/bottom face-centered split (neither face cut off!)
+        // - 3+ people wide group shot -> automatic full-frame blur-fit so everyone stays visible
         const dims = await probeVideoDimensions(inputPath);
         if (dims) {
-            const scaledW = Math.max(outputWidth + 2, Math.round((dims.width * outputHeight) / dims.height / 2) * 2);
-            const panRange = Math.max(0, scaledW - outputWidth);
-            let panExpr = String(Math.round(panRange / 2));
-            if (panRange > 2) {
-                const track = await detectSubjectCenters({ inputPath, start, duration });
-                if (track && track.centers.length > 0) {
-                    panExpr = buildPanCropExpression(track.centers, track.interval, panRange, duration);
-                    console.log(`[AutoTrack] ${track.centers.length} speaker samples, pan range ${panRange}px`);
-                } else {
-                    console.warn('[AutoTrack] speaker detection unavailable; using static center crop');
-                }
+            try {
+                const plan = await planShotAwareFaceFraming({
+                    inputPath,
+                    start,
+                    duration,
+                    dims,
+                    outputWidth,
+                    outputHeight,
+                    tmpDir: VIDEO_TMP_DIR,
+                    visionLocateFn: locateFacesInContactSheet,
+                });
+                const summary = (plan.shotsPlan || [])
+                    .map((s) => `${s.mode}(${s.start.toFixed(1)}-${s.end.toFixed(1)}s)`)
+                    .join(', ');
+                console.log(
+                    `[SmartFrame] detector=${plan.detector}, ${plan.shotsPlan.length} shot(s), ${plan.sampleCount} sample(s), panRange=${plan.panRange}px -> ${summary}`
+                );
+                const smartParts = buildSmartReframeFilterParts({
+                    plan,
+                    dims,
+                    outputWidth,
+                    outputHeight,
+                    tail: plan.hasMultiFaceLayout ? noZoomTail : tail,
+                    finalLabel,
+                });
+                filterParts.push(...smartParts);
+            } catch (trackErr) {
+                console.warn('[SmartFrame] failed, falling back to center crop:', trackErr?.message || trackErr);
+                filterParts.push(
+                    `[0:v]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight}${tail}${finalLabel}`
+                );
             }
-            filterParts.push(
-                `[0:v]scale=${scaledW}:${outputHeight}:flags=lanczos,crop=${outputWidth}:${outputHeight}:x='${panExpr}':y=0${tail}${finalLabel}`
-            );
         } else {
-            console.warn('[AutoTrack] could not probe source dimensions; using center crop');
+            console.warn('[SmartFrame] could not probe source dimensions; using center crop');
             filterParts.push(
                 `[0:v]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${outputWidth}:${outputHeight}${tail}${finalLabel}`
             );
@@ -2906,35 +2965,163 @@ app.post('/api/video/transcode-preview', requireAuth, (req, res) => {
     req.pipe(writeStream);
 });
 
-app.post('/api/video/import-url', requireAuth, async (req, res) => {
-    cleanupOldTempVideos();
-    ensureVideoTmpDir();
+// In-memory store for live YouTube import progress (auto-pruned after 30 min)
+const youtubeImportJobs = new Map();
+const YT_IMPORT_JOB_TTL_MS = 30 * 60 * 1000;
 
-    const rawUrl = String(req.body?.url || '').trim();
-    if (!rawUrl) {
-        return res.status(400).json({ error: 'Please enter a YouTube URL' });
+function cleanupOldYoutubeImportJobs() {
+    const now = Date.now();
+    for (const [id, job] of youtubeImportJobs.entries()) {
+        if (now - (job.updatedAt || 0) > YT_IMPORT_JOB_TTL_MS) {
+            youtubeImportJobs.delete(id);
+        }
     }
+}
 
-    let parsedUrl;
-    try {
-        parsedUrl = new URL(rawUrl);
-    } catch {
-        return res.status(400).json({ error: 'Invalid URL format' });
-    }
-
-    const host = parsedUrl.hostname.toLowerCase();
-    const isYouTube =
-        host === 'youtu.be' ||
-        host === 'youtube.com' ||
-        host === 'www.youtube.com' ||
-        host === 'm.youtube.com';
-
-    if (!['http:', 'https:'].includes(parsedUrl.protocol) || !isYouTube) {
-        return res.status(400).json({
-            error: 'Please paste a valid YouTube link (youtube.com or youtu.be)',
+function runYtdlpWithProgress(ytArgs, ytPath, onProgress) {
+    return new Promise((resolve, reject) => {
+        const child = spawn('yt-dlp', ytArgs, {
+            env: {
+                ...process.env,
+                PATH: ytPath,
+                PYTHONUNBUFFERED: '1',
+            },
+            windowsHide: true,
         });
-    }
 
+        let title = '';
+        let stderrBuf = '';
+        let stdoutTail = '';
+        let stderrTail = '';
+        let streamIndex = 0; // 0 = connecting, 1 = video stream, 2 = audio stream
+        let lastRawPct = 0;
+        let settled = false;
+
+        const timeoutId = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                try {
+                    child.kill('SIGKILL');
+                } catch {
+                    // ignore
+                }
+                reject(new Error('YouTube download timed out after 10 minutes.'));
+            }
+        }, 600000);
+
+        const handleLine = (rawLine) => {
+            const line = String(rawLine || '').trim();
+            if (!line) return;
+
+            if (line.startsWith('REVO_TITLE:')) {
+                const parsedTitle = line.slice('REVO_TITLE:'.length).trim();
+                if (parsedTitle) title = parsedTitle;
+                return;
+            }
+
+            if (line.startsWith('[youtube]') || line.startsWith('[info]')) {
+                onProgress?.({ progress: 6, stage: 'Fetching video info from YouTube...' });
+                return;
+            }
+
+            if (line.startsWith('[download] Destination:')) {
+                streamIndex++;
+                lastRawPct = 0;
+                onProgress?.({
+                    progress: streamIndex === 1 ? 8 : 73,
+                    stage: streamIndex === 1 ? 'Downloading video (0%)...' : 'Downloading audio (0%)...',
+                });
+                return;
+            }
+
+            if (line.startsWith('[Merger]') || line.includes('Merging formats')) {
+                onProgress?.({ progress: 83, stage: 'Merging video & audio...', speed: '', eta: '' });
+                return;
+            }
+
+            // Custom template: REVO_PROG| 42.3%| 8.42MiB/s|00:08  OR standard [download] 42.3% ...
+            let pct = null;
+            let speed = '';
+            let eta = '';
+            if (line.startsWith('REVO_PROG|')) {
+                const parts = line.split('|');
+                const pMatch = String(parts[1] || '').match(/([\d.]+)%/);
+                if (pMatch) pct = Math.max(0, Math.min(100, Number(pMatch[1])));
+                speed = String(parts[2] || '').replace(/NA|Unknown/gi, '').trim();
+                eta = String(parts[3] || '').replace(/NA|Unknown/gi, '').trim();
+            } else {
+                const dlMatch = line.match(/\[download\]\s+([\d.]+)%/);
+                if (dlMatch) {
+                    pct = Math.max(0, Math.min(100, Number(dlMatch[1])));
+                    const spdMatch = line.match(/at\s+([^\s]+)\s+/);
+                    const etaMatch = line.match(/ETA\s+([^\s]+)/);
+                    if (spdMatch && !/Unknown/i.test(spdMatch[1])) speed = spdMatch[1];
+                    if (etaMatch && !/Unknown/i.test(etaMatch[1])) eta = etaMatch[1];
+                }
+            }
+
+            if (pct !== null && Number.isFinite(pct)) {
+                if (streamIndex === 0) streamIndex = 1;
+                if (streamIndex === 1 && lastRawPct >= 90 && pct < 25) {
+                    streamIndex = 2;
+                }
+                lastRawPct = pct;
+
+                // Map stream 1 (video) -> 8..72%, stream 2 (audio) -> 73..81%
+                const mapped =
+                    streamIndex <= 1
+                        ? Math.round(8 + (pct / 100) * 64)
+                        : Math.round(73 + (pct / 100) * 8);
+                const label = streamIndex <= 1 ? 'Downloading video' : 'Downloading audio';
+                const extra = [speed, eta ? `ETA ${eta}` : ''].filter(Boolean).join(' · ');
+                onProgress?.({
+                    progress: Math.min(81, Math.max(8, mapped)),
+                    stage: `${label} (${Math.round(pct)}%)${extra ? ` · ${extra}` : ''}`,
+                    speed,
+                    eta,
+                });
+            }
+        };
+
+        const feedChunk = (chunk, isErr) => {
+            const text = chunk.toString('utf8');
+            if (isErr) stderrBuf = (stderrBuf + text).slice(-16000);
+            const combined = (isErr ? stderrTail : stdoutTail) + text;
+            const parts = combined.split(/\r\n|\n|\r/);
+            const remainder = parts.pop() || '';
+            if (isErr) stderrTail = remainder;
+            else stdoutTail = remainder;
+            for (const line of parts) handleLine(line);
+        };
+
+        child.stdout.on('data', (c) => feedChunk(c, false));
+        child.stderr.on('data', (c) => feedChunk(c, true));
+
+        child.on('error', (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeoutId);
+            reject(err);
+        });
+
+        child.on('close', (code) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeoutId);
+            if (stdoutTail) handleLine(stdoutTail);
+            if (stderrTail) handleLine(stderrTail);
+            if (code === 0) {
+                resolve({ title: title || 'YouTube Video' });
+            } else {
+                const err = new Error(stderrBuf.trim() || `yt-dlp exited with code ${code}`);
+                err.stderr = stderrBuf;
+                reject(err);
+            }
+        });
+    });
+}
+
+async function executeYoutubeImport({ parsedUrl, onProgress }) {
     const uploadId = crypto.randomUUID();
     const filePath = path.join(VIDEO_TMP_DIR, `${uploadId}.mp4`);
     const frameFiles = [];
@@ -2967,6 +3154,8 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
     };
 
     try {
+        onProgress?.({ progress: 4, stage: 'Connecting to YouTube...' });
+
         // Copy cookies file per request so read-only mounts work and concurrent yt-dlp jobs never race
         const configuredCookiesPath = resolveYtdlpCookiesPath();
         if (configuredCookiesPath) {
@@ -2983,7 +3172,7 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
         const pluginDirs = String(process.env.YTDLP_PLUGIN_DIRS || '').trim();
         const potBaseUrl = String(process.env.YTDLP_POT_BASE_URL || '').trim();
 
-        // Download up to 1080p Full HD MP4 via yt-dlp (capped at 500MB)
+        // Download up to 1080p Full HD MP4 via yt-dlp (capped at 500MB) with live progress lines
         const ytArgs = [
             ...(tmpCookiesPath ? ['--cookies', tmpCookiesPath] : []),
             ...(jsRuntime ? ['--js-runtimes', jsRuntime] : []),
@@ -2992,10 +3181,14 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
             '--remote-components', 'ejs:github',
             '--no-playlist',
             '--no-warnings',
+            '--no-simulate',
+            '--progress',
+            '--newline',
+            '--progress-template', 'download:REVO_PROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
             '--max-filesize', '500M',
             '-f', 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[ext=mp4]/best',
             '--merge-output-format', 'mp4',
-            '--print', 'after_move:%(title)s',
+            '--print', 'after_move:REVO_TITLE:%(title)s',
             '-o', filePath,
             parsedUrl.toString(),
         ];
@@ -3006,18 +3199,12 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
                 ? basePath
                 : `/usr/local/bin${basePath ? `:${basePath}` : ''}`;
 
-        let ytOut;
+        let title = 'YouTube Video';
         try {
-            ({ stdout: ytOut } = await runWithVideoQueue(() =>
-                execFileAsync('yt-dlp', ytArgs, {
-                    timeout: 600000,
-                    maxBuffer: 10 * 1024 * 1024,
-                    env: {
-                        ...process.env,
-                        PATH: ytPath,
-                    },
-                })
-            ));
+            const ytRes = await runWithVideoQueue(() =>
+                runYtdlpWithProgress(ytArgs, ytPath, onProgress)
+            );
+            title = ytRes?.title || 'YouTube Video';
         } finally {
             cleanupCookies();
         }
@@ -3026,14 +3213,8 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
             throw new Error('Video could not be downloaded. It may exceed 500MB or be unavailable.');
         }
 
-        const title =
-            String(ytOut || '')
-                .split(/\r?\n/)
-                .map((s) => s.trim())
-                .filter(Boolean)
-                .pop() || 'YouTube Video';
-
         const stat = fs.statSync(filePath);
+        onProgress?.({ progress: 86, stage: 'Reading video metadata...', speed: '', eta: '' });
 
         // Probe exact duration & dimensions with ffprobe
         let duration = 60;
@@ -3057,45 +3238,67 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
             console.warn('ffprobe warning on imported YouTube video:', probeErr?.message || probeErr);
         }
 
-        // Extract 6-10 evenly spaced JPEG preview frames for AI viral moment detection
-        const frameCount = Math.min(10, Math.max(6, Math.ceil(duration / 15)));
-        const safeStart = duration > 2 ? 0.5 : 0;
-        const safeSpan = Math.max(1, duration - safeStart - 0.5);
-        const frames = [];
+        onProgress?.({ progress: 91, stage: 'Scanning scene cuts, audio peaks & sharp frames...' });
 
-        for (let i = 0; i < frameCount; i++) {
-            const ts = safeStart + (safeSpan * (i + 0.5)) / frameCount;
-            const outImg = path.join(VIDEO_TMP_DIR, `yt_frame_${uploadId}_${i}.jpg`);
-            frameFiles.push(outImg);
-            try {
-                await execFileAsync('ffmpeg', [
-                    '-y',
-                    '-ss', ts.toFixed(3),
-                    '-i', filePath,
-                    '-frames:v', '1',
-                    '-vf', "scale='min(640,iw)':-2",
-                    '-q:v', '4',
-                    outImg,
-                ], { timeout: 20000 });
-                if (fs.existsSync(outImg)) {
-                    const b64 = fs.readFileSync(outImg).toString('base64');
-                    frames.push(`data:image/jpeg;base64,${b64}`);
+        // Run deterministic signal analysis (scene cuts, audio energy/silences, sharpness-scored frames + contact sheet)
+        let signals = null;
+        let frames = [];
+        try {
+            const targetFrameCount = Math.min(12, Math.max(6, Math.ceil(duration / 15)));
+            signals = await analyzeVideoSignals(filePath, {
+                tmpDir: VIDEO_TMP_DIR,
+                maxFrames: targetFrameCount,
+                mode: 'full',
+                buildContactSheet: true,
+                frameMaxWidth: 640,
+            });
+            frames = (signals.frames || []).map((f) => f.url).filter(Boolean);
+        } catch (sigErr) {
+            console.warn('Signal analysis fallback on YouTube import:', sigErr?.message || sigErr);
+        }
+
+        // Fallback to uniform preview frames if signal analysis yielded none
+        if (frames.length === 0) {
+            const frameCount = Math.min(10, Math.max(6, Math.ceil(duration / 15)));
+            const safeStart = duration > 2 ? 0.5 : 0;
+            const safeSpan = Math.max(1, duration - safeStart - 0.5);
+
+            for (let i = 0; i < frameCount; i++) {
+                const ts = safeStart + (safeSpan * (i + 0.5)) / frameCount;
+                const outImg = path.join(VIDEO_TMP_DIR, `yt_frame_${uploadId}_${i}.jpg`);
+                frameFiles.push(outImg);
+                try {
+                    await execFileAsync('ffmpeg', [
+                        '-y',
+                        '-ss', ts.toFixed(3),
+                        '-i', filePath,
+                        '-frames:v', '1',
+                        '-vf', "scale='min(640,iw)':-2",
+                        '-q:v', '4',
+                        outImg,
+                    ], { timeout: 20000 });
+                    if (fs.existsSync(outImg)) {
+                        const b64 = fs.readFileSync(outImg).toString('base64');
+                        frames.push(`data:image/jpeg;base64,${b64}`);
+                    }
+                } catch {
+                    // skip individual frame errors
                 }
-            } catch {
-                // skip individual frame errors
+            }
+
+            // Clean up temporary frame JPEGs (keep the downloaded MP4 for clipping!)
+            for (const f of frameFiles) {
+                try {
+                    if (fs.existsSync(f)) fs.unlinkSync(f);
+                } catch {
+                    // ignore
+                }
             }
         }
 
-        // Clean up temporary frame JPEGs (keep the downloaded MP4 for clipping!)
-        for (const f of frameFiles) {
-            try {
-                if (fs.existsSync(f)) fs.unlinkSync(f);
-            } catch {
-                // ignore
-            }
-        }
+        onProgress?.({ progress: 100, stage: 'Import complete!' });
 
-        return res.json({
+        return {
             uploadId,
             title,
             duration,
@@ -3103,8 +3306,9 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
             height,
             size: stat.size,
             frames,
+            signals,
             previewUrl: `/api/video/stream/${uploadId}`,
-        });
+        };
     } catch (err) {
         cleanup();
         const rawErr = String(err?.stderr || err?.message || 'YouTube import failed');
@@ -3117,7 +3321,117 @@ app.post('/api/video/import-url', requireAuth, async (req, res) => {
         } else if (/max-filesize|File is larger/i.test(rawErr)) {
             friendly = 'This YouTube video exceeds the 500MB import limit. Please upload a shorter clip or local file.';
         }
-        return res.status(400).json({ error: friendly });
+        const wrapped = new Error(friendly);
+        throw wrapped;
+    }
+}
+
+app.get('/api/video/import-url/status/:importJobId', requireAuth, (req, res) => {
+    cleanupOldYoutubeImportJobs();
+    const job = youtubeImportJobs.get(req.params.importJobId);
+    if (!job || job.userId !== req.user.id) {
+        return res.status(404).json({ error: 'Import job not found or expired.' });
+    }
+    return res.json({
+        importJobId: job.id,
+        status: job.status,
+        progress: job.progress,
+        stage: job.stage,
+        speed: job.speed || '',
+        eta: job.eta || '',
+        result: job.status === 'completed' ? job.result : null,
+        error: job.status === 'failed' ? job.error : null,
+    });
+});
+
+app.post('/api/video/import-url', requireAuth, async (req, res) => {
+    cleanupOldTempVideos();
+    cleanupOldYoutubeImportJobs();
+    ensureVideoTmpDir();
+
+    const rawUrl = String(req.body?.url || '').trim();
+    if (!rawUrl) {
+        return res.status(400).json({ error: 'Please enter a YouTube URL' });
+    }
+
+    let parsedUrl;
+    try {
+        parsedUrl = new URL(rawUrl);
+    } catch {
+        return res.status(400).json({ error: 'Invalid URL format' });
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    const isYouTube =
+        host === 'youtu.be' ||
+        host === 'youtube.com' ||
+        host === 'www.youtube.com' ||
+        host === 'm.youtube.com';
+
+    if (!['http:', 'https:'].includes(parsedUrl.protocol) || !isYouTube) {
+        return res.status(400).json({
+            error: 'Please paste a valid YouTube link (youtube.com or youtu.be)',
+        });
+    }
+
+    // Async mode with real-time percentage tracking via /api/video/import-url/status/:importJobId
+    if (req.body?.async === true) {
+        const importJobId = crypto.randomUUID();
+        const job = {
+            id: importJobId,
+            userId: req.user.id,
+            status: 'downloading',
+            progress: 3,
+            stage: 'Connecting to YouTube...',
+            speed: '',
+            eta: '',
+            result: null,
+            error: null,
+            updatedAt: Date.now(),
+        };
+        youtubeImportJobs.set(importJobId, job);
+
+        // Kick off download & signal analysis in background and stream live progress updates into job
+        (async () => {
+            try {
+                const result = await executeYoutubeImport({
+                    parsedUrl,
+                    onProgress: (patch) => {
+                        if (typeof patch?.progress === 'number') {
+                            job.progress = Math.max(job.progress, Math.min(99, Math.round(patch.progress)));
+                        }
+                        if (patch?.stage) job.stage = patch.stage;
+                        if (patch?.speed !== undefined) job.speed = patch.speed;
+                        if (patch?.eta !== undefined) job.eta = patch.eta;
+                        job.updatedAt = Date.now();
+                    },
+                });
+                job.status = 'completed';
+                job.progress = 100;
+                job.stage = 'Import complete!';
+                job.result = result;
+                job.updatedAt = Date.now();
+            } catch (err) {
+                job.status = 'failed';
+                job.error = err?.message || 'Could not import that YouTube video.';
+                job.updatedAt = Date.now();
+            }
+        })();
+
+        return res.json({
+            importJobId,
+            status: job.status,
+            progress: job.progress,
+            stage: job.stage,
+        });
+    }
+
+    // Backwards-compatible synchronous mode
+    try {
+        const result = await executeYoutubeImport({ parsedUrl });
+        return res.json(result);
+    } catch (err) {
+        return res.status(400).json({ error: err?.message || 'YouTube import failed' });
     }
 });
 
@@ -3259,6 +3573,130 @@ app.post('/api/video/extract-frames', requireAuth, (req, res) => {
     req.pipe(writeStream);
 });
 
+// Deterministic signal-first video analyzer (inspired by rea-video):
+// Accepts either JSON `{ uploadId, start, end, maxFrames, mode }` or raw binary video body.
+app.post('/api/video/analyze-signals', requireAuth, async (req, res) => {
+    cleanupOldTempVideos();
+    ensureVideoTmpDir();
+
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+
+    // Path A: Analyze an already-uploaded server video by uploadId (zero re-upload!)
+    if (contentType.includes('application/json')) {
+        const {
+            uploadId,
+            start = 0,
+            end = null,
+            maxFrames = 12,
+            mode = 'full',
+            buildContactSheet = true,
+        } = req.body || {};
+
+        if (!isValidUploadId(uploadId)) {
+            return res.status(400).json({ error: 'Valid uploadId is required.' });
+        }
+        const filePath = path.join(VIDEO_TMP_DIR, `${uploadId}.mp4`);
+        if (!fs.existsSync(filePath)) {
+            return res.status(404).json({ error: 'Uploaded video expired or not found.' });
+        }
+
+        try {
+            const analysis = await analyzeVideoSignals(filePath, {
+                tmpDir: VIDEO_TMP_DIR,
+                start: Math.max(0, Number(start) || 0),
+                end: end !== null && end !== undefined && Number(end) > 0 ? Number(end) : null,
+                maxFrames: Math.min(16, Math.max(4, Number(maxFrames) || 12)),
+                mode: mode === 'thumbnail' ? 'thumbnail' : 'full',
+                buildContactSheet: buildContactSheet !== false,
+                frameMaxWidth: mode === 'thumbnail' ? 960 : 768,
+            });
+            return res.json(analysis);
+        } catch (err) {
+            console.error('Server analyze-signals (uploadId) error:', err?.message || err);
+            return res.status(500).json({ error: 'Failed to analyze video signals.' });
+        }
+    }
+
+    // Path B: Stream raw video file directly (used by Thumbnail Studio / direct uploads)
+    const startParam = Math.max(0, Number(req.query.start || 0) || 0);
+    const endParam = Math.max(0, Number(req.query.end || 0) || 0);
+    const maxFrames = Math.min(16, Math.max(4, Number(req.query.count || req.query.maxFrames || 10) || 10));
+    const mode = req.query.mode === 'thumbnail' ? 'thumbnail' : 'full';
+    const buildContactSheet = req.query.contactSheet !== '0';
+
+    const jobId = crypto.randomUUID();
+    const inputPath = path.join(VIDEO_TMP_DIR, `signals_in_${jobId}.bin`);
+    const writeStream = fs.createWriteStream(inputPath);
+    let totalBytes = 0;
+    let aborted = false;
+
+    const cleanupInput = () => {
+        try {
+            if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
+        } catch {
+            // ignore
+        }
+    };
+
+    req.on('data', (chunk) => {
+        if (aborted) return;
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_VIDEO_UPLOAD_BYTES) {
+            aborted = true;
+            writeStream.destroy();
+            cleanupInput();
+            if (!res.headersSent) {
+                res.status(413).json({ error: 'Video file exceeds 5 GB limit' });
+            }
+            req.destroy();
+        }
+    });
+
+    req.on('error', (err) => {
+        aborted = true;
+        writeStream.destroy();
+        cleanupInput();
+        if (!res.headersSent) {
+            res.status(500).json({ error: `Video stream error: ${err.message}` });
+        }
+    });
+
+    writeStream.on('error', (err) => {
+        aborted = true;
+        cleanupInput();
+        if (!res.headersSent) {
+            res.status(500).json({ error: `Disk write error: ${err.message}` });
+        }
+    });
+
+    writeStream.on('finish', async () => {
+        if (aborted || res.headersSent) return;
+        if (totalBytes === 0) {
+            cleanupInput();
+            return res.status(400).json({ error: 'Empty video file' });
+        }
+        try {
+            const analysis = await analyzeVideoSignals(inputPath, {
+                tmpDir: VIDEO_TMP_DIR,
+                start: startParam,
+                end: endParam > startParam ? endParam : null,
+                maxFrames,
+                mode,
+                buildContactSheet,
+                frameMaxWidth: mode === 'thumbnail' ? 960 : 768,
+            });
+            cleanupInput();
+            return res.json(analysis);
+        } catch (err) {
+            cleanupInput();
+            console.error('Server analyze-signals (stream) error:', err?.message || err);
+            return res.status(500).json({ error: 'Failed to analyze video signals.' });
+        }
+    });
+
+    req.pipe(writeStream);
+});
+
 app.post('/api/video/clip', requireAuth, async (req, res) => {
     const {
         uploadId,
@@ -3271,7 +3709,7 @@ app.post('/api/video/clip', requireAuth, async (req, res) => {
         includeCaptions = false,
         captionStyle = 'hormozi',
         captionPosition = 'bottom',
-        cropMode = 'center',
+        cropMode = 'auto_track',
         polish = {},
     } = req.body || {};
 
@@ -3465,7 +3903,7 @@ async function renderClipToLibraryFile({
     includeCaptions = false,
     captionStyle = 'hormozi',
     captionPosition = 'bottom',
-    cropMode = 'center',
+    cropMode = 'auto_track',
     polish = {},
     logoPath = null,
     logoPosition = 'top-right',
@@ -3557,31 +3995,16 @@ async function renderClipToLibraryFile({
 
         await execFileAsync('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024 });
 
-        // Extract a crisp bright poster frame at 35% of the clip (avoids fade-in/out)
+        // Extract the sharpest, brightest, highest-contrast poster frame across 5 interior candidates
         let thumbnailDataUrl = '';
-        const posterPath = path.join(VIDEO_TMP_DIR, `poster_${crypto.randomUUID()}.jpg`);
         try {
-            const posterTs = Math.min(Math.max(0.5, duration * 0.35), Math.max(0.5, duration - 0.5));
-            await execFileAsync('ffmpeg', [
-                '-y',
-                '-ss', posterTs.toFixed(3),
-                '-i', outputPath,
-                '-frames:v', '1',
-                '-vf', "scale='min(540,iw)':-2",
-                '-q:v', '3',
-                posterPath,
-            ], { timeout: 20000 });
-            if (fs.existsSync(posterPath)) {
-                thumbnailDataUrl = `data:image/jpeg;base64,${fs.readFileSync(posterPath).toString('base64')}`;
-            }
+            thumbnailDataUrl = await extractSmartPosterFrame(outputPath, {
+                duration,
+                maxWidth: 540,
+                tmpDir: VIDEO_TMP_DIR,
+            });
         } catch {
             // optional poster
-        } finally {
-            try {
-                if (fs.existsSync(posterPath)) fs.unlinkSync(posterPath);
-            } catch {
-                // ignore
-            }
         }
 
         const stat = fs.statSync(outputPath);
@@ -3661,7 +4084,7 @@ app.post('/api/repurpose/jobs', requireAuth, async (req, res) => {
             includeCaptions = false,
             captionStyle = 'hormozi',
             captionPosition = 'bottom',
-            cropMode = 'center',
+            cropMode = 'auto_track',
             includeTransitions = true,
             notifyByEmail = true,
             polish = {},

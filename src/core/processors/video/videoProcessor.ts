@@ -14,6 +14,7 @@ import { fetchFile, toBlobURL } from '@ffmpeg/util';
 import { ClipMetadata } from '../../../types/repurpose';
 import { getAuthToken } from '../../../lib/api';
 import { getApiBaseUrl } from '../../../lib/capacitor';
+import { scoreCanvasFrameQuality } from '../../../shared/utils/video-utils';
 
 const API_BASE = getApiBaseUrl();
 
@@ -50,6 +51,12 @@ export function setServerUploadCache(fileMarker: File | Blob, uploadId: string):
     serverUploadedFile = fileMarker;
     serverUploadId = uploadId;
     serverFFmpegAvailable = true;
+}
+
+export function getCachedServerUploadId(fileMarker?: File | Blob | null): string | null {
+    if (!serverUploadId) return null;
+    if (fileMarker && serverUploadedFile && serverUploadedFile !== fileMarker) return null;
+    return serverUploadId;
 }
 
 export async function clearCachedVideoInput(): Promise<void> {
@@ -130,9 +137,9 @@ async function processVideoClipOnServer(
         includeAudio?: boolean;
         includeTransitions?: boolean;
         includeCaptions?: boolean;
-        captionStyle?: 'hormozi' | 'mrbeast' | 'neon' | 'minimal';
+        captionStyle?: 'hormozi' | 'green' | 'mrbeast' | 'neon' | 'minimal';
         captionPosition?: 'bottom' | 'middle' | 'top';
-        cropMode?: 'center' | 'split_podcast' | 'left' | 'right';
+        cropMode?: 'center' | 'auto_track' | 'split_podcast' | 'blur_fit' | 'left' | 'right';
         onUploadProgress?: (percent: number) => void;
     }
 ): Promise<{ blob: Blob; metadata: ClipMetadata } | null> {
@@ -165,7 +172,7 @@ async function processVideoClipOnServer(
             includeCaptions: options.includeCaptions === true,
         captionStyle: options.captionStyle || 'hormozi',
         captionPosition: options.captionPosition || 'bottom',
-        cropMode: options.cropMode || 'center',
+        cropMode: options.cropMode || 'auto_track',
         }),
     });
 
@@ -247,9 +254,9 @@ export async function processVideoClip(
         includeAudio?: boolean;
         includeTransitions?: boolean;
         includeCaptions?: boolean;
-        captionStyle?: 'hormozi' | 'mrbeast' | 'neon' | 'minimal';
+        captionStyle?: 'hormozi' | 'green' | 'mrbeast' | 'neon' | 'minimal';
         captionPosition?: 'bottom' | 'middle' | 'top';
-        cropMode?: 'center' | 'split_podcast' | 'left' | 'right';
+        cropMode?: 'center' | 'auto_track' | 'split_podcast' | 'blur_fit' | 'left' | 'right';
         onUploadProgress?: (percent: number) => void;
     } = {}
 ): Promise<{ blob: Blob; metadata: ClipMetadata }> {
@@ -440,6 +447,7 @@ export async function generateThumbnail(
         let finished = false;
         let candidates: number[] = [];
         let candidateIndex = 0;
+        let bestCandidate: { score: number; canvas: HTMLCanvasElement } | null = null;
 
         const cleanup = () => {
             video.onloadeddata = null;
@@ -468,31 +476,59 @@ export async function generateThumbnail(
             reject(err);
         };
 
+        const encodeBestAndResolve = () => {
+            if (finished) return;
+            if (!bestCandidate) {
+                finishReject(new Error('Failed to capture any video thumbnail frame'));
+                return;
+            }
+            bestCandidate.canvas.toBlob(
+                (blob) => {
+                    if (blob) {
+                        finishResolve(blob);
+                    } else {
+                        finishReject(new Error('Failed to encode thumbnail JPEG'));
+                    }
+                },
+                'image/jpeg',
+                0.9
+            );
+        };
+
         const timeoutId = window.setTimeout(() => {
-            finishReject(new Error('Thumbnail generation timed out'));
+            if (bestCandidate) {
+                encodeBestAndResolve();
+            } else {
+                finishReject(new Error('Thumbnail generation timed out'));
+            }
         }, 15000);
 
         const seekNext = () => {
-            if (finished || candidateIndex >= candidates.length) return;
+            if (finished) return;
+            if (candidateIndex >= candidates.length) {
+                encodeBestAndResolve();
+                return;
+            }
             const target = candidates[candidateIndex++];
             try {
                 video.currentTime = target;
             } catch {
-                // ignore
+                encodeBestAndResolve();
             }
         };
 
         video.onloadeddata = () => {
             if (finished) return;
             const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 10;
-            const minSafe = dur > 2.5 ? 1.2 : dur * 0.25;
-            const maxSafe = Math.max(minSafe, dur - (dur > 2.5 ? 1.2 : 0.2));
+            const minSafe = dur > 2.5 ? 1.0 : dur * 0.2;
+            const maxSafe = Math.max(minSafe, dur - (dur > 2.5 ? 1.0 : 0.2));
             const clamp = (t: number) => Math.min(maxSafe, Math.max(minSafe, t));
             candidates = [
                 clamp(timestamp > 1 ? timestamp : dur * 0.35),
-                clamp(dur * 0.55),
-                clamp(dur * 0.25),
-                clamp(dur * 0.72),
+                clamp(dur * 0.22),
+                clamp(dur * 0.5),
+                clamp(dur * 0.65),
+                clamp(dur * 0.78),
             ];
             seekNext();
         };
@@ -518,41 +554,25 @@ export async function generateThumbnail(
                     }
 
                     ctx.drawImage(video, 0, 0, outW, outH);
+                    const metrics = scoreCanvasFrameQuality(canvas);
 
-                    // Check average brightness so we never return a pure black fade-in/transition frame
-                    let avgLuma = 100;
-                    try {
-                        const sample = ctx.getImageData(0, 0, outW, outH).data;
-                        let sum = 0;
-                        let count = 0;
-                        const step = Math.max(4, Math.floor(sample.length / 4 / 800)) * 4;
-                        for (let i = 0; i < sample.length; i += step) {
-                            sum += 0.299 * sample[i] + 0.587 * sample[i + 1] + 0.114 * sample[i + 2];
-                            count++;
-                        }
-                        if (count > 0) avgLuma = sum / count;
-                    } catch {
-                        // ignore
+                    if (!bestCandidate || metrics.qualityScore > bestCandidate.score) {
+                        bestCandidate = { score: metrics.qualityScore, canvas };
                     }
 
-                    if (avgLuma < 14 && candidateIndex < candidates.length) {
-                        seekNext();
+                    // Early-exit once we already hit an exceptionally crisp, bright frame
+                    if (metrics.qualityScore >= 82 && candidateIndex >= 2) {
+                        encodeBestAndResolve();
                         return;
                     }
 
-                    canvas.toBlob(
-                        (blob) => {
-                            if (blob) {
-                                finishResolve(blob);
-                            } else {
-                                finishReject(new Error('Failed to encode thumbnail JPEG'));
-                            }
-                        },
-                        'image/jpeg',
-                        0.9
-                    );
+                    seekNext();
                 } catch (err: any) {
-                    finishReject(new Error('Failed to draw video thumbnail: ' + (err?.message || err)));
+                    if (bestCandidate) {
+                        encodeBestAndResolve();
+                    } else {
+                        finishReject(new Error('Failed to draw video thumbnail: ' + (err?.message || err)));
+                    }
                 }
             });
         };

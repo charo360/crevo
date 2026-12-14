@@ -19,7 +19,11 @@ import {
 import { setServerUploadCache } from '../../../core/processors/video';
 import { pickBestThumbnailShotsFromFrames } from '../../../core/services/ai-providers/gemini/adapters/analysisService';
 import { getAuthToken } from '../../../lib/api';
-import { isSupportedVideoFile, extractFramesFromVideo } from '../../../shared/utils/video-utils';
+import {
+    isSupportedVideoFile,
+    extractSmartThumbnailFrames,
+    VideoSignalAnalysis,
+} from '../../../shared/utils/video-utils';
 import { RepurposeResult, ClipGenerationOptions, CropMode, CaptionStyle, CaptionPosition, ViralClip } from '../../../types/repurpose';
 import { useAuth } from '../../../contexts/AuthContext';
 import { triggerOutOfCreditsModal } from '../../../components/modals/OutOfCreditsModal';
@@ -42,6 +46,8 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
     const [videoPreviewUrl, setVideoPreviewUrl] = useState<string>('');
     const [youtubeInputUrl, setYoutubeInputUrl] = useState<string>('');
     const [isImportingYoutube, setIsImportingYoutube] = useState(false);
+    const [youtubeImportProgress, setYoutubeImportProgress] = useState(0);
+    const [youtubeImportStage, setYoutubeImportStage] = useState('');
     const [importedMeta, setImportedMeta] = useState<{
         uploadId: string;
         title: string;
@@ -50,6 +56,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
         height: number;
         fileSize: number;
         frames: string[];
+        signals?: VideoSignalAnalysis | null;
         sourceUrl: string;
     } | null>(null);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -74,7 +81,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
         include_captions: true,
         caption_style: 'hormozi',
         caption_position: 'bottom',
-        crop_mode: 'center',
+        crop_mode: 'auto_track',
         include_transitions: true,
         virality_threshold: 65,
         overlap_prevention: true,
@@ -317,6 +324,8 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
             return;
         }
         setIsImportingYoutube(true);
+        setYoutubeImportProgress(3);
+        setYoutubeImportStage('Connecting to YouTube...');
         try {
             const res = await fetch(`${API_BASE}/api/video/import-url`, {
                 method: 'POST',
@@ -324,12 +333,66 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                     Authorization: `Bearer ${token}`,
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ url: raw }),
+                body: JSON.stringify({ url: raw, async: true }),
             });
-            const data = await res.json().catch(() => ({}));
+            const initData = await res.json().catch(() => ({}));
             if (!res.ok) {
-                throw new Error(data?.error || 'Could not import YouTube video');
+                throw new Error(initData?.error || 'Could not import YouTube video');
             }
+
+            let data: any = initData;
+            if (initData?.importJobId) {
+                const jobId = initData.importJobId;
+                setYoutubeImportProgress(Number(initData.progress || 4));
+                if (initData.stage) setYoutubeImportStage(initData.stage);
+
+                let doneData: any = null;
+                let pollFailures = 0;
+                const startedAt = Date.now();
+                while (Date.now() - startedAt < 11 * 60 * 1000) {
+                    await new Promise((r) => setTimeout(r, 650));
+                    let statusRes: Response;
+                    try {
+                        statusRes = await fetch(
+                            `${API_BASE}/api/video/import-url/status/${encodeURIComponent(jobId)}`,
+                            {
+                                headers: { Authorization: `Bearer ${token}` },
+                            }
+                        );
+                    } catch {
+                        pollFailures++;
+                        if (pollFailures >= 8) {
+                            throw new Error('Lost connection while importing YouTube video.');
+                        }
+                        continue;
+                    }
+                    const statusData = await statusRes.json().catch(() => ({}));
+                    if (!statusRes.ok) {
+                        throw new Error(statusData?.error || 'YouTube import failed.');
+                    }
+                    pollFailures = 0;
+                    if (typeof statusData.progress === 'number') {
+                        setYoutubeImportProgress(Math.max(0, Math.min(100, Math.round(statusData.progress))));
+                    }
+                    if (statusData.stage) {
+                        setYoutubeImportStage(String(statusData.stage));
+                    }
+                    if (statusData.status === 'completed' && statusData.result) {
+                        doneData = statusData.result;
+                        setYoutubeImportProgress(100);
+                        setYoutubeImportStage('Import complete!');
+                        break;
+                    }
+                    if (statusData.status === 'failed') {
+                        throw new Error(statusData.error || 'Could not import YouTube video.');
+                    }
+                }
+                if (!doneData) {
+                    throw new Error('YouTube import timed out. Please try a shorter video or upload the MP4.');
+                }
+                data = doneData;
+            }
+
             const safeName = `${(data.title || 'youtube-video').replace(/[^a-z0-9-_ ]/gi, '').slice(0, 60) || 'youtube-video'}.mp4`;
             const markerFile = new File([], safeName, { type: 'video/mp4' });
             setServerUploadCache(markerFile, data.uploadId);
@@ -344,6 +407,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                 height: Number(data.height || 720),
                 fileSize: Number(data.size || 0),
                 frames: Array.isArray(data.frames) ? data.frames : [],
+                signals: data.signals || null,
                 sourceUrl: raw,
             });
             toast.success(`Imported "${data.title || 'YouTube video'}"! Ready to generate viral clips.`);
@@ -351,6 +415,8 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
             toast.error(err?.message || 'Failed to import YouTube video.');
         } finally {
             setIsImportingYoutube(false);
+            setYoutubeImportProgress(0);
+            setYoutubeImportStage('');
         }
     };
 
@@ -374,9 +440,14 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
             if (canRunAiScan && clip.clip_url) {
                 try {
                     const dur = Math.max(2, Number(clip.duration) || 15);
-                    const safeStart = dur > 3 ? 1.0 : 0.2;
-                    const safeEnd = Math.max(safeStart + 0.8, dur - (dur > 3 ? 1.0 : 0.2));
-                    const candidateFrames = await extractFramesFromVideo(clip.clip_url, safeStart, safeEnd, 6);
+                    const safeStart = dur > 3 ? 0.8 : 0.2;
+                    const safeEnd = Math.max(safeStart + 0.8, dur - (dur > 3 ? 0.8 : 0.2));
+                    const candidateFrames = await extractSmartThumbnailFrames(
+                        clip.clip_url,
+                        safeStart,
+                        safeEnd,
+                        6
+                    );
                     if (candidateFrames.length > 0) {
                         const bestFrames = await pickBestThumbnailShotsFromFrames(ai.current, candidateFrames, 3);
                         pickedImages = bestFrames.map((f) => f.url).filter(Boolean);
@@ -526,6 +597,7 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                               height: importedMeta.height,
                               frames: importedMeta.frames,
                               fileSize: importedMeta.fileSize,
+                              signals: importedMeta.signals || null,
                           }
                         : undefined
                 );
@@ -734,9 +806,75 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                                         whiteSpace: 'nowrap',
                                     }}
                                 >
-                                    {isImportingYoutube ? 'Importing...' : '▶ Import YouTube'}
+                                    {isImportingYoutube
+                                        ? `Importing ${youtubeImportProgress}%...`
+                                        : '▶ Import YouTube'}
                                 </button>
                             </div>
+
+                            {isImportingYoutube && (
+                                <div
+                                    style={{
+                                        padding: '10px 12px',
+                                        borderRadius: '10px',
+                                        background: '#f7f4fc',
+                                        border: '1px solid #dfd3f5',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '6px',
+                                    }}
+                                >
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '8px',
+                                            fontSize: '12.5px',
+                                            fontWeight: 600,
+                                            color: '#3b1b63',
+                                        }}
+                                    >
+                                        <span
+                                            style={{
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                whiteSpace: 'nowrap',
+                                            }}
+                                        >
+                                            {youtubeImportStage || 'Importing YouTube video...'}
+                                        </span>
+                                        <span
+                                            style={{
+                                                fontWeight: 800,
+                                                color: '#571c86',
+                                                flexShrink: 0,
+                                            }}
+                                        >
+                                            {youtubeImportProgress}%
+                                        </span>
+                                    </div>
+                                    <div
+                                        style={{
+                                            width: '100%',
+                                            height: '7px',
+                                            borderRadius: '999px',
+                                            background: '#e5dcf5',
+                                            overflow: 'hidden',
+                                        }}
+                                    >
+                                        <div
+                                            style={{
+                                                width: `${Math.max(3, Math.min(100, youtubeImportProgress))}%`,
+                                                height: '100%',
+                                                borderRadius: '999px',
+                                                background: 'linear-gradient(90deg, #571c86 0%, #8b5cf6 100%)',
+                                                transition: 'width 0.35s ease-out',
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            )}
 
                             <div
                                 style={{
@@ -871,15 +1009,15 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '7px' }}>
                         {(
                             [
-                                { id: 'center', label: '🎯 Auto Center' },
-                                { id: 'auto_track', label: '🧠 AI Speaker Track' },
+                                { id: 'auto_track', label: '🧠 Smart Face Track' },
                                 { id: 'split_podcast', label: '🎙️ 2-Speaker Split' },
                                 { id: 'blur_fit', label: '🎬 Full-Frame Blur' },
+                                { id: 'center', label: '🎯 Fixed Center' },
                                 { id: 'left', label: '⬅️ Focus Left' },
                                 { id: 'right', label: '➡️ Focus Right' },
                             ] as Array<{ id: CropMode; label: string }>
                         ).map((mode) => {
-                            const active = (options.crop_mode || 'center') === mode.id;
+                            const active = (options.crop_mode || 'auto_track') === mode.id;
                             return (
                                 <button
                                     key={mode.id}
@@ -910,9 +1048,9 @@ export const RepurposeModule: FC<RepurposeModuleProps> = ({ onResultsGenerated, 
                             🎙️ Stacks the left speaker on top and right speaker on bottom in Full HD 1080×1920 — ideal for 2-person podcasts &amp; interviews.
                         </p>
                     )}
-                    {options.crop_mode === 'auto_track' && (
+                    {(options.crop_mode || 'auto_track') === 'auto_track' && (
                         <p style={{ margin: '7px 0 0', fontSize: '12px', color: '#571c86', fontWeight: 500 }}>
-                            🧠 AI finds the face of whoever is talking and glides the 9:16 crop window to follow them — like a camera operator.
+                            🧠 Detects every face per shot: snaps instantly on cuts to keep speakers centered, and automatically switches to split-screen or full-frame whenever multiple people are side-by-side so no face gets cut off.
                         </p>
                     )}
                 </div>
